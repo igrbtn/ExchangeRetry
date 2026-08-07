@@ -91,6 +91,16 @@ Internet/Internal
 - Exchange Management Shell (EMS) or remote access to Exchange server
 - Kerberos authentication to Exchange
 
+### After downloading as ZIP
+Files downloaded from the internet carry the Mark-of-the-Web and are blocked by
+the RemoteSigned execution policy. The scripts unblock themselves on first run,
+but if the main script itself refuses to start:
+```powershell
+Get-ChildItem -Recurse -Filter *.ps1 | Unblock-File
+# or for a single session:
+powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.ps1
+```
+
 ### GUI
 ```powershell
 .\ExchangeRetry.ps1
@@ -221,6 +231,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.6.2** - Startup guard: auto-unblock downloaded scripts (Mark-of-the-Web broke dot-sourcing of lib/ under RemoteSigned) and fail fast with a clear message if libraries cannot load, instead of opening a half-broken GUI.
 
 **0.6.1** - Fixed broken Retry Queue / queue message loading (parameter name mismatch), message actions now use queue message Identity and report per-item success/failure. Exchange 2019/SE cmdlet compatibility: removed unsupported -ConnectorId (Get-MessageTrackingLog) and -Server (Get-AgentLog) parameters. Deduplicated Parse-ConnectivityLog, quote-aware CSV log parsing, CLI reuses lib/Core.ps1, delivery-rate alert wired to dashboard stats, typed grid sorting.
 

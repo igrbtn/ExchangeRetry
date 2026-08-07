@@ -6,7 +6,7 @@
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.6.1
+    Version: 0.6.2
 #>
 
 #Requires -Version 5.1
@@ -17,10 +17,29 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $scriptRoot = $PSScriptRoot
-. "$scriptRoot/lib/Core.ps1"
-. "$scriptRoot/lib/Diagnostics.ps1"
-. "$scriptRoot/lib/Monitoring.ps1"
-. "$scriptRoot/lib/AsyncRunner.ps1"
+
+# Files downloaded as a ZIP carry the Mark-of-the-Web, which blocks dot-sourcing
+# under RemoteSigned. Remove it so lib files load here and in async runspaces.
+try {
+    Get-ChildItem -Path $scriptRoot -Recurse -Filter '*.ps1' -ErrorAction SilentlyContinue |
+        Unblock-File -ErrorAction SilentlyContinue
+} catch {}
+
+# Load libraries; without them the GUI is unusable, so fail fast with a clear message
+foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'AsyncRunner.ps1')) {
+    $libPath = Join-Path $scriptRoot "lib\$libName"
+    try {
+        . $libPath
+    } catch {
+        $msg = "Failed to load required library:`n$libPath`n`n$_`n`n" +
+               "If the files were downloaded from the internet, unblock them:`n" +
+               "  Get-ChildItem -Recurse '$scriptRoot' -Filter *.ps1 | Unblock-File`n`n" +
+               "Or start with a relaxed policy for this session only:`n" +
+               "  powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.ps1"
+        [System.Windows.Forms.MessageBox]::Show($msg, 'ExchangeRetry - Startup Error', 'OK', 'Error') | Out-Null
+        exit 1
+    }
+}
 
 try { Initialize-AppData } catch {}
 $script:Settings = try { Get-AppSettings } catch { @{} }

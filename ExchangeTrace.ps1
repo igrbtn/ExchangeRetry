@@ -5,7 +5,7 @@
     Парсит заголовки писем (Received, X-MS-Exchange-*), ищет по транспортным логам,
     строит маршрут прохождения письма через серверы, генерирует отчёты.
 .NOTES
-    Version: 0.6.1
+    Version: 0.6.2
 .EXAMPLE
     .\ExchangeTrace.ps1 -HeaderFile .\header.txt
     .\ExchangeTrace.ps1 -MessageId "<abc@domain.com>" -Server exchange01
@@ -65,8 +65,19 @@ param(
 )
 
 # Shared function library: Parse-EmailHeaders, Trace-ExchangeMessage,
-# Search-TransportLogs, log parsers and export helpers
-. (Join-Path $PSScriptRoot 'lib/Core.ps1')
+# Search-TransportLogs, log parsers and export helpers.
+# Unblock first: ZIP downloads carry the Mark-of-the-Web which blocks dot-sourcing under RemoteSigned.
+try {
+    Get-ChildItem -Path $PSScriptRoot -Recurse -Filter '*.ps1' -ErrorAction SilentlyContinue |
+        Unblock-File -ErrorAction SilentlyContinue
+} catch {}
+try {
+    . (Join-Path $PSScriptRoot 'lib\Core.ps1')
+} catch {
+    Write-Error ("Failed to load lib\Core.ps1: $_`n" +
+        "If the files were downloaded from the internet, run: Get-ChildItem -Recurse -Filter *.ps1 | Unblock-File")
+    exit 1
+}
 
 function Format-HeaderTrace {
     <#
