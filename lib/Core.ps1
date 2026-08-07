@@ -113,6 +113,29 @@ function Get-ExchangeTransportServers {
     }
 }
 
+function Get-ExchangeAcceptedDomains {
+    <#
+    .SYNOPSIS
+        Accepted domains of the organization (for DNS check suggestions).
+    #>
+    [CmdletBinding()]
+    param()
+
+    try {
+        return @(Get-AcceptedDomain -ErrorAction Stop | ForEach-Object {
+            [PSCustomObject]@{
+                Name       = "$($_.Name)"
+                DomainName = "$($_.DomainName)"
+                DomainType = "$($_.DomainType)"
+                Default    = [bool]$_.Default
+            }
+        })
+    }
+    catch {
+        throw "Failed to get accepted domains: $_"
+    }
+}
+
 function Get-TransportLogPaths {
     <#
     .SYNOPSIS
@@ -275,26 +298,49 @@ function Set-TransportLogging {
 # ──────────────────────────────────────────────────────────────────────────────
 
 function Get-ExchangeQueues {
+    <#
+    .SYNOPSIS
+        Get queues from one, several or the local server.
+        Get-Queue without -Server only reads the local server, so an "all servers"
+        scope must iterate the transport servers and aggregate.
+    #>
     [CmdletBinding()]
     param(
-        [string]$Server,
+        [string[]]$Server,
         [string]$Filter
     )
 
-    try {
-        $params = @{ ErrorAction = 'Stop' }
-        if ($Server)  { $params['Server'] = $Server }
-        if ($Filter)  { $params['Filter'] = $Filter }
+    $targets = @($Server | Where-Object { $_ })
+    if ($targets.Count -eq 0) { $targets = @($null) }
 
-        $queues = Get-Queue @params |
-            Select-Object Identity, DeliveryType, Status, MessageCount,
-                          NextHopDomain, LastError, NextRetryTime
+    $all = [System.Collections.Generic.List[PSObject]]::new()
+    $failures = @()
 
-        return $queues
+    foreach ($srv in $targets) {
+        try {
+            $params = @{ ErrorAction = 'Stop' }
+            if ($srv)    { $params['Server'] = $srv }
+            if ($Filter) { $params['Filter'] = $Filter }
+
+            Get-Queue @params |
+                Select-Object Identity, DeliveryType, Status, MessageCount,
+                              NextHopDomain, LastError, NextRetryTime |
+                ForEach-Object { $all.Add($_) }
+        }
+        catch {
+            $failures += "$(if ($srv) { $srv } else { 'local' }): $_"
+        }
     }
-    catch {
-        throw "Failed to get queues: $_"
+
+    if ($failures.Count -gt 0) {
+        if ($all.Count -eq 0) {
+            throw "Failed to get queues: $($failures -join '; ')"
+        }
+        # Partial result: surface as non-terminating so callers still get data
+        Write-Error "Some servers failed: $($failures -join '; ')"
     }
+
+    return $all
 }
 
 function Get-QueueMessages {
@@ -439,12 +485,18 @@ function Remove-QueueMessages {
 # ──────────────────────────────────────────────────────────────────────────────
 
 function Trace-ExchangeMessage {
+    <#
+    .SYNOPSIS
+        Message tracking query. Accepts multiple servers: Get-MessageTrackingLog
+        only reads one server's logs per call, so an "all servers" scope iterates
+        and aggregates.
+    #>
     [CmdletBinding()]
     param(
         [string]$MessageId,
         [string]$Sender,
         [string]$Recipient,
-        [string]$Server,
+        [string[]]$Server,
         [string]$EventId,
         [string]$ConnectorId,
         [string]$Source,
@@ -454,48 +506,68 @@ function Trace-ExchangeMessage {
         [int]$ResultSize = 1000
     )
 
-    try {
-        $params = @{
-            ResultSize  = $ResultSize
-            ErrorAction = 'Stop'
-        }
-
-        if ($MessageId)   { $params['MessageId']   = $MessageId }
-        if ($Sender)      { $params['Sender']      = $Sender }
-        if ($Recipient)   { $params['Recipients']   = $Recipient }
-        if ($Server)      { $params['Server']      = $Server }
-        if ($EventId)     { $params['EventId']     = $EventId }
-        if ($Source)       { $params['Source']      = $Source }
-        if ($Start)        { $params['Start']      = $Start }
-        if ($End)          { $params['End']        = $End }
-        # MessageSubject may not exist on all Exchange versions
-        if ($Subject) {
-            $cmd = Get-Command Get-MessageTrackingLog -ErrorAction SilentlyContinue
-            if ($cmd -and $cmd.Parameters.ContainsKey('MessageSubject')) {
-                $params['MessageSubject'] = $Subject
-            }
-        }
-
-        $logs = Get-MessageTrackingLog @params |
-            Select-Object Timestamp, ClientIp, ClientHostname,
-                          ServerIp, ServerHostname, ConnectorId,
-                          Source, EventId, InternalMessageId, MessageId,
-                          @{N='Recipients';E={($_.Recipients -join '; ')}},
-                          @{N='RecipientStatus';E={($_.RecipientStatus -join '; ')}},
-                          Sender, ReturnPath, Directionality,
-                          @{N='Subject';E={$_.MessageSubject}},
-                          TotalBytes, RecipientCount
-
-        # Get-MessageTrackingLog has no -ConnectorId parameter (Exchange 2013-2019/SE): filter client-side
-        if ($ConnectorId) {
-            $logs = $logs | Where-Object { "$($_.ConnectorId)" -like "*$ConnectorId*" }
-        }
-
-        return $logs
+    $baseParams = @{
+        ResultSize  = $ResultSize
+        ErrorAction = 'Stop'
     }
-    catch {
-        throw "Message tracking query failed: $_"
+
+    if ($MessageId)   { $baseParams['MessageId']   = $MessageId }
+    if ($Sender)      { $baseParams['Sender']      = $Sender }
+    if ($Recipient)   { $baseParams['Recipients']   = $Recipient }
+    if ($EventId)     { $baseParams['EventId']     = $EventId }
+    if ($Source)       { $baseParams['Source']      = $Source }
+    if ($Start)        { $baseParams['Start']      = $Start }
+    if ($End)          { $baseParams['End']        = $End }
+    # MessageSubject may not exist on all Exchange versions
+    if ($Subject) {
+        $cmd = Get-Command Get-MessageTrackingLog -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Parameters.ContainsKey('MessageSubject')) {
+            $baseParams['MessageSubject'] = $Subject
+        }
     }
+
+    $targets = @($Server | Where-Object { $_ })
+    if ($targets.Count -eq 0) { $targets = @($null) }
+
+    $all = [System.Collections.Generic.List[PSObject]]::new()
+    $failures = @()
+
+    foreach ($srv in $targets) {
+        try {
+            $params = $baseParams.Clone()
+            if ($srv) { $params['Server'] = $srv }
+
+            Get-MessageTrackingLog @params |
+                Select-Object Timestamp, ClientIp, ClientHostname,
+                              ServerIp, ServerHostname, ConnectorId,
+                              Source, EventId, InternalMessageId, MessageId,
+                              @{N='Recipients';E={($_.Recipients -join '; ')}},
+                              @{N='RecipientStatus';E={($_.RecipientStatus -join '; ')}},
+                              Sender, ReturnPath, Directionality,
+                              @{N='Subject';E={$_.MessageSubject}},
+                              TotalBytes, RecipientCount |
+                ForEach-Object { $all.Add($_) }
+        }
+        catch {
+            $failures += "$(if ($srv) { $srv } else { 'local' }): $_"
+        }
+    }
+
+    if ($failures.Count -gt 0 -and $all.Count -eq 0) {
+        throw "Message tracking query failed: $($failures -join '; ')"
+    }
+    if ($failures.Count -gt 0) {
+        Write-Error "Some servers failed: $($failures -join '; ')"
+    }
+
+    $logs = $all | Sort-Object Timestamp
+
+    # Get-MessageTrackingLog has no -ConnectorId parameter (Exchange 2013-2019/SE): filter client-side
+    if ($ConnectorId) {
+        $logs = $logs | Where-Object { "$($_.ConnectorId)" -like "*$ConnectorId*" }
+    }
+
+    return $logs
 }
 
 function Trace-CrossServerMessage {
@@ -565,9 +637,14 @@ function Trace-CrossServerMessage {
 }
 
 function Get-RecentErrors {
+    <#
+    .SYNOPSIS
+        FAIL/DEFER/DSN tracking events. Accepts multiple servers because
+        Get-MessageTrackingLog only reads one server's logs per call.
+    #>
     [CmdletBinding()]
     param(
-        [string]$Server,
+        [string[]]$Server,
         [int]$HoursBack = 24,
         [int]$ResultSize = 1000
     )
@@ -575,30 +652,35 @@ function Get-RecentErrors {
     $since = (Get-Date).AddHours(-$HoursBack)
     $allResults = [System.Collections.Generic.List[PSObject]]::new()
 
-    foreach ($eventType in @('FAIL', 'DEFER', 'DSN')) {
-        try {
-            $params = @{
-                EventId     = $eventType
-                Start       = $since
-                ResultSize  = $ResultSize
-                ErrorAction = 'Stop'
-            }
-            if ($Server) { $params['Server'] = $Server }
+    $targets = @($Server | Where-Object { $_ })
+    if ($targets.Count -eq 0) { $targets = @($null) }
 
-            $logs = Get-MessageTrackingLog @params |
-                Select-Object Timestamp, ClientIp, ClientHostname, OriginalClientIp,
-                              ServerHostname, ConnectorId, Source, EventId,
-                              MessageId, Sender,
-                              @{N='Recipients';E={($_.Recipients -join '; ')}},
-                              @{N='RecipientStatus';E={($_.RecipientStatus -join '; ')}},
-                              MessageSubject, SourceContext, TotalBytes
+    foreach ($srv in $targets) {
+        foreach ($eventType in @('FAIL', 'DEFER', 'DSN')) {
+            try {
+                $params = @{
+                    EventId     = $eventType
+                    Start       = $since
+                    ResultSize  = $ResultSize
+                    ErrorAction = 'Stop'
+                }
+                if ($srv) { $params['Server'] = $srv }
 
-            foreach ($entry in $logs) {
-                $allResults.Add($entry)
+                $logs = Get-MessageTrackingLog @params |
+                    Select-Object Timestamp, ClientIp, ClientHostname, OriginalClientIp,
+                                  ServerHostname, ConnectorId, Source, EventId,
+                                  MessageId, Sender,
+                                  @{N='Recipients';E={($_.Recipients -join '; ')}},
+                                  @{N='RecipientStatus';E={($_.RecipientStatus -join '; ')}},
+                                  MessageSubject, SourceContext, TotalBytes
+
+                foreach ($entry in $logs) {
+                    $allResults.Add($entry)
+                }
             }
-        }
-        catch {
-            # Continue to next event type
+            catch {
+                # Continue to next event type / server
+            }
         }
     }
 
@@ -855,6 +937,35 @@ function Split-LogLine {
     return ,$fields.ToArray()
 }
 
+function Read-LogLines {
+    <#
+    .SYNOPSIS
+        Read all lines of a log file, sharing the handle with the writer.
+        The transport service keeps the current .LOG open, so File.ReadLines /
+        Get-Content fail with "file is being used by another process".
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $fs = [System.IO.File]::Open(
+        $Path,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+    try {
+        $sr = New-Object System.IO.StreamReader($fs)
+        try {
+            $lines = [System.Collections.Generic.List[string]]::new()
+            while ($null -ne ($line = $sr.ReadLine())) {
+                $lines.Add($line)
+            }
+            return ,$lines
+        }
+        finally { $sr.Dispose() }
+    }
+    finally { $fs.Dispose() }
+}
+
 function Parse-SmtpProtocolLog {
     [CmdletBinding()]
     param(
@@ -889,7 +1000,15 @@ function Parse-SmtpProtocolLog {
         foreach ($file in $files) {
             $fieldNames = $null
 
-            foreach ($line in [System.IO.File]::ReadLines($file.FullName)) {
+            $lines = $null
+            try { $lines = Read-LogLines -Path $file.FullName }
+            catch {
+                # Active log may be exclusively locked; skip it, surface as warning
+                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                continue
+            }
+
+            foreach ($line in $lines) {
                 # Skip empty lines
                 if ([string]::IsNullOrWhiteSpace($line)) { continue }
 
@@ -975,7 +1094,12 @@ function Search-TransportLogs {
         $results = [System.Collections.Generic.List[PSObject]]::new()
 
         foreach ($file in $files) {
-            $lines = [System.IO.File]::ReadAllLines($file.FullName)
+            $lines = $null
+            try { $lines = Read-LogLines -Path $file.FullName }
+            catch {
+                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                continue
+            }
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($lines[$i] -match $Pattern) {
                     $ctxStart = [Math]::Max(0, $i - $ContextLines)
@@ -1038,7 +1162,14 @@ function Parse-ConnectivityLog {
         foreach ($file in $files) {
             $fieldNames = $null
 
-            foreach ($line in [System.IO.File]::ReadLines($file.FullName)) {
+            $lines = $null
+            try { $lines = Read-LogLines -Path $file.FullName }
+            catch {
+                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                continue
+            }
+
+            foreach ($line in $lines) {
                 if ([string]::IsNullOrWhiteSpace($line)) { continue }
 
                 if ($line -match '^#Fields:\s*(.+)$') {
@@ -1093,10 +1224,15 @@ function Get-TransportReportData {
         [ValidateSet('Full','Queues','Connectors','AgentLog','RoutingTable','DSN','Summary','Pipeline','BackPressure')]
         [string]$ReportType,
 
-        [string]$Server
+        [string[]]$Server
     )
 
     $sb = [System.Text.StringBuilder]::new()
+
+    # Per-server cmdlets iterate these targets; a single $null means "local"
+    $serverTargets = @($Server | Where-Object { $_ })
+    $singleServer  = if ($serverTargets.Count -eq 1) { $serverTargets[0] } else { $null }
+    $trackTargets  = if ($serverTargets.Count -gt 0) { $serverTargets } else { @($null) }
 
     # ── Helper: section separator ──
     $sep = { param($title)
@@ -1110,9 +1246,7 @@ function Get-TransportReportData {
     $buildQueues = {
         & $sep 'QUEUE STATUS'
         try {
-            $qParams = @{ ErrorAction = 'Stop' }
-            if ($Server) { $qParams['Server'] = $Server }
-            $queues = Get-Queue @qParams
+            $queues = @(Get-ExchangeQueues -Server $Server -ErrorAction SilentlyContinue)
 
             # Summary by status
             $byStatus = $queues | Group-Object Status
@@ -1167,8 +1301,9 @@ function Get-TransportReportData {
 
         & $sep 'RECEIVE CONNECTORS'
         try {
+            # AD-based: without -Server returns all connectors org-wide
             $rcvParams = @{ ErrorAction = 'Stop' }
-            if ($Server) { $rcvParams['Server'] = $Server }
+            if ($singleServer) { $rcvParams['Server'] = $singleServer }
             $rcvConn = Get-ReceiveConnector @rcvParams
             foreach ($c in $rcvConn) {
                 [void]$sb.AppendLine("  [$($c.Name)]")
@@ -1235,8 +1370,9 @@ function Get-TransportReportData {
 
         & $sep 'TRANSPORT SERVICE SETTINGS'
         try {
+            # Get-TransportService without -Identity returns every transport server
             $tsParams = @{ ErrorAction = 'Stop' }
-            if ($Server) { $tsParams['Identity'] = $Server }
+            if ($singleServer) { $tsParams['Identity'] = $singleServer }
             $ts = Get-TransportService @tsParams
             foreach ($s in $ts) {
                 [void]$sb.AppendLine("  Server: $($s.Name)")
@@ -1282,18 +1418,26 @@ function Get-TransportReportData {
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Recent DSN Events (last 24h):')
         try {
-            $dsnParams = @{
-                EventId     = 'DSN'
-                Start       = (Get-Date).AddHours(-24)
-                ResultSize  = 200
-                ErrorAction = 'Stop'
+            $dsnCount = 0
+            foreach ($srv in $trackTargets) {
+                $dsnParams = @{
+                    EventId     = 'DSN'
+                    Start       = (Get-Date).AddHours(-24)
+                    ResultSize  = 200
+                    ErrorAction = 'Stop'
+                }
+                if ($srv) { $dsnParams['Server'] = $srv }
+                try {
+                    foreach ($d in (Get-MessageTrackingLog @dsnParams)) {
+                        [void]$sb.AppendLine("  $($d.Timestamp) | $($d.Sender) -> $(($d.Recipients -join ';')) | $($d.MessageSubject) | $($d.SourceContext)")
+                        $dsnCount++
+                    }
+                }
+                catch {
+                    [void]$sb.AppendLine("  ($srv ERROR: $_)")
+                }
             }
-            if ($Server) { $dsnParams['Server'] = $Server }
-            $dsnEvents = Get-MessageTrackingLog @dsnParams
-            foreach ($d in $dsnEvents) {
-                [void]$sb.AppendLine("  $($d.Timestamp) | $($d.Sender) -> $(($d.Recipients -join ';')) | $($d.MessageSubject) | $($d.SourceContext)")
-            }
-            if (-not $dsnEvents) {
+            if ($dsnCount -eq 0) {
                 [void]$sb.AppendLine('  (none)')
             }
         }
@@ -1307,15 +1451,23 @@ function Get-TransportReportData {
         & $sep 'DELIVERY SUMMARY (last 24 hours)'
         try {
             $since = (Get-Date).AddHours(-24)
-            $baseParams = @{
-                Start       = $since
-                ResultSize  = 'Unlimited'
-                ErrorAction = 'Stop'
-            }
-            if ($Server) { $baseParams['Server'] = $Server }
 
-            # Gather all tracking entries
-            $allLogs = Get-MessageTrackingLog @baseParams
+            # Gather all tracking entries across the scoped servers
+            $allLogs = [System.Collections.Generic.List[PSObject]]::new()
+            foreach ($srv in $trackTargets) {
+                $baseParams = @{
+                    Start       = $since
+                    ResultSize  = 'Unlimited'
+                    ErrorAction = 'Stop'
+                }
+                if ($srv) { $baseParams['Server'] = $srv }
+                try {
+                    foreach ($entry in (Get-MessageTrackingLog @baseParams)) { $allLogs.Add($entry) }
+                }
+                catch {
+                    [void]$sb.AppendLine("  ($srv ERROR: $_)")
+                }
+            }
 
             $eventCounts = $allLogs | Group-Object EventId | Sort-Object Count -Descending
             [void]$sb.AppendLine('Event Counts:')
@@ -1391,21 +1543,23 @@ function Get-TransportReportData {
     # ── BackPressure ──
     $buildBackPressure = {
         & $sep 'BACK PRESSURE / RESOURCE THROTTLING'
-        try {
-            $srvName = if ($Server) { $Server } else { $env:COMPUTERNAME }
-            $diag = Get-ExchangeDiagnosticInfo -Server $srvName -Process EdgeTransport -Component ResourceThrottling -ErrorAction Stop
-            [void]$sb.AppendLine('Resource Throttling Diagnostics:')
-            [void]$sb.AppendLine($diag)
-        }
-        catch {
-            [void]$sb.AppendLine("  ERROR getting diagnostics: $_")
+        $diagServers = if ($serverTargets.Count -gt 0) { $serverTargets } else { @($env:COMPUTERNAME) }
+        foreach ($srvName in $diagServers) {
+            try {
+                $diag = Get-ExchangeDiagnosticInfo -Server $srvName -Process EdgeTransport -Component ResourceThrottling -ErrorAction Stop
+                [void]$sb.AppendLine("Resource Throttling Diagnostics ($srvName):")
+                [void]$sb.AppendLine($diag)
+            }
+            catch {
+                [void]$sb.AppendLine("  ERROR getting diagnostics ($srvName): $_")
+            }
         }
 
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Queue Database Paths:')
         try {
             $tsParams = @{ ErrorAction = 'Stop' }
-            if ($Server) { $tsParams['Identity'] = $Server }
+            if ($singleServer) { $tsParams['Identity'] = $singleServer }
             $ts = Get-TransportService @tsParams
             foreach ($s in $ts) {
                 [void]$sb.AppendLine("  Server: $($s.Name)")
@@ -1421,7 +1575,7 @@ function Get-TransportReportData {
     # ── Build the requested report ──
     [void]$sb.AppendLine("Exchange Transport Report: $ReportType")
     [void]$sb.AppendLine("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
-    if ($Server) { [void]$sb.AppendLine("Server: $Server") }
+    if ($serverTargets.Count -gt 0) { [void]$sb.AppendLine("Servers: $($serverTargets -join ', ')") }
 
     switch ($ReportType) {
         'Queues'       { & $buildQueues }
@@ -1450,22 +1604,23 @@ function Get-TransportReportData {
 function Get-DashboardData {
     [CmdletBinding()]
     param(
-        [string]$Server
+        [string[]]$Server
     )
 
     $sb = [System.Text.StringBuilder]::new()
 
+    $scopeLabel = if (@($Server | Where-Object { $_ }).Count -gt 0) { ($Server -join ', ') } else { 'local server' }
+
     [void]$sb.AppendLine('EXCHANGE TRANSPORT DASHBOARD')
     [void]$sb.AppendLine("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
+    [void]$sb.AppendLine("Scope: $scopeLabel")
     [void]$sb.AppendLine(('-' * 60))
 
     # ── Queue Summary ──
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('QUEUE OVERVIEW')
     try {
-        $qParams = @{ ErrorAction = 'Stop' }
-        if ($Server) { $qParams['Server'] = $Server }
-        $queues = Get-Queue @qParams
+        $queues = @(Get-ExchangeQueues -Server $Server -ErrorAction SilentlyContinue)
 
         $totalMessages = ($queues | Measure-Object -Property MessageCount -Sum).Sum
         [void]$sb.AppendLine("  Total Queues   : $($queues.Count)")
@@ -1498,18 +1653,26 @@ function Get-DashboardData {
         [void]$sb.AppendLine("DELIVERY STATS (last $label)")
         try {
             $since = (Get-Date).AddHours(-$hours)
-            $baseParams = @{
-                Start       = $since
-                ResultSize  = 'Unlimited'
-                ErrorAction = 'Stop'
-            }
-            if ($Server) { $baseParams['Server'] = $Server }
-            $logs = Get-MessageTrackingLog @baseParams
+            $targets = @($Server | Where-Object { $_ })
+            if ($targets.Count -eq 0) { $targets = @($null) }
 
             $counts = @{}
-            foreach ($entry in $logs) {
-                $eid = $entry.EventId
-                if ($counts.ContainsKey($eid)) { $counts[$eid]++ } else { $counts[$eid] = 1 }
+            foreach ($srv in $targets) {
+                $baseParams = @{
+                    Start       = $since
+                    ResultSize  = 'Unlimited'
+                    ErrorAction = 'Stop'
+                }
+                if ($srv) { $baseParams['Server'] = $srv }
+                try {
+                    foreach ($entry in (Get-MessageTrackingLog @baseParams)) {
+                        $eid = $entry.EventId
+                        if ($counts.ContainsKey($eid)) { $counts[$eid]++ } else { $counts[$eid] = 1 }
+                    }
+                }
+                catch {
+                    [void]$sb.AppendLine("  ($srv ERROR: $_)")
+                }
             }
 
             $received  = if ($counts['RECEIVE'])  { $counts['RECEIVE'] }  else { 0 }
@@ -1563,8 +1726,11 @@ function Get-DashboardData {
     }
 
     try {
+        # Receive connectors live in AD: without -Server the cmdlet returns them org-wide,
+        # which is exactly what an all-servers scope needs
         $rcvParams = @{ ErrorAction = 'Stop' }
-        if ($Server) { $rcvParams['Server'] = $Server }
+        $srvList = @($Server | Where-Object { $_ })
+        if ($srvList.Count -eq 1) { $rcvParams['Server'] = $srvList[0] }
         $rcvConn = Get-ReceiveConnector @rcvParams
         [void]$sb.AppendLine("  Receive Connectors: $($rcvConn.Count)")
         $enabledRcv = ($rcvConn | Where-Object { $_.Enabled }).Count

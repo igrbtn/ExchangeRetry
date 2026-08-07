@@ -1,6 +1,7 @@
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
+    . (Join-Path $script:RepoRoot 'lib/Diagnostics.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
 
     $script:AllScripts = @(
@@ -149,6 +150,115 @@ Describe 'Invoke-MessageRetry' {
         $results.Count | Should -Be 3
         @($results | Where-Object { $_.Success }).Count | Should -Be 2
         ($results | Where-Object { -not $_.Success }).Identity | Should -Be 'bad2'
+    }
+}
+
+Describe 'Multi-server scope' {
+    BeforeAll {
+        function script:Get-Queue {
+            [CmdletBinding()]
+            param([string]$Server, [string]$Filter)
+            if ($Server -eq 'BAD') { throw 'server unreachable' }
+            [PSCustomObject]@{
+                Identity = "$Server\Queue1"; DeliveryType = 'SmtpRelay'; Status = 'Ready'
+                MessageCount = 1; NextHopDomain = 'contoso.com'; LastError = $null; NextRetryTime = $null
+            }
+        }
+        function script:Get-MessageTrackingLog {
+            [CmdletBinding()]
+            param($Server, $Start, $End, $ResultSize, $MessageId, $Sender, $Recipients,
+                  $EventId, $Source, $MessageSubject)
+            [PSCustomObject]@{
+                Timestamp = Get-Date; ServerHostname = $Server; EventId = 'RECEIVE'
+                Recipients = @('user@contoso.com'); RecipientStatus = @()
+                MessageSubject = 'test'; Sender = 's@contoso.com'; ConnectorId = "$Server\Default"
+            }
+        }
+    }
+
+    It 'aggregates queues across all scoped servers' {
+        $q = @(Get-ExchangeQueues -Server @('S1', 'S2'))
+        $q.Count | Should -Be 2
+    }
+
+    It 'returns partial results when one server fails' {
+        $q = @(Get-ExchangeQueues -Server @('S1', 'BAD') -ErrorAction SilentlyContinue)
+        $q.Count | Should -Be 1
+    }
+
+    It 'throws when every server fails' {
+        { Get-ExchangeQueues -Server @('BAD') } | Should -Throw
+    }
+
+    It 'queries tracking logs on every scoped server' {
+        $logs = @(Trace-ExchangeMessage -Server @('S1', 'S2'))
+        $logs.Count | Should -Be 2
+        @($logs.ServerHostname) | Should -Contain 'S1'
+        @($logs.ServerHostname) | Should -Contain 'S2'
+    }
+}
+
+Describe 'Read-LogLines' {
+
+    It 'reads all lines of a file' {
+        $f = Join-Path ([System.IO.Path]::GetTempPath()) "readloglines-$(Get-Random).log"
+        Set-Content -Path $f -Value "line1`nline2`nline3"
+        try {
+            $lines = Read-LogLines -Path $f
+            @($lines).Count | Should -Be 3
+            $lines[1] | Should -Be 'line2'
+        }
+        finally { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'reads a file that another handle holds open for writing' {
+        $f = Join-Path ([System.IO.Path]::GetTempPath()) "locked-$(Get-Random).log"
+        $writer = [System.IO.File]::Open($f, [System.IO.FileMode]::Create,
+            [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        try {
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes("a`r`nb`r`n")
+            $writer.Write($bytes, 0, $bytes.Length)
+            $writer.Flush()
+            $lines = Read-LogLines -Path $f
+            @($lines).Count | Should -Be 2
+        }
+        finally {
+            $writer.Dispose()
+            Remove-Item $f -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Describe 'Get-DnsAutodiscoverRecord' {
+
+    It 'finds A/CNAME and SRV records' {
+        function script:Resolve-DnsName {
+            [CmdletBinding()]
+            param($Name, $Type, $Server)
+            if ($Type -eq 'A') {
+                [PSCustomObject]@{ QueryType = 'CNAME'; NameHost = 'mail.contoso.com' }
+                [PSCustomObject]@{ QueryType = 'A'; IPAddress = '203.0.113.10' }
+            }
+            elseif ($Type -eq 'SRV') {
+                [PSCustomObject]@{ Type = 'SRV'; NameTarget = 'mail.contoso.com'; Port = 443; Priority = 0 }
+            }
+        }
+        $r = Get-DnsAutodiscoverRecord -Domain 'contoso.com'
+        $r.Found | Should -BeTrue
+        $r.CName | Should -Be 'mail.contoso.com'
+        $r.SRV.Port | Should -Be 443
+    }
+
+    It 'passes the external DNS server through to Resolve-DnsName' {
+        $script:capturedServer = $null
+        function script:Resolve-DnsName {
+            [CmdletBinding()]
+            param($Name, $Type, $Server)
+            $script:capturedServer = $Server
+            [PSCustomObject]@{ QueryType = 'A'; IPAddress = '203.0.113.10' }
+        }
+        [void](Get-DnsAutodiscoverRecord -Domain 'contoso.com' -DnsServer '8.8.8.8')
+        $script:capturedServer | Should -Be '8.8.8.8'
     }
 }
 

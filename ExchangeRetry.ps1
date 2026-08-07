@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.6 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.7 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.6.2
+    Version: 0.7.0
 #>
 
 #Requires -Version 5.1
@@ -234,6 +234,89 @@ function Get-SelectedScope {
     return $null
 }
 
+function Get-ScopeServers {
+    # Resolve the Scope selection to a server list. "(All Servers)" must expand to
+    # every transport server: Get-Queue / Get-MessageTrackingLog without -Server
+    # only read the local server, they never aggregate the organization.
+    $scope = Get-SelectedScope
+    if ($scope) { return ,@($scope) }
+    $names = @()
+    try {
+        foreach ($ts in $script:TransportServers) {
+            $n = if ($ts -is [string]) { $ts } else { "$($ts.Name)" }
+            if ($n) { $names += $n }
+        }
+    } catch {}
+    return ,@($names)
+}
+
+function Format-DnsHealthSection {
+    param($Result, [string]$Title)
+
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine("---------- $Title ----------")
+    if (-not $Result) {
+        [void]$sb.AppendLine('  (no data)')
+        return $sb.ToString()
+    }
+
+    [void]$sb.AppendLine("Health: $("$($Result.Health)".ToUpper())")
+    if ($Result.Issues.Count -gt 0) {
+        [void]$sb.AppendLine("Issues: $($Result.Issues -join '; ')")
+    }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- MX RECORDS ---')
+    if ($Result.MX -and ($Result.MX | Measure-Object).Count -gt 0) {
+        foreach ($mx in $Result.MX) {
+            [void]$sb.AppendLine("  Priority: $($mx.Priority)  Server: $($mx.MailServer)  IP: $($mx.IP)")
+        }
+    } else { [void]$sb.AppendLine('  No MX records found') }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- SPF ---')
+    if ($Result.SPF.Record) {
+        [void]$sb.AppendLine("  Record: $($Result.SPF.Record)")
+        [void]$sb.AppendLine("  Qualifier: $($Result.SPF.Qualifier)")
+    } else { [void]$sb.AppendLine('  No SPF record') }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- DKIM ---')
+    if ($Result.DKIM.Record) {
+        [void]$sb.AppendLine("  Selector: $($Result.DKIM.Selector)")
+        [void]$sb.AppendLine("  Key Type: $($Result.DKIM.KeyType)")
+        [void]$sb.AppendLine("  Record: $($Result.DKIM.Record)")
+    } else { [void]$sb.AppendLine('  No DKIM record found') }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- DMARC ---')
+    if ($Result.DMARC.Record) {
+        [void]$sb.AppendLine("  Record: $($Result.DMARC.Record)")
+        [void]$sb.AppendLine("  Policy: $($Result.DMARC.Policy)")
+        [void]$sb.AppendLine("  Subdomain Policy: $($Result.DMARC.SubdomainPolicy)")
+        [void]$sb.AppendLine("  Percentage: $($Result.DMARC.Percentage)")
+        [void]$sb.AppendLine("  Report URI: $($Result.DMARC.ReportUri)")
+    } else { [void]$sb.AppendLine('  No DMARC record') }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- AUTODISCOVER ---')
+    $ad = $Result.Autodiscover
+    if ($ad -and $ad.Found) {
+        if ($ad.CName) {
+            [void]$sb.AppendLine("  $($ad.HostName) CNAME -> $($ad.CName)")
+        }
+        if ($ad.IPAddresses -and @($ad.IPAddresses).Count -gt 0) {
+            [void]$sb.AppendLine("  $($ad.HostName) A: $(@($ad.IPAddresses) -join ', ')")
+        }
+        if ($ad.SRV) {
+            [void]$sb.AppendLine("  SRV _autodiscover._tcp -> $($ad.SRV.Target):$($ad.SRV.Port) (priority $($ad.SRV.Priority))")
+        }
+    } else { [void]$sb.AppendLine('  No Autodiscover records (A/CNAME/SRV)') }
+
+    return $sb.ToString()
+}
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # MAIN GUI FUNCTION
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -242,7 +325,7 @@ function Show-ExchangeRetryGUI {
 
     # ─── Form ────────────────────────────────────────────────────────────────
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.6 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.7 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -365,7 +448,7 @@ function Show-ExchangeRetryGUI {
 
     $refreshDashboard = {
         Update-StatusBar 'Refreshing dashboard...'
-        $scopeVal = Get-SelectedScope
+        $scopeVal = Get-ScopeServers
         Start-AsyncJob -Name 'Dashboard' -Form $form -ScriptBlock {
             param($Server)
             $data = Get-DashboardData -Server $Server
@@ -554,7 +637,7 @@ function Show-ExchangeRetryGUI {
     # --- Queue async actions ---
     $refreshQueues = {
         Update-StatusBar 'Refreshing queues...'
-        $scopeVal = Get-SelectedScope
+        $scopeVal = Get-ScopeServers
         $filterText = $txtQueueFilter.Text
         Start-AsyncJob -Name 'Queues' -Form $form -ScriptBlock {
             param($Server)
@@ -801,7 +884,7 @@ function Show-ExchangeRetryGUI {
     # --- Error actions (async) ---
     $refreshErrors = {
         Update-StatusBar 'Refreshing errors...'
-        $scopeVal = Get-SelectedScope
+        $scopeVal = Get-ScopeServers
         Start-AsyncJob -Name 'RecentErrors' -Form $form -ScriptBlock {
             param($Server)
             return @(Get-RecentErrors -Server $Server)
@@ -1021,8 +1104,8 @@ function Show-ExchangeRetryGUI {
         if ($cmbEventId.SelectedItem -and $cmbEventId.SelectedItem -ne 'All') {
             $searchParams['EventId'] = $cmbEventId.SelectedItem.ToString()
         }
-        $scopeVal = Get-SelectedScope
-        if ($scopeVal) { $searchParams['Server'] = $scopeVal }
+        $scopeVal = Get-ScopeServers
+        if (@($scopeVal).Count -gt 0) { $searchParams['Server'] = $scopeVal }
 
         Start-AsyncJob -Name 'MessageTracking' -Form $form -ScriptBlock {
             param($Params)
@@ -1728,12 +1811,21 @@ function Show-ExchangeRetryGUI {
 
     $dnsToolbar = New-FlowBar -H 38
     $lblDnsDomain = New-InlineLabel -Text 'Domain:'
-    $txtDnsDomain = New-Object System.Windows.Forms.TextBox
+    # Editable combo: accepted domains are offered after connect, free text still allowed
+    $txtDnsDomain = New-Object System.Windows.Forms.ComboBox
     $txtDnsDomain.Width = 250
-    $txtDnsDomain.Height = 24
+    $txtDnsDomain.DropDownStyle = 'DropDown'
+    $txtDnsDomain.AutoCompleteMode = 'SuggestAppend'
+    $txtDnsDomain.AutoCompleteSource = 'ListItems'
     $txtDnsDomain.Margin = New-Object System.Windows.Forms.Padding(3,6,3,4)
+    $lblDnsExternal = New-InlineLabel -Text 'External DNS:' -MarginLeft 10
+    $txtDnsExternal = New-Object System.Windows.Forms.TextBox
+    $txtDnsExternal.Width = 110
+    $txtDnsExternal.Height = 24
+    $txtDnsExternal.Text = '8.8.8.8'
+    $txtDnsExternal.Margin = New-Object System.Windows.Forms.Padding(3,6,3,4)
     $btnDnsCheck = New-Btn -Text 'Check' -W 80 -Color 'Blue'
-    $dnsToolbar.Controls.AddRange(@($lblDnsDomain, $txtDnsDomain, $btnDnsCheck))
+    $dnsToolbar.Controls.AddRange(@($lblDnsDomain, $txtDnsDomain, $lblDnsExternal, $txtDnsExternal, $btnDnsCheck))
 
     $txtDnsResults = New-ConsoleTextBox
     $tabDNS.Controls.Add($txtDnsResults)
@@ -1741,68 +1833,50 @@ function Show-ExchangeRetryGUI {
 
     $btnDnsCheck.Add_Click({
         if (-not $txtDnsDomain.Text) { return }
-        $domain = $txtDnsDomain.Text
-        Update-StatusBar "Checking DNS for $domain..."
+        $domain = $txtDnsDomain.Text.Trim()
+        $extDns = $txtDnsExternal.Text.Trim()
+        Update-StatusBar "Checking DNS for $domain (internal + external)..."
         Start-AsyncJob -Name "DNS $domain" -Form $form -ScriptBlock {
-            param($Domain)
-            return Test-DomainMailHealth -Domain $Domain
-        } -Parameters @{ Domain = $domain } -OnComplete {
+            param($Domain, $ExternalDns)
+            # Internal view: the system resolver (usually AD DNS with the internal zone).
+            # External view: a public resolver, i.e. what the rest of the world sees.
+            $internal = Test-DomainMailHealth -Domain $Domain
+            $external = $null
+            $externalError = $null
+            if ($ExternalDns) {
+                try { $external = Test-DomainMailHealth -Domain $Domain -DnsServer $ExternalDns }
+                catch { $externalError = "$_" }
+            }
+            return @{
+                Internal      = $internal
+                External      = $external
+                ExternalDns   = $ExternalDns
+                ExternalError = $externalError
+            }
+        } -Parameters @{ Domain = $domain; ExternalDns = $extDns } -OnComplete {
             param($result)
             try {
+                $data = @($result) | Select-Object -First 1
                 $sb = [System.Text.StringBuilder]::new()
-                [void]$sb.AppendLine("=" * 60)
-                [void]$sb.AppendLine("DOMAIN MAIL HEALTH: $($result.Domain)")
-                [void]$sb.AppendLine("=" * 60)
+                [void]$sb.AppendLine('=' * 60)
+                [void]$sb.AppendLine("DOMAIN MAIL HEALTH: $domain")
+                [void]$sb.AppendLine('=' * 60)
 
-                $healthColor = switch ($result.Health) { 'Good' { 'GOOD' } 'Warning' { 'WARNING' } 'Bad' { 'BAD' } default { $result.Health } }
-                [void]$sb.AppendLine("Health: $healthColor")
-                if ($result.Issues.Count -gt 0) {
-                    [void]$sb.AppendLine("Issues: $($result.Issues -join '; ')")
+                [void]$sb.Append((Format-DnsHealthSection -Result $data.Internal -Title 'INTERNAL VIEW (system DNS)'))
+
+                if ($data.External) {
+                    [void]$sb.Append((Format-DnsHealthSection -Result $data.External -Title "EXTERNAL VIEW ($($data.ExternalDns))"))
+                } elseif ($data.ExternalDns) {
+                    [void]$sb.AppendLine('')
+                    [void]$sb.AppendLine("---------- EXTERNAL VIEW ($($data.ExternalDns)) ----------")
+                    [void]$sb.AppendLine("  Query failed: $($data.ExternalError)")
+                    [void]$sb.AppendLine('  (check firewall: outbound DNS 53/udp+tcp to the external resolver)')
                 }
-                [void]$sb.AppendLine("")
-
-                [void]$sb.AppendLine("--- MX RECORDS ---")
-                if ($result.MX -and ($result.MX | Measure-Object).Count -gt 0) {
-                    foreach ($mx in $result.MX) {
-                        [void]$sb.AppendLine("  Priority: $($mx.Priority)  Server: $($mx.MailServer)  IP: $($mx.IP)")
-                    }
-                } else { [void]$sb.AppendLine("  No MX records found") }
-                [void]$sb.AppendLine("")
-
-                [void]$sb.AppendLine("--- SPF ---")
-                if ($result.SPF.Record) {
-                    [void]$sb.AppendLine("  Record: $($result.SPF.Record)")
-                    [void]$sb.AppendLine("  Qualifier: $($result.SPF.Qualifier)")
-                    if ($result.SPF.Mechanisms) {
-                        [void]$sb.AppendLine("  Mechanisms:")
-                        foreach ($m in $result.SPF.Mechanisms) {
-                            [void]$sb.AppendLine("    $($m.Qualifier)$($m.Mechanism)")
-                        }
-                    }
-                } else { [void]$sb.AppendLine("  No SPF record") }
-                [void]$sb.AppendLine("")
-
-                [void]$sb.AppendLine("--- DKIM ---")
-                if ($result.DKIM.Record) {
-                    [void]$sb.AppendLine("  Selector: $($result.DKIM.Selector)")
-                    [void]$sb.AppendLine("  Key Type: $($result.DKIM.KeyType)")
-                    [void]$sb.AppendLine("  Record: $($result.DKIM.Record)")
-                } else { [void]$sb.AppendLine("  No DKIM record found") }
-                [void]$sb.AppendLine("")
-
-                [void]$sb.AppendLine("--- DMARC ---")
-                if ($result.DMARC.Record) {
-                    [void]$sb.AppendLine("  Record: $($result.DMARC.Record)")
-                    [void]$sb.AppendLine("  Policy: $($result.DMARC.Policy)")
-                    [void]$sb.AppendLine("  Subdomain Policy: $($result.DMARC.SubdomainPolicy)")
-                    [void]$sb.AppendLine("  Percentage: $($result.DMARC.Percentage)")
-                    [void]$sb.AppendLine("  Report URI: $($result.DMARC.ReportUri)")
-                    [void]$sb.AppendLine("  DKIM Alignment: $($result.DMARC.DkimAlignment)")
-                    [void]$sb.AppendLine("  SPF Alignment: $($result.DMARC.SpfAlignment)")
-                } else { [void]$sb.AppendLine("  No DMARC record") }
 
                 $txtDnsResults.Text = $sb.ToString()
-                Update-StatusBar "DNS check complete: $healthColor"
+                $ih = "$($data.Internal.Health)".ToUpper()
+                $eh = if ($data.External) { "$($data.External.Health)".ToUpper() } else { 'N/A' }
+                Update-StatusBar "DNS check: internal=$ih, external=$eh"
             } catch {
                 Update-StatusBar "DNS UI error: $_"
             }
@@ -2087,8 +2161,8 @@ function Show-ExchangeRetryGUI {
             Start = (Get-Date).AddHours(-$hours)
             End   = Get-Date
         }
-        $scopeVal = Get-SelectedScope
-        if ($scopeVal) { $statsParams['Server'] = $scopeVal }
+        $scopeVal = Get-ScopeServers
+        if (@($scopeVal).Count -gt 0) { $statsParams['Server'] = $scopeVal }
 
         Start-AsyncJob -Name "Statistics ($periodText)" -Form $form -ScriptBlock {
             param($Params)
@@ -2178,11 +2252,11 @@ function Show-ExchangeRetryGUI {
     $btnRunReport.Add_Click({
         $reportType = $cmbReportType.SelectedItem.ToString()
         Update-StatusBar "Running $reportType report..."
-        $scopeVal = Get-SelectedScope
+        $scopeVal = Get-ScopeServers
         Start-AsyncJob -Name "Report: $reportType" -Form $form -ScriptBlock {
             param($ReportType, $Server)
             $p = @{ ReportType = $ReportType }
-            if ($Server) { $p['Server'] = $Server }
+            if (@($Server).Count -gt 0) { $p['Server'] = $Server }
             return (Get-TransportReportData @p)
         } -Parameters @{ ReportType = $reportType; Server = $scopeVal } -OnComplete {
             param($result)
@@ -2302,6 +2376,28 @@ function Show-ExchangeRetryGUI {
                 Update-StatusBar "Log paths error: $_"
             }
         } -OnError { param($err) Update-StatusBar "Log paths: $err" }
+
+        # Populate the DNS check dropdown with the organization's accepted domains
+        Start-AsyncJob -Name 'AcceptedDomains' -Form $form -ScriptBlock {
+            return @(Get-ExchangeAcceptedDomains)
+        } -OnComplete {
+            param($result)
+            try {
+                $txtDnsDomain.Items.Clear()
+                $defaultDomain = $null
+                foreach ($d in @($result)) {
+                    $dn = "$($d.DomainName)"
+                    if ($dn) { [void]$txtDnsDomain.Items.Add($dn) }
+                    if ($d.Default -and $dn) { $defaultDomain = $dn }
+                }
+                if (-not $txtDnsDomain.Text -and $defaultDomain) {
+                    $txtDnsDomain.Text = $defaultDomain
+                }
+            } catch {}
+        } -OnError {
+            param($err)
+            Update-StatusBar "Accepted domains: $err"
+        }
 
         # Auto-refresh initial data
         & $refreshDashboard

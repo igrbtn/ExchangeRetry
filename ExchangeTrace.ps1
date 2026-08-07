@@ -5,7 +5,7 @@
     Парсит заголовки писем (Received, X-MS-Exchange-*), ищет по транспортным логам,
     строит маршрут прохождения письма через серверы, генерирует отчёты.
 .NOTES
-    Version: 0.6.2
+    Version: 0.7.0
 .EXAMPLE
     .\ExchangeTrace.ps1 -HeaderFile .\header.txt
     .\ExchangeTrace.ps1 -MessageId "<abc@domain.com>" -Server exchange01

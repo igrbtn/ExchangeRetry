@@ -6,7 +6,7 @@
     Dot-source this file to import DNS mail diagnostics (MX/SPF/DKIM/DMARC),
     transport rule inspection and certificate monitoring.
 .NOTES
-    Version: 0.6.1
+    Version: 0.7.0
 #>
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -19,16 +19,23 @@ function Get-DnsMxRecord {
         Resolve MX records for a domain.
     .PARAMETER Domain
         The domain to query MX records for.
+    .PARAMETER DnsServer
+        Optional DNS server to query (e.g. 8.8.8.8 for the external view).
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
-        [string]$Domain
+        [string]$Domain,
+
+        [string]$DnsServer
     )
 
+    $dns = @{}
+    if ($DnsServer) { $dns['Server'] = $DnsServer }
+
     try {
-        $mxRecords = Resolve-DnsName -Name $Domain -Type MX -ErrorAction Stop |
+        $mxRecords = Resolve-DnsName -Name $Domain -Type MX -ErrorAction Stop @dns |
             Where-Object { $_.QueryType -eq 'MX' }
 
         if (-not $mxRecords) {
@@ -39,7 +46,7 @@ function Get-DnsMxRecord {
         $results = foreach ($mx in $mxRecords | Sort-Object Preference) {
             $ip = $null
             try {
-                $aRecord = Resolve-DnsName -Name $mx.NameExchange -Type A -ErrorAction Stop |
+                $aRecord = Resolve-DnsName -Name $mx.NameExchange -Type A -ErrorAction Stop @dns |
                     Where-Object { $_.QueryType -eq 'A' } | Select-Object -First 1
                 $ip = $aRecord.IPAddress
             }
@@ -73,11 +80,16 @@ function Get-DnsSpfRecord {
     param(
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
-        [string]$Domain
+        [string]$Domain,
+
+        [string]$DnsServer
     )
 
+    $dns = @{}
+    if ($DnsServer) { $dns['Server'] = $DnsServer }
+
     try {
-        $txtRecords = Resolve-DnsName -Name $Domain -Type TXT -ErrorAction Stop |
+        $txtRecords = Resolve-DnsName -Name $Domain -Type TXT -ErrorAction Stop @dns |
             Where-Object { $_.QueryType -eq 'TXT' }
 
         $spfRecord = $txtRecords | Where-Object {
@@ -153,8 +165,13 @@ function Get-DnsDkimRecord {
         [ValidateNotNullOrEmpty()]
         [string]$Domain,
 
-        [string]$Selector = 'default'
+        [string]$Selector = 'default',
+
+        [string]$DnsServer
     )
+
+    $dns = @{}
+    if ($DnsServer) { $dns['Server'] = $DnsServer }
 
     $selectors = if ($Selector -ne 'default') {
         @($Selector)
@@ -166,7 +183,7 @@ function Get-DnsDkimRecord {
     foreach ($sel in $selectors) {
         $dkimName = "$sel._domainkey.$Domain"
         try {
-            $txtRecords = Resolve-DnsName -Name $dkimName -Type TXT -ErrorAction Stop |
+            $txtRecords = Resolve-DnsName -Name $dkimName -Type TXT -ErrorAction Stop @dns |
                 Where-Object { $_.QueryType -eq 'TXT' }
 
             if (-not $txtRecords) { continue }
@@ -213,12 +230,17 @@ function Get-DnsDmarcRecord {
     param(
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
-        [string]$Domain
+        [string]$Domain,
+
+        [string]$DnsServer
     )
+
+    $dns = @{}
+    if ($DnsServer) { $dns['Server'] = $DnsServer }
 
     try {
         $dmarcName = "_dmarc.$Domain"
-        $txtRecords = Resolve-DnsName -Name $dmarcName -Type TXT -ErrorAction Stop |
+        $txtRecords = Resolve-DnsName -Name $dmarcName -Type TXT -ErrorAction Stop @dns |
             Where-Object { $_.QueryType -eq 'TXT' }
 
         $dmarcRecord = $txtRecords | Where-Object {
@@ -278,14 +300,11 @@ function Get-DnsDmarcRecord {
     }
 }
 
-function Test-DomainMailHealth {
+function Get-DnsAutodiscoverRecord {
     <#
     .SYNOPSIS
-        Run all DNS mail checks (MX, SPF, DKIM, DMARC) and return a health assessment.
-    .PARAMETER Domain
-        The domain to check.
-    .PARAMETER DkimSelector
-        DKIM selector to use (default: tries common selectors).
+        Resolve Autodiscover records for a domain:
+        autodiscover.<domain> (A/CNAME) and _autodiscover._tcp.<domain> (SRV).
     #>
     [CmdletBinding()]
     param(
@@ -293,13 +312,82 @@ function Test-DomainMailHealth {
         [ValidateNotNullOrEmpty()]
         [string]$Domain,
 
-        [string]$DkimSelector = 'default'
+        [string]$DnsServer
     )
 
-    $mx    = Get-DnsMxRecord    -Domain $Domain
-    $spf   = Get-DnsSpfRecord   -Domain $Domain
-    $dkim  = Get-DnsDkimRecord  -Domain $Domain -Selector $DkimSelector
-    $dmarc = Get-DnsDmarcRecord -Domain $Domain
+    $dns = @{}
+    if ($DnsServer) { $dns['Server'] = $DnsServer }
+
+    $hostName = "autodiscover.$Domain"
+    $cname = $null
+    $ips = @()
+    try {
+        $res = Resolve-DnsName -Name $hostName -Type A -ErrorAction Stop @dns
+        $cname = ($res | Where-Object { $_.QueryType -eq 'CNAME' } | Select-Object -First 1).NameHost
+        $ips = @($res | Where-Object { $_.QueryType -in @('A', 'AAAA') } | ForEach-Object { $_.IPAddress })
+    }
+    catch {
+        Write-Verbose "No A/CNAME record for '$hostName': $_"
+    }
+
+    $srv = $null
+    try {
+        $srvRec = Resolve-DnsName -Name "_autodiscover._tcp.$Domain" -Type SRV -ErrorAction Stop @dns |
+            Where-Object { $_.Type -eq 'SRV' } | Select-Object -First 1
+        if ($srvRec) {
+            $srv = [PSCustomObject]@{
+                Target   = $srvRec.NameTarget
+                Port     = $srvRec.Port
+                Priority = $srvRec.Priority
+            }
+        }
+    }
+    catch {
+        Write-Verbose "No SRV record for '_autodiscover._tcp.$Domain': $_"
+    }
+
+    return [PSCustomObject]@{
+        Domain      = $Domain
+        HostName    = $hostName
+        CName       = $cname
+        IPAddresses = $ips
+        SRV         = $srv
+        Found       = ([bool]$cname -or $ips.Count -gt 0 -or $null -ne $srv)
+    }
+}
+
+function Test-DomainMailHealth {
+    <#
+    .SYNOPSIS
+        Run all DNS mail checks (MX, SPF, DKIM, DMARC, Autodiscover) and return
+        a health assessment.
+    .PARAMETER Domain
+        The domain to check.
+    .PARAMETER DkimSelector
+        DKIM selector to use (default: tries common selectors).
+    .PARAMETER DnsServer
+        Optional DNS server for the lookup (e.g. 8.8.8.8 for the external view;
+        omit to use the system resolver - the internal view).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Domain,
+
+        [string]$DkimSelector = 'default',
+
+        [string]$DnsServer
+    )
+
+    $dns = @{}
+    if ($DnsServer) { $dns['DnsServer'] = $DnsServer }
+
+    $mx    = Get-DnsMxRecord    -Domain $Domain @dns
+    $spf   = Get-DnsSpfRecord   -Domain $Domain @dns
+    $dkim  = Get-DnsDkimRecord  -Domain $Domain -Selector $DkimSelector @dns
+    $dmarc = Get-DnsDmarcRecord -Domain $Domain @dns
+    $autod = Get-DnsAutodiscoverRecord -Domain $Domain @dns
 
     # --- Health assessment ---
     $issues = @()
@@ -326,6 +414,10 @@ function Test-DomainMailHealth {
         $issues += 'DMARC policy is none (monitor only)'
     }
 
+    if (-not $autod.Found) {
+        $issues += 'No Autodiscover record (A/CNAME or SRV)'
+    }
+
     $health = if ($issues.Count -eq 0) {
         'Good'
     }
@@ -337,13 +429,15 @@ function Test-DomainMailHealth {
     }
 
     return [PSCustomObject]@{
-        Domain     = $Domain
-        MX         = $mx
-        SPF        = $spf
-        DKIM       = $dkim
-        DMARC      = $dmarc
-        Health     = $health
-        Issues     = $issues
+        Domain       = $Domain
+        DnsServer    = $DnsServer
+        MX           = $mx
+        SPF          = $spf
+        DKIM         = $dkim
+        DMARC        = $dmarc
+        Autodiscover = $autod
+        Health       = $health
+        Issues       = $issues
     }
 }
 
