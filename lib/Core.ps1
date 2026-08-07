@@ -189,8 +189,7 @@ function Get-TransportLoggingStatus {
 
         return [PSCustomObject]@{
             ServerName                  = "$($ts.Name)"
-            ProtocolLoggingLevel_Send   = "$($ts.IntraOrgConnectorProtocolLoggingLevel)"
-            ProtocolLoggingLevel_Recv   = "$($ts.IntraOrgConnectorProtocolLoggingLevel)"
+            IntraOrgProtocolLoggingLevel = "$($ts.IntraOrgConnectorProtocolLoggingLevel)"
             ConnectivityLogEnabled      = [bool]$ts.ConnectivityLogEnabled
             MessageTrackingLogEnabled   = [bool]$ts.MessageTrackingLogEnabled
             PipelineTracingEnabled      = [bool]$ts.PipelineTracingEnabled
@@ -309,7 +308,7 @@ function Get-QueueMessages {
 
     try {
         $messages = Get-Message -Queue $QueueIdentity -ResultSize $ResultSize -ErrorAction Stop |
-            Select-Object Identity, FromAddress, Status, Size, Subject,
+            Select-Object Identity, InternetMessageId, FromAddress, Status, Size, Subject,
                           DateReceived, LastError, SourceIP, SCL, RetryCount
 
         return $messages
@@ -466,7 +465,6 @@ function Trace-ExchangeMessage {
         if ($Recipient)   { $params['Recipients']   = $Recipient }
         if ($Server)      { $params['Server']      = $Server }
         if ($EventId)     { $params['EventId']     = $EventId }
-        if ($ConnectorId) { $params['ConnectorId'] = $ConnectorId }
         if ($Source)       { $params['Source']      = $Source }
         if ($Start)        { $params['Start']      = $Start }
         if ($End)          { $params['End']        = $End }
@@ -483,9 +481,15 @@ function Trace-ExchangeMessage {
                           ServerIp, ServerHostname, ConnectorId,
                           Source, EventId, InternalMessageId, MessageId,
                           @{N='Recipients';E={($_.Recipients -join '; ')}},
+                          @{N='RecipientStatus';E={($_.RecipientStatus -join '; ')}},
                           Sender, ReturnPath, Directionality,
                           @{N='Subject';E={$_.MessageSubject}},
                           TotalBytes, RecipientCount
+
+        # Get-MessageTrackingLog has no -ConnectorId parameter (Exchange 2013-2019/SE): filter client-side
+        if ($ConnectorId) {
+            $logs = $logs | Where-Object { "$($_.ConnectorId)" -like "*$ConnectorId*" }
+        }
 
         return $logs
     }
@@ -609,6 +613,7 @@ function Parse-EmailHeaders {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
+        [AllowEmptyString()]
         [Alias('HeaderText')]
         [string]$RawHeaders
     )
@@ -812,6 +817,44 @@ function Parse-EmailHeaders {
 # Log Parsing
 # ──────────────────────────────────────────────────────────────────────────────
 
+function Split-LogLine {
+    <#
+    .SYNOPSIS
+        Split a CSV log line honoring double-quoted fields.
+        Exchange quotes fields that contain commas (e.g. SMTP banners in protocol logs).
+    #>
+    [CmdletBinding()]
+    param([string]$Line)
+
+    if ($Line.IndexOf('"') -lt 0) {
+        return ,($Line -split ',')
+    }
+
+    $fields = [System.Collections.Generic.List[string]]::new()
+    $sb = [System.Text.StringBuilder]::new()
+    $inQuotes = $false
+    for ($i = 0; $i -lt $Line.Length; $i++) {
+        $ch = $Line[$i]
+        if ($ch -eq '"') {
+            if ($inQuotes -and ($i + 1) -lt $Line.Length -and $Line[$i + 1] -eq '"') {
+                [void]$sb.Append('"')
+                $i++
+            } else {
+                $inQuotes = -not $inQuotes
+            }
+        }
+        elseif ($ch -eq ',' -and -not $inQuotes) {
+            $fields.Add($sb.ToString())
+            [void]$sb.Clear()
+        }
+        else {
+            [void]$sb.Append($ch)
+        }
+    }
+    $fields.Add($sb.ToString())
+    return ,$fields.ToArray()
+}
+
 function Parse-SmtpProtocolLog {
     [CmdletBinding()]
     param(
@@ -845,25 +888,23 @@ function Parse-SmtpProtocolLog {
 
         foreach ($file in $files) {
             $fieldNames = $null
-            $content = Get-Content -Path $file.FullName -ErrorAction Stop
 
-            foreach ($line in $content) {
+            foreach ($line in [System.IO.File]::ReadLines($file.FullName)) {
                 # Skip empty lines
                 if ([string]::IsNullOrWhiteSpace($line)) { continue }
 
                 # Parse #Fields header
                 if ($line -match '^#Fields:\s*(.+)$') {
-                    $fieldNames = $Matches[1] -split ','
-                    $fieldNames = $fieldNames | ForEach-Object { $_.Trim() }
+                    $fieldNames = ($Matches[1] -split ',') | ForEach-Object { $_.Trim() }
                     continue
                 }
 
                 # Skip other comment lines
-                if ($line -match '^#') { continue }
+                if ($line.StartsWith('#')) { continue }
 
                 if ($null -eq $fieldNames) { continue }
 
-                $values = $line -split ','
+                $values = Split-LogLine -Line $line
                 $entry = [ordered]@{
                     _SourceFile = $file.Name
                 }
@@ -915,6 +956,9 @@ function Search-TransportLogs {
             throw "Log path not found: $LogPath"
         }
 
+        # Pattern is treated as regex; fall back to literal match if it does not compile
+        try { [void][regex]::new($Pattern) } catch { $Pattern = [regex]::Escape($Pattern) }
+
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
                 Get-ChildItem -Path "$LogPath\*" -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
@@ -931,7 +975,7 @@ function Search-TransportLogs {
         $results = [System.Collections.Generic.List[PSObject]]::new()
 
         foreach ($file in $files) {
-            $lines = Get-Content -Path $file.FullName -ErrorAction Stop
+            $lines = [System.IO.File]::ReadAllLines($file.FullName)
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($lines[$i] -match $Pattern) {
                     $ctxStart = [Math]::Max(0, $i - $ContextLines)
@@ -993,21 +1037,19 @@ function Parse-ConnectivityLog {
 
         foreach ($file in $files) {
             $fieldNames = $null
-            $content = Get-Content -Path $file.FullName -ErrorAction Stop
 
-            foreach ($line in $content) {
+            foreach ($line in [System.IO.File]::ReadLines($file.FullName)) {
                 if ([string]::IsNullOrWhiteSpace($line)) { continue }
 
                 if ($line -match '^#Fields:\s*(.+)$') {
-                    $fieldNames = $Matches[1] -split ','
-                    $fieldNames = $fieldNames | ForEach-Object { $_.Trim() }
+                    $fieldNames = ($Matches[1] -split ',') | ForEach-Object { $_.Trim() }
                     continue
                 }
 
-                if ($line -match '^#') { continue }
+                if ($line.StartsWith('#')) { continue }
                 if ($null -eq $fieldNames) { continue }
 
-                $values = $line -split ','
+                $values = Split-LogLine -Line $line
                 $entry = [ordered]@{
                     _SourceFile = $file.Name
                 }
@@ -1162,9 +1204,8 @@ function Get-TransportReportData {
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Recent Agent Log Entries (last 100):')
         try {
-            $agentParams = @{ ErrorAction = 'Stop' }
-            if ($Server) { $agentParams['Server'] = $Server }
-            $agentLogs = Get-AgentLog @agentParams | Select-Object -Last 100
+            # Get-AgentLog has no -Server parameter (Exchange 2013-2019/SE); it reads the session server's logs
+            $agentLogs = Get-AgentLog -ErrorAction Stop | Select-Object -Last 100
             foreach ($entry in $agentLogs) {
                 [void]$sb.AppendLine("  $($entry.Timestamp) | $($entry.Agent) | $($entry.Event) | $($entry.Action) | $($entry.SmtpResponse)")
             }
@@ -1451,6 +1492,7 @@ function Get-DashboardData {
     }
 
     # ── Delivery Stats ──
+    # Returns a counts hashtable so callers (alerts) can evaluate thresholds
     $buildStats = { param($label, $hours)
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine("DELIVERY STATS (last $label)")
@@ -1487,14 +1529,24 @@ function Get-DashboardData {
             [void]$sb.AppendLine("  Deferred  : $deferred")
             [void]$sb.AppendLine("  DSN       : $dsn")
             [void]$sb.AppendLine("  Delivery Rate : $rate%")
+
+            return @{
+                Received  = $received
+                Delivered = $delivered
+                Sent      = $sent
+                Failed    = $failed
+                Deferred  = $deferred
+                DSN       = $dsn
+            }
         }
         catch {
             [void]$sb.AppendLine("  ERROR: $_")
+            return @{}
         }
     }
 
-    & $buildStats '1 hour' 1
-    & $buildStats '24 hours' 24
+    [void](& $buildStats '1 hour' 1)
+    $stats24 = & $buildStats '24 hours' 24
 
     # ── Connector Health ──
     [void]$sb.AppendLine('')
@@ -1523,7 +1575,10 @@ function Get-DashboardData {
         [void]$sb.AppendLine("  Receive Connectors: ERROR - $_")
     }
 
-    return $sb.ToString()
+    return [PSCustomObject]@{
+        Text          = $sb.ToString()
+        DeliveryStats = $stats24
+    }
 }
 
 # ──────────────────────────────────────────────────────────────────────────────

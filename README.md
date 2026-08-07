@@ -222,6 +222,8 @@ Invoke-Pester -Path ./tests/
 
 ## Version
 
+**0.6.1** - Fixed broken Retry Queue / queue message loading (parameter name mismatch), message actions now use queue message Identity and report per-item success/failure. Exchange 2019/SE cmdlet compatibility: removed unsupported -ConnectorId (Get-MessageTrackingLog) and -Server (Get-AgentLog) parameters. Deduplicated Parse-ConnectivityLog, quote-aware CSV log parsing, CLI reuses lib/Core.ps1, delivery-rate alert wired to dashboard stats, typed grid sorting.
+
 **0.6.0** - EMS auto-detection with snap-in loading in runspaces. Auto-discover Exchange server and transport log paths. Message Tracking: color-coded EventId (12 types), MessageId click-highlight, column chooser, CSV export. Header Analyzer: ARC chain, multiple DKIM signatures, notable headers. Log parsing with recursive search. Statistics in MB.
 
 **0.5.0** - Full async architecture with runspaces, job console, progress bars. 9 tabs: Dashboard, Queues+Errors, Message Tracking with Path/Cross-Server, Protocol Logs, Log Search, Header Analyzer, Diagnostics (DNS/Rules/Certs/ConnLogs), Statistics, Reports.

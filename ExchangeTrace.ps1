@@ -5,7 +5,7 @@
     Парсит заголовки писем (Received, X-MS-Exchange-*), ищет по транспортным логам,
     строит маршрут прохождения письма через серверы, генерирует отчёты.
 .NOTES
-    Version: 0.1.0
+    Version: 0.6.1
 .EXAMPLE
     .\ExchangeTrace.ps1 -HeaderFile .\header.txt
     .\ExchangeTrace.ps1 -MessageId "<abc@domain.com>" -Server exchange01
@@ -64,137 +64,9 @@ param(
     [string]$OutputFormat = 'Table'
 )
 
-# ─── Header Parsing ──────────────────────────────────────────────────────────
-
-function Parse-EmailHeaders {
-    <#
-    .SYNOPSIS
-        Парсит заголовки email и извлекает маршрут прохождения.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$RawHeaders
-    )
-
-    $result = [PSCustomObject]@{
-        Hops           = @()
-        MessageId      = $null
-        From           = $null
-        To             = $null
-        Subject        = $null
-        Date           = $null
-        ContentType    = $null
-        SPF            = $null
-        DKIM           = $null
-        DMARC          = $null
-        XHeaders       = @{}
-        TotalHops      = 0
-        TotalDelayMs   = 0
-    }
-
-    # Extract simple headers
-    if ($RawHeaders -match '(?m)^Message-ID:\s*(.+)$') {
-        $result.MessageId = $Matches[1].Trim()
-    }
-    if ($RawHeaders -match '(?m)^From:\s*(.+)$') {
-        $result.From = $Matches[1].Trim()
-    }
-    if ($RawHeaders -match '(?m)^To:\s*(.+)$') {
-        $result.To = $Matches[1].Trim()
-    }
-    if ($RawHeaders -match '(?m)^Subject:\s*(.+)$') {
-        $result.Subject = $Matches[1].Trim()
-    }
-    if ($RawHeaders -match '(?m)^Date:\s*(.+)$') {
-        $result.Date = $Matches[1].Trim()
-    }
-
-    # Extract authentication results
-    if ($RawHeaders -match '(?m)spf=(\w+)') {
-        $result.SPF = $Matches[1]
-    }
-    if ($RawHeaders -match '(?m)dkim=(\w+)') {
-        $result.DKIM = $Matches[1]
-    }
-    if ($RawHeaders -match '(?m)dmarc=(\w+)') {
-        $result.DMARC = $Matches[1]
-    }
-
-    # Extract X-MS-Exchange-* and other X- headers
-    $xHeaderMatches = [regex]::Matches($RawHeaders, '(?m)^(X-[\w-]+):\s*(.+)$')
-    foreach ($match in $xHeaderMatches) {
-        $headerName = $match.Groups[1].Value
-        $headerValue = $match.Groups[2].Value.Trim()
-        $result.XHeaders[$headerName] = $headerValue
-    }
-
-    # Parse Received headers (bottom-to-top = chronological order)
-    # Unfold multi-line Received headers
-    $unfolded = $RawHeaders -replace '(\r?\n)\s+', ' '
-    $receivedMatches = [regex]::Matches($unfolded, '(?m)^Received:\s*(.+?)(?=^[\w-]+:|\z)', [System.Text.RegularExpressions.RegexOptions]::Multiline)
-
-    $hops = @()
-    foreach ($match in $receivedMatches) {
-        $receivedLine = $match.Groups[1].Value.Trim()
-
-        $hop = [PSCustomObject]@{
-            Raw       = $receivedLine
-            From      = $null
-            By        = $null
-            With      = $null
-            Timestamp = $null
-            Delay     = $null
-        }
-
-        # Parse "from <server>"
-        if ($receivedLine -match 'from\s+([\w\.\-]+(?:\s*\([^\)]*\))?)') {
-            $hop.From = $Matches[1].Trim()
-        }
-
-        # Parse "by <server>"
-        if ($receivedLine -match 'by\s+([\w\.\-]+(?:\s*\([^\)]*\))?)') {
-            $hop.By = $Matches[1].Trim()
-        }
-
-        # Parse "with <protocol>"
-        if ($receivedLine -match 'with\s+(\w+)') {
-            $hop.With = $Matches[1]
-        }
-
-        # Parse timestamp at the end (after ;)
-        if ($receivedLine -match ';\s*(.+)$') {
-            $tsString = $Matches[1].Trim()
-            try {
-                $hop.Timestamp = [datetime]::Parse($tsString)
-            }
-            catch {
-                $hop.Timestamp = $tsString
-            }
-        }
-
-        $hops += $hop
-    }
-
-    # Reverse to chronological order (earliest first)
-    [Array]::Reverse($hops)
-
-    # Calculate delays between hops
-    for ($i = 1; $i -lt $hops.Count; $i++) {
-        if ($hops[$i].Timestamp -is [datetime] -and $hops[$i - 1].Timestamp -is [datetime]) {
-            $delay = ($hops[$i].Timestamp - $hops[$i - 1].Timestamp)
-            $hops[$i].Delay = $delay
-        }
-    }
-
-    $result.Hops = $hops
-    $result.TotalHops = $hops.Count
-    if ($hops.Count -ge 2 -and $hops[0].Timestamp -is [datetime] -and $hops[-1].Timestamp -is [datetime]) {
-        $result.TotalDelayMs = ($hops[-1].Timestamp - $hops[0].Timestamp).TotalMilliseconds
-    }
-
-    return $result
-}
+# Shared function library: Parse-EmailHeaders, Trace-ExchangeMessage,
+# Search-TransportLogs, log parsers and export helpers
+. (Join-Path $PSScriptRoot 'lib/Core.ps1')
 
 function Format-HeaderTrace {
     <#
@@ -227,12 +99,18 @@ function Format-HeaderTrace {
     Write-Host "  DMARC : $(if ($ParsedHeaders.DMARC) { $ParsedHeaders.DMARC } else { 'N/A' })" -ForegroundColor $dmarcColor
 
     # Route
-    Write-Host "`n── Route ($($ParsedHeaders.TotalHops) hops, total: $([math]::Round($ParsedHeaders.TotalDelayMs / 1000, 2))s) ──" -ForegroundColor Yellow
+    $hopList = @($ParsedHeaders.Hops)
+    $totalSec = 0
+    $dtHops = @($hopList | Where-Object { $_.Timestamp -is [datetime] })
+    if ($dtHops.Count -ge 2) {
+        $totalSec = [math]::Round(($dtHops[-1].Timestamp - $dtHops[0].Timestamp).TotalSeconds, 2)
+    }
+    Write-Host "`n── Route ($($hopList.Count) hops, total: ${totalSec}s) ──" -ForegroundColor Yellow
     $hopNum = 0
-    foreach ($hop in $ParsedHeaders.Hops) {
+    foreach ($hop in $hopList) {
         $hopNum++
         $delayStr = ''
-        if ($hop.Delay) {
+        if ($hop.Delay -is [TimeSpan] -and $hop.Delay.TotalSeconds -gt 0) {
             $delaySec = [math]::Round($hop.Delay.TotalSeconds, 2)
             $delayColor = if ($delaySec -gt 5) { 'Red' } elseif ($delaySec -gt 1) { 'Yellow' } else { 'Green' }
             $delayStr = " [+${delaySec}s]"
@@ -264,111 +142,7 @@ function Format-HeaderTrace {
     Write-Host "`n═══════════════════════════════════════════════════════════════`n" -ForegroundColor Cyan
 }
 
-# ─── Transport Log Search ────────────────────────────────────────────────────
-
-function Search-TransportLogs {
-    <#
-    .SYNOPSIS
-        Поиск по текстовым транспортным логам Exchange (SMTP Send/Receive, Message Tracking).
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$LogPath,
-
-        [Parameter(Mandatory)]
-        [string]$Pattern,
-
-        [int]$ContextLines = 2
-    )
-
-    if (-not (Test-Path $LogPath)) {
-        Write-Error "Log path not found: $LogPath"
-        return
-    }
-
-    $logFiles = Get-ChildItem -Path $LogPath -Filter '*.log' -Recurse |
-        Sort-Object LastWriteTime -Descending
-
-    if ($logFiles.Count -eq 0) {
-        Write-Warning "No .log files found in $LogPath"
-        return
-    }
-
-    Write-Host "Searching $($logFiles.Count) log files for '$Pattern'..." -ForegroundColor Cyan
-
-    $allMatches = @()
-
-    foreach ($file in $logFiles) {
-        $lines = Get-Content -Path $file.FullName -ErrorAction SilentlyContinue
-        for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match [regex]::Escape($Pattern)) {
-                $startLine = [Math]::Max(0, $i - $ContextLines)
-                $endLine = [Math]::Min($lines.Count - 1, $i + $ContextLines)
-                $context = $lines[$startLine..$endLine] -join "`n"
-
-                $allMatches += [PSCustomObject]@{
-                    File      = $file.Name
-                    FilePath  = $file.FullName
-                    Line      = $i + 1
-                    Match     = $lines[$i]
-                    Context   = $context
-                    Timestamp = $file.LastWriteTime
-                }
-            }
-        }
-    }
-
-    Write-Host "Found $($allMatches.Count) match(es) across $($logFiles.Count) file(s)" -ForegroundColor Green
-    return $allMatches
-}
-
-# ─── Message Tracking (Exchange cmdlets) ─────────────────────────────────────
-
-function Trace-ExchangeMessage {
-    <#
-    .SYNOPSIS
-        Трассировка сообщения через Get-MessageTrackingLog.
-    #>
-    [CmdletBinding()]
-    param(
-        [string]$MessageId,
-        [string]$Sender,
-        [string]$Recipient,
-        [string]$Server,
-        [datetime]$Start = (Get-Date).AddDays(-1),
-        [datetime]$End = (Get-Date)
-    )
-
-    $params = @{
-        Start       = $Start
-        End         = $End
-        ResultSize  = 'Unlimited'
-        ErrorAction = 'Stop'
-    }
-
-    if ($MessageId)  { $params['MessageId'] = $MessageId }
-    if ($Sender)     { $params['Sender'] = $Sender }
-    if ($Recipient)  { $params['Recipients'] = $Recipient }
-    if ($Server)     { $params['Server'] = $Server }
-
-    try {
-        $logs = Get-MessageTrackingLog @params |
-            Select-Object Timestamp, EventId, Source, Sender,
-                          @{N='Recipients';E={$_.Recipients -join '; '}},
-                          MessageSubject, ServerHostname, ServerIp,
-                          ConnectorId, SourceContext, MessageId,
-                          TotalBytes, RecipientCount, RecipientStatus,
-                          @{N='InternalMessageId';E={$_.InternalMessageId}} |
-            Sort-Object Timestamp
-
-        return $logs
-    }
-    catch {
-        Write-Error "Message tracking failed: $_"
-        return @()
-    }
-}
+# ─── Message Trace Formatting ────────────────────────────────────────────────
 
 function Format-MessageTrace {
     <#
@@ -391,7 +165,7 @@ function Format-MessageTrace {
     Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
 
     $first = $TrackingResults[0]
-    Write-Host "  Subject    : $($first.MessageSubject)"
+    Write-Host "  Subject    : $($first.Subject)"
     Write-Host "  Message-ID : $($first.MessageId)"
     Write-Host "  Sender     : $($first.Sender)"
     Write-Host ""
@@ -521,7 +295,8 @@ function Get-TransportReport {
     if ($ReportType -in @('Full', 'AgentLog')) {
         Write-Host "`n── Transport Agent Log (last 50) ──────────────────────────────" -ForegroundColor Yellow
         try {
-            $agentLog = Get-AgentLog @serverParam -ErrorAction Stop |
+            # Get-AgentLog has no -Server parameter (Exchange 2013-2019/SE)
+            $agentLog = Get-AgentLog -ErrorAction Stop |
                 Select-Object -Last 50 Timestamp, SessionId, IPAddress, MessageId, P1FromAddress, P2FromAddresses, Agent, Event, Action, SmtpResponse
             $report['AgentLog'] = $agentLog
 
@@ -711,7 +486,9 @@ switch ($PSCmdlet.ParameterSetName) {
         if ($Recipient) { $traceParams['Recipient'] = $Recipient }
         if ($Server)    { $traceParams['Server'] = $Server }
 
-        $results = Trace-ExchangeMessage @traceParams
+        $results = @()
+        try { $results = @(Trace-ExchangeMessage @traceParams | Sort-Object Timestamp) }
+        catch { Write-Error "$_" }
         Format-MessageTrace -TrackingResults $results
 
         if ($OutputFile) {
@@ -729,7 +506,9 @@ switch ($PSCmdlet.ParameterSetName) {
         if ($Recipient) { $traceParams['Recipient'] = $Recipient }
         if ($Server)    { $traceParams['Server'] = $Server }
 
-        $results = Trace-ExchangeMessage @traceParams
+        $results = @()
+        try { $results = @(Trace-ExchangeMessage @traceParams | Sort-Object Timestamp) }
+        catch { Write-Error "$_" }
         Format-MessageTrace -TrackingResults $results
 
         if ($OutputFile) {
@@ -738,21 +517,31 @@ switch ($PSCmdlet.ParameterSetName) {
     }
 
     'LogSearch' {
-        # Raw transport log search
+        # Raw transport log search (pattern is matched literally)
         if (-not $TransportLogPath -or -not $SearchPattern) {
             Write-Error "Both -TransportLogPath and -SearchPattern are required."
             exit 1
         }
 
-        $matches = Search-TransportLogs -LogPath $TransportLogPath -Pattern $SearchPattern
-        if ($matches) {
-            foreach ($m in $matches) {
-                Write-Host "`n── $($m.File):$($m.Line) ──" -ForegroundColor Yellow
+        Write-Host "Searching logs in '$TransportLogPath' for '$SearchPattern'..." -ForegroundColor Cyan
+        $found = @()
+        try {
+            $found = @(Search-TransportLogs -LogPath $TransportLogPath -Pattern ([regex]::Escape($SearchPattern)))
+        }
+        catch {
+            Write-Error "$_"
+            exit 1
+        }
+        Write-Host "Found $($found.Count) match(es)" -ForegroundColor Green
+
+        if ($found.Count -gt 0) {
+            foreach ($m in $found) {
+                Write-Host "`n── $($m.File):$($m.LineNumber) ──" -ForegroundColor Yellow
                 Write-Host $m.Context
             }
 
             if ($OutputFile) {
-                Export-Results -Data $matches -FilePath $OutputFile -Format $OutputFormat
+                Export-Results -Data $found -FilePath $OutputFile -Format $OutputFormat
             }
         }
     }

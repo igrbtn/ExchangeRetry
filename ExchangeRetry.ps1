@@ -6,7 +6,7 @@
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.6.0
+    Version: 0.6.1
 #>
 
 #Requires -Version 5.1
@@ -169,11 +169,34 @@ function Set-DGVData {
         $DGV.DataSource = $null
         if ($Data -and $Data.Count -gt 0) {
             $dt = New-Object System.Data.DataTable
-            $props = $Data[0].PSObject.Properties | ForEach-Object { $_.Name }
-            foreach ($p in $props) { [void]$dt.Columns.Add($p) }
+            $props = @($Data[0].PSObject.Properties | ForEach-Object { $_.Name })
+
+            # Type columns whose values are uniformly numeric/date/bool so grid sorting
+            # is not lexicographic ("9" > "100"); everything else falls back to string
+            $sortableTypes = @([int],[long],[double],[decimal],[datetime],[bool],[int16],[byte],[uint32],[uint64],[single])
+            foreach ($p in $props) {
+                $colType = $null
+                $mixed = $false
+                foreach ($item in $Data) {
+                    $v = $item.$p
+                    if ($null -eq $v -or $v -is [System.DBNull]) { continue }
+                    $t = $v.GetType()
+                    if ($sortableTypes -notcontains $t) { $mixed = $true; break }
+                    if ($null -eq $colType) { $colType = $t }
+                    elseif ($colType -ne $t) { $mixed = $true; break }
+                }
+                if ($colType -and -not $mixed) { [void]$dt.Columns.Add($p, $colType) }
+                else { [void]$dt.Columns.Add($p) }
+            }
+
             foreach ($item in $Data) {
                 $row = $dt.NewRow()
-                foreach ($p in $props) { $row[$p] = "$($item.$p)" }
+                foreach ($p in $props) {
+                    $v = $item.$p
+                    if ($null -eq $v) { $row[$p] = [System.DBNull]::Value }
+                    elseif ($dt.Columns[$p].DataType -eq [string]) { $row[$p] = "$v" }
+                    else { $row[$p] = $v }
+                }
                 [void]$dt.Rows.Add($row)
             }
             $DGV.DataSource = $dt
@@ -331,12 +354,17 @@ function Show-ExchangeRetryGUI {
         } -Parameters @{ Server = $scopeVal } -OnComplete {
             param($result)
             try {
-                $script:LastDashboardData = $result
-                if ($result) {
-                    $txtDashboard.Text = ($result | Out-String)
+                $data = @($result) | Select-Object -First 1
+                $script:LastDashboardData = $data
+                if ($data -and $data.PSObject.Properties['Text']) {
+                    $txtDashboard.Text = "$($data.Text)"
                 }
                 $qd = if ($script:LastQueueData) { $script:LastQueueData } else { @() }
-                $alerts = Test-TransportAlerts -QueueData $qd
+                $stats = @{}
+                if ($data -and $data.PSObject.Properties['DeliveryStats'] -and $data.DeliveryStats -is [hashtable]) {
+                    $stats = $data.DeliveryStats
+                }
+                $alerts = Test-TransportAlerts -QueueData $qd -DeliveryStats $stats
                 $alertText = Format-AlertText -Alerts $alerts
                 $txtAlerts.Text = $alertText
 
@@ -552,9 +580,15 @@ function Show-ExchangeRetryGUI {
             if ($confirm -eq 'Yes') {
                 Start-AsyncJob -Name "RetryQueue $identity" -Form $form -ScriptBlock {
                     param($Identity)
-                    Invoke-QueueRetry -Identity $Identity
+                    Invoke-QueueRetry -QueueIdentity $Identity
                 } -Parameters @{ Identity = $identity } -OnComplete {
                     param($r)
+                    $res = @($r) | Select-Object -First 1
+                    if ($res -and -not $res.Success) {
+                        Update-StatusBar "Retry queue '$identity' failed: $($res.Error)"
+                        try { Write-OperatorLog -Action 'RetryQueue' -Target $identity -Details "FAILED: $($res.Error)" } catch {}
+                        return
+                    }
                     try { Write-OperatorLog -Action 'RetryQueue' -Target $identity } catch {}
                     Update-StatusBar "Queue '$identity' retried"
                     & $refreshQueues
@@ -610,7 +644,7 @@ function Show-ExchangeRetryGUI {
             Update-StatusBar "Loading messages for $identity..."
             Start-AsyncJob -Name "Messages $identity" -Form $form -ScriptBlock {
                 param($Identity)
-                return @(Get-QueueMessages -Identity $Identity)
+                return @(Get-QueueMessages -QueueIdentity $Identity)
             } -Parameters @{ Identity = $identity } -OnComplete {
                 param($result)
                 try {
@@ -628,15 +662,34 @@ function Show-ExchangeRetryGUI {
     })
 
     # --- Message actions (async) ---
+    # Queue message cmdlets (Resume/Suspend/Remove-Message) take the queue message Identity
+    # (Server\Queue\Sequence), not the Internet MessageId
     $getSelectedMessageIds = {
         $ids = @()
         try {
             foreach ($row in $dgvMessages.SelectedRows) {
-                $mid = "$($row.Cells['MessageId'].Value)"
+                $mid = "$($row.Cells['Identity'].Value)"
                 if ($mid) { $ids += $mid }
             }
         } catch {}
         return $ids
+    }
+
+    # Shared completion handler: per-item results from lib functions -> status + operator log
+    $reportMessageOpResults = {
+        param($results, $action)
+        $items  = @($results)
+        $ok     = @($items | Where-Object { $_.Success }).Count
+        $failed = @($items | Where-Object { -not $_.Success })
+        foreach ($item in $items) {
+            $details = if ($item.Success) { 'OK' } else { "FAILED: $($item.Error)" }
+            try { Write-OperatorLog -Action $action -Target "$($item.Identity)" -Details $details } catch {}
+        }
+        if ($failed.Count -gt 0) {
+            Update-StatusBar "${action}: $ok ok, $($failed.Count) failed - $($failed[0].Error)"
+        } else {
+            Update-StatusBar "${action}: $ok message(s) processed"
+        }
     }
 
     $btnMsgRetry.Add_Click({
@@ -647,15 +700,10 @@ function Show-ExchangeRetryGUI {
             if ($confirm -eq 'Yes') {
                 Start-AsyncJob -Name "RetryMessages ($($ids.Count))" -Form $form -ScriptBlock {
                     param($MessageIds)
-                    foreach ($id in $MessageIds) {
-                        try { Invoke-MessageRetry -MessageId $id } catch {}
-                    }
+                    return @(Invoke-MessageRetry -MessageIdentities $MessageIds)
                 } -Parameters @{ MessageIds = $ids } -OnComplete {
                     param($r)
-                    foreach ($id in $ids) {
-                        try { Write-OperatorLog -Action 'RetryMessage' -Target $id } catch {}
-                    }
-                    Update-StatusBar "Retried $($ids.Count) messages"
+                    & $reportMessageOpResults $r 'RetryMessage'
                 } -OnError {
                     param($err)
                     Update-StatusBar "Retry error: $err"
@@ -673,15 +721,10 @@ function Show-ExchangeRetryGUI {
             if ($confirm -eq 'Yes') {
                 Start-AsyncJob -Name "SuspendMessages ($($ids.Count))" -Form $form -ScriptBlock {
                     param($MessageIds)
-                    foreach ($id in $MessageIds) {
-                        try { Suspend-QueueMessages -MessageId $id } catch {}
-                    }
+                    return @(Suspend-QueueMessages -MessageIdentities $MessageIds)
                 } -Parameters @{ MessageIds = $ids } -OnComplete {
                     param($r)
-                    foreach ($id in $ids) {
-                        try { Write-OperatorLog -Action 'SuspendMessage' -Target $id } catch {}
-                    }
-                    Update-StatusBar "Suspended $($ids.Count) messages"
+                    & $reportMessageOpResults $r 'SuspendMessage'
                 } -OnError {
                     param($err)
                     Update-StatusBar "Suspend error: $err"
@@ -702,15 +745,10 @@ function Show-ExchangeRetryGUI {
             if ($confirm -eq 'Yes') {
                 Start-AsyncJob -Name "RemoveMessages ($($ids.Count))" -Form $form -ScriptBlock {
                     param($MessageIds, $WithNDR)
-                    foreach ($id in $MessageIds) {
-                        try { Remove-QueueMessages -MessageId $id -WithNDR:$WithNDR } catch {}
-                    }
+                    return @(Remove-QueueMessages -MessageIdentities $MessageIds -WithNDR:$WithNDR)
                 } -Parameters @{ MessageIds = $ids; WithNDR = $ndr } -OnComplete {
                     param($r)
-                    foreach ($id in $ids) {
-                        try { Write-OperatorLog -Action 'RemoveMessage' -Target $id -Details "NDR=$ndr" } catch {}
-                    }
-                    Update-StatusBar "Removed $($ids.Count) messages"
+                    & $reportMessageOpResults $r "RemoveMessage(NDR=$ndr)"
                 } -OnError {
                     param($err)
                     Update-StatusBar "Remove error: $err"
@@ -723,7 +761,7 @@ function Show-ExchangeRetryGUI {
     $ctxMsgCopyId.Add_Click({
         try {
             if ($dgvMessages.SelectedRows.Count -gt 0) {
-                $mid = "$($dgvMessages.SelectedRows[0].Cells['MessageId'].Value)"
+                $mid = "$($dgvMessages.SelectedRows[0].Cells['InternetMessageId'].Value)"
                 [System.Windows.Forms.Clipboard]::SetText($mid)
                 Update-StatusBar "Copied: $mid"
             }
@@ -734,7 +772,7 @@ function Show-ExchangeRetryGUI {
     $ctxMsgTrack.Add_Click({
         try {
             if ($dgvMessages.SelectedRows.Count -gt 0) {
-                $mid = "$($dgvMessages.SelectedRows[0].Cells['MessageId'].Value)"
+                $mid = "$($dgvMessages.SelectedRows[0].Cells['InternetMessageId'].Value)"
                 $txtTrackMsgId.Text = $mid
                 $tabs.SelectedTab = $tabTracking
             }
@@ -865,6 +903,8 @@ function Show-ExchangeRetryGUI {
     }
     # Highlighted MessageId (set on row click)
     $script:HighlightedMessageId = $null
+    # Cached bold font for highlight rows (creating a Font per CellFormatting call leaks GDI handles)
+    $script:TrackingBoldFont = $null
 
     # Tracking row color coding by EventId + MessageId highlight
     $dgvTracking.Add_CellFormatting({
@@ -880,8 +920,11 @@ function Show-ExchangeRetryGUI {
                 if ($null -ne $msgIdCol) {
                     $msgId = "$($row.Cells[$msgIdCol].Value)"
                     if ($msgId -eq $script:HighlightedMessageId) {
+                        if (-not $script:TrackingBoldFont) {
+                            $script:TrackingBoldFont = New-Object System.Drawing.Font($s.Font, [System.Drawing.FontStyle]::Bold)
+                        }
                         $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(180,210,255)
-                        $row.DefaultCellStyle.Font = New-Object System.Drawing.Font($s.Font, [System.Drawing.FontStyle]::Bold)
+                        $row.DefaultCellStyle.Font = $script:TrackingBoldFont
                         return
                     }
                 }
@@ -1263,11 +1306,6 @@ function Show-ExchangeRetryGUI {
             param($result)
             try {
                 $script:LastLoggingStatus = $result
-
-                $sendEnabled = @("$($result.SendConnectors)" | Where-Object { $_ }) |
-                    ForEach-Object { "$_" } | Where-Object { $_ -match 'Verbose' }
-                $recvEnabled = @("$($result.ReceiveConnectors)" | Where-Object { $_ }) |
-                    ForEach-Object { "$_" } | Where-Object { $_ -match 'Verbose' }
 
                 # Build status text
                 $parts = @()
@@ -2194,6 +2232,13 @@ function Show-ExchangeRetryGUI {
             [void]$script:ScopeCombo.Items.Add($name)
         }
         $script:ScopeCombo.SelectedIndex = 0
+        # Restore last used scope if it still exists
+        try {
+            $savedScope = "$($script:Settings.LastScope)"
+            if ($savedScope -and $script:ScopeCombo.Items.Contains($savedScope)) {
+                $script:ScopeCombo.SelectedItem = $savedScope
+            }
+        } catch {}
 
         try { Write-OperatorLog -Action 'Connect' -Target $server } catch {}
         Update-StatusBar "Connected to $server"

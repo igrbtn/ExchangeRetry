@@ -67,7 +67,17 @@ ${exchangeInit}. '$scriptRoot/Core.ps1'
 
     # First run init script to load functions
     [void]$ps.AddScript($initScript)
-    try { [void]$ps.Invoke() } catch {}
+    $initFailure = $null
+    try {
+        [void]$ps.Invoke()
+        if ($ps.Streams.Error.Count -gt 0) { $initFailure = "$($ps.Streams.Error[0])" }
+    } catch {
+        $initFailure = "$_"
+    }
+    if ($initFailure -and $script:JobConsole) {
+        $tsInit = (Get-Date).ToString('HH:mm:ss')
+        $script:JobConsole.AppendText("[$tsInit] WARN   #$jobId $Name runspace init: $initFailure`r`n")
+    }
     $ps.Commands.Clear()
     $ps.Streams.Error.Clear()
 
@@ -131,7 +141,9 @@ function Update-AsyncJobs {
                 $job.EndTime = Get-Date
                 $job.Duration = ($job.EndTime - $job.StartTime)
 
-                if ($errors.Count -gt 0) {
+                $resultCount = if ($null -ne $result) { @($result).Count } else { 0 }
+
+                if ($errors.Count -gt 0 -and $resultCount -eq 0) {
                     $job.Status = 'Failed'
                     $job.Error = ($errors | ForEach-Object { $_.ToString() }) -join '; '
 
@@ -147,6 +159,7 @@ function Update-AsyncJobs {
                         try { & $job.OnError $job.Error } catch {}
                     }
                 } else {
+                    # Non-terminating errors with a usable result: complete, but surface a warning
                     $job.Status = 'Completed'
                     $job.Result = $result
 
@@ -154,6 +167,9 @@ function Update-AsyncJobs {
                     $ts = (Get-Date).ToString('HH:mm:ss')
                     $dur = [math]::Round($job.Duration.TotalSeconds, 1)
                     if ($script:JobConsole) {
+                        if ($errors.Count -gt 0) {
+                            $script:JobConsole.AppendText("[$ts] WARN   #$($job.Id) $($job.Name): $($errors[0])`r`n")
+                        }
                         $script:JobConsole.AppendText("[$ts] DONE   #$($job.Id) $($job.Name) (${dur}s)`r`n")
                         $script:JobConsole.ScrollToCaret()
                     }
@@ -180,16 +196,21 @@ function Update-AsyncJobs {
                 }
             }
             finally {
-                # Cleanup runspace
+                # Cleanup runspace and release references so completed jobs do not hold memory
                 try {
                     $job.PowerShell.Dispose()
                     $job.Runspace.Close()
                     $job.Runspace.Dispose()
                 } catch {}
+                $job.PowerShell  = $null
+                $job.Runspace    = $null
+                $job.AsyncResult = $null
+                $job.Result      = $null
             }
 
             # Update progress bar
             Update-AsyncProgress
+            Clear-CompletedJobs
         }
     }
 }

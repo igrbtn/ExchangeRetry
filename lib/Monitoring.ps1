@@ -1,7 +1,8 @@
 # Monitoring.ps1 - Monitoring, settings, caching, and logging functions for ExchangeRetry
 # Dot-source this file from the main script.
 
-$script:AppDataPath = Join-Path $env:APPDATA 'ExchangeRetry'
+# GetFolderPath resolves to %APPDATA% on Windows and works on non-Windows test hosts
+$script:AppDataPath = Join-Path ([System.Environment]::GetFolderPath('ApplicationData')) 'ExchangeRetry'
 
 $script:Cache = @{}
 
@@ -402,14 +403,14 @@ function Test-TransportAlerts {
             }
         }
 
-        # Check delivery rate
+        # Check delivery rate (same formula as the Dashboard: (delivered+sent)/(delivered+sent+failed))
         $delivered = if ($DeliveryStats.ContainsKey('Delivered')) { [int]$DeliveryStats.Delivered } else { 0 }
+        $sent      = if ($DeliveryStats.ContainsKey('Sent'))      { [int]$DeliveryStats.Sent }      else { 0 }
         $failed    = if ($DeliveryStats.ContainsKey('Failed'))    { [int]$DeliveryStats.Failed }    else { 0 }
-        $deferred  = if ($DeliveryStats.ContainsKey('Deferred'))  { [int]$DeliveryStats.Deferred }  else { 0 }
-        $total = $delivered + $failed + $deferred
+        $total = $delivered + $sent + $failed
 
         if ($total -gt 0) {
-            $rate = [math]::Round(($delivered / $total) * 100, 2)
+            $rate = [math]::Round((($delivered + $sent) / $total) * 100, 2)
             if ($rate -lt $minDeliveryRate) {
                 $alerts.Add(@{
                     Level     = 'Critical'

@@ -4,9 +4,9 @@
     certificates, connectivity logs.
 .DESCRIPTION
     Dot-source this file to import DNS mail diagnostics (MX/SPF/DKIM/DMARC),
-    transport rule inspection, certificate monitoring, and connectivity log parsing.
+    transport rule inspection and certificate monitoring.
 .NOTES
-    Version: 0.1.0
+    Version: 0.6.1
 #>
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -749,103 +749,4 @@ function Get-CertificateReport {
     return $sb.ToString()
 }
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# CONNECTIVITY LOG PARSING
-# ═══════════════════════════════════════════════════════════════════════════════
-
-function Parse-ConnectivityLog {
-    <#
-    .SYNOPSIS
-        Parse Exchange connectivity log files (CSV with #Fields: header).
-    .PARAMETER LogPath
-        Path to log file or directory containing log files.
-    .PARAMETER Filter
-        Optional filter string to match against log entries.
-    .PARAMETER MaxFiles
-        Maximum number of log files to parse (default: 50).
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$LogPath,
-
-        [string]$Filter,
-
-        [int]$MaxFiles = 50
-    )
-
-    $results = @()
-
-    try {
-        # Determine if path is a file or directory
-        if (Test-Path -Path $LogPath -PathType Container) {
-            $logFiles = Get-ChildItem -Path $LogPath -Filter '*.log' -File |
-                Sort-Object LastWriteTime -Descending |
-                Select-Object -First $MaxFiles
-        }
-        elseif (Test-Path -Path $LogPath -PathType Leaf) {
-            $logFiles = @(Get-Item -Path $LogPath)
-        }
-        else {
-            Write-Warning "Path not found: '$LogPath'"
-            return @()
-        }
-
-        if (-not $logFiles -or $logFiles.Count -eq 0) {
-            Write-Warning "No log files found at '$LogPath'."
-            return @()
-        }
-
-        foreach ($file in $logFiles) {
-            $headers = $null
-            $lineNum = 0
-
-            try {
-                foreach ($line in [System.IO.File]::ReadLines($file.FullName)) {
-                    $lineNum++
-
-                    # Skip comment lines, but capture the #Fields: header
-                    if ($line.StartsWith('#')) {
-                        if ($line -match '^#Fields:\s*(.+)$') {
-                            $headers = $Matches[1] -split ',' | ForEach-Object { $_.Trim() }
-                        }
-                        continue
-                    }
-
-                    # Skip empty lines
-                    if ([string]::IsNullOrWhiteSpace($line)) { continue }
-
-                    # Apply filter if specified
-                    if ($Filter -and $line -notmatch [regex]::Escape($Filter)) { continue }
-
-                    if (-not $headers) {
-                        # Fallback: use default connectivity log columns
-                        $headers = @('date-time', 'session', 'source', 'Destination', 'direction', 'description')
-                    }
-
-                    $fields = $line -split ','
-                    $entry = [ordered]@{
-                        SourceFile = $file.Name
-                    }
-
-                    for ($i = 0; $i -lt $headers.Count; $i++) {
-                        $value = if ($i -lt $fields.Count) { $fields[$i].Trim() } else { $null }
-                        $entry[$headers[$i]] = $value
-                    }
-
-                    $results += [PSCustomObject]$entry
-                }
-            }
-            catch {
-                Write-Warning "Error reading '$($file.FullName)' at line $lineNum`: $_"
-            }
-        }
-
-        return $results
-    }
-    catch {
-        Write-Warning "Failed to parse connectivity logs: $_"
-        return @()
-    }
-}
+# Connectivity log parsing lives in lib/Core.ps1 (Parse-ConnectivityLog).
