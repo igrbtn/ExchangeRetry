@@ -6,23 +6,25 @@ Full-featured PowerShell GUI + CLI for monitoring and managing Microsoft Exchang
 
 | Tab | Description |
 |-----|-------------|
-| **Dashboard** | Transport health at a glance: queue status, delivery rates (1h/24h), connector health, alerts |
-| **Queues** | Queue management with retry/suspend/remove, filtering, auto-refresh, and **recent errors panel** (FAIL/DEFER/DSN) |
-| **Message Tracking** | Search `Get-MessageTrackingLog` with filters. **Color-coded EventId** (12 event types), **click to highlight all events with same MessageId** in blue. **Column chooser**, **CSV export**, Show Message Path, Cross-Server Trace |
-| **Protocol Logs** | Parse SMTP Send/Receive protocol logs with **auto-detected paths from Exchange config**. Log type selector, recursive search |
-| **Log Search** | Full-text regex search across any transport logs. **6 log types** auto-populated from Exchange config (Send/Receive Protocol, Message Tracking, Connectivity, Routing Table, Pipeline Tracing). UNC path support for remote servers |
+| **Dashboard** | Transport health at a glance: queue status, delivery rates (1h/24h), connector health, alerts. Aggregates **all transport servers** in scope |
+| **Queues** | Queue management with retry/suspend/remove (per-item success/failure reporting), filtering, auto-refresh, and **recent errors panel** (FAIL/DEFER/DSN) |
+| **Message Tracking** | Search `Get-MessageTrackingLog` with filters across **one or all servers**. **Color-coded EventId** (12 event types), **click to highlight all events with same MessageId** in blue. **Column chooser**, **CSV export**, Show Message Path, Cross-Server Trace |
+| **Protocol Logs** | Parse SMTP Send/Receive protocol logs with **auto-detected paths from Exchange config**. Reads the **active .LOG held open by the transport service**. Log type selector, recursive search, enable/disable protocol logging from the GUI |
+| **Log Search** | Full-text regex search across any transport logs (invalid regex falls back to literal). **6 log types** auto-populated from Exchange config (Send/Receive Protocol, Message Tracking, Connectivity, Routing Table, Pipeline Tracing). UNC path support for remote servers |
 | **Header Analyzer** | Parse email headers: Received hops with delay highlighting, SPF/DKIM/DMARC results, **ARC chain** (Arc-Seal/Arc-Authentication-Results), **multiple DKIM signatures**, TLS detection, X-Headers and notable headers |
-| **Diagnostics** | DNS mail health (MX/SPF/DKIM/DMARC), Transport Rules viewer, Certificate manager, Connectivity Logs |
-| **Statistics** | Mail flow analytics by Sender, Recipient, Domain, Hour, Connector. Sizes in **MB** |
-| **Reports** | 9 report types: Full, Queues, Connectors, AgentLog, RoutingTable, DSN, Summary, Pipeline, BackPressure |
+| **Diagnostics** | DNS mail health with **internal (system DNS) and external (public resolver) views** side by side: MX/SPF/DKIM/DMARC + **Autodiscover** (A/CNAME and SRV). Domain dropdown pre-filled with **accepted domains**. Transport Rules viewer, Certificate manager, Connectivity Logs |
+| **Statistics** | Mail flow analytics by Sender, Recipient, Domain, Hour, Connector across the selected scope. Sizes in **MB** |
+| **Reports** | 9 report types: Full, Queues, Connectors, AgentLog, RoutingTable, DSN, Summary, Pipeline, BackPressure. Per-server sections when scoped to all servers |
 
 ### Key Capabilities
 
 - **EMS Auto-Detection** - detects Exchange Management Shell, loads snap-in into runspaces, auto-discovers local server
-- **Server Scope** - auto-discovers all Exchange transport servers on connect. Query a specific server or all at once
+- **Server Scope** - auto-discovers all Exchange transport servers on connect. "(All Servers)" truly aggregates: per-server cmdlets (`Get-Queue`, `Get-MessageTrackingLog`, `Get-ExchangeDiagnosticInfo`) are queried on every server and merged; an unreachable server is skipped with a warning instead of failing the whole operation
 - **Log Path Auto-Detection** - queries `Get-TransportService` for configured log locations, converts to UNC for remote access
+- **Locked-Log Reading** - log parsers open files with `FileShare.ReadWrite`, so the current .LOG being written by the transport service is readable; unreadable files are skipped with a warning
 - **Async Architecture** - all Exchange operations run in PowerShell runspaces with progress bars and a collapsible job console
 - **Export** - all tabs support export to CSV/JSON. Message Tracking has dedicated CSV export with column filtering
+- **Exchange Compatibility** - cmdlet usage verified against on-prem Exchange 2013/2016/2019/SE (no cloud-only parameters)
 
 ## Transport Pipeline Coverage
 
@@ -73,8 +75,8 @@ Internet/Internal
 
 +-----------------+
 | DNS Records     |     Tab: Diagnostics > DNS
-| MX/SPF/DKIM/   |     Domain mail health check
-| DMARC           |
+| MX/SPF/DKIM/   |     Internal + external resolver views,
+| DMARC/Autodisc. |     Autodiscover A/CNAME + SRV
 +-----------------+
 
 +-----------------+
@@ -88,6 +90,7 @@ Internet/Internal
 
 ### Requirements
 - Windows PowerShell 5.1+ or PowerShell 7+
+- On-prem Exchange 2013 / 2016 / 2019 / Subscription Edition
 - Exchange Management Shell (EMS) or remote access to Exchange server
 - Kerberos authentication to Exchange
 
@@ -196,17 +199,19 @@ Click any row to **highlight all events with the same MessageId** in blue bold.
 ```
 ExchangeRetry/
 +-- ExchangeRetry.ps1           # GUI (WinForms) - 9 tabs, async, job console
-+-- ExchangeTrace.ps1           # CLI - same functions, console output
++-- ExchangeTrace.ps1           # CLI - reuses lib/Core.ps1, console output
 +-- lib/
 |   +-- Core.ps1                # Exchange functions (connection, queues, tracking,
-|   |                           #   headers, log parsing, reports, log path detection)
-|   +-- Diagnostics.ps1         # DNS, transport rules, certificates, connectivity logs
+|   |                           #   headers, log parsing, reports, log path detection,
+|   |                           #   multi-server aggregation, accepted domains)
+|   +-- Diagnostics.ps1         # DNS (internal/external views, Autodiscover),
+|   |                           #   transport rules, certificates
 |   +-- Monitoring.ps1          # Settings, cache, operator log, alerts, statistics
 |   +-- AsyncRunner.ps1         # Async framework (runspaces, EMS snap-in, progress,
 |                               #   job console, poller timer)
 +-- tests/
-|   +-- ExchangeRetry.Tests.ps1 # Pester tests for GUI functions
-|   +-- ExchangeTrace.Tests.ps1 # Pester tests for CLI functions
+|   +-- ExchangeRetry.Tests.ps1 # Syntax + AST call-site validation, lib unit tests
+|   +-- ExchangeTrace.Tests.ps1 # Header/log parsing and export tests
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
