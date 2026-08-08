@@ -6,7 +6,7 @@
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.7.0
+    Version: 0.7.1
 #>
 
 #Requires -Version 5.1
@@ -2046,12 +2046,55 @@ function Show-ExchangeRetryGUI {
     $txtConnLogPath.Height = 24
     $txtConnLogPath.Margin = New-Object System.Windows.Forms.Padding(3,6,3,4)
     $btnConnLogBrowse = New-Btn -Text 'Browse...' -W 80
+    $lblConnLogFilter = New-InlineLabel -Text 'Filter:' -MarginLeft 10
+    $txtConnLogFilter = New-Object System.Windows.Forms.TextBox
+    $txtConnLogFilter.Width = 160
+    $txtConnLogFilter.Height = 24
+    $txtConnLogFilter.Margin = New-Object System.Windows.Forms.Padding(3,6,3,4)
+    $lblConnLogMax = New-InlineLabel -Text 'MaxFiles:' -MarginLeft 6
+    $nudConnLogMax = New-Object System.Windows.Forms.NumericUpDown
+    $nudConnLogMax.Width = 60
+    $nudConnLogMax.Minimum = 1
+    $nudConnLogMax.Maximum = 500
+    $nudConnLogMax.Value = 50
+    $nudConnLogMax.Margin = New-Object System.Windows.Forms.Padding(3,6,3,4)
     $btnConnLogLoad = New-Btn -Text 'Load' -W 70 -Color 'Blue'
-    $connLogToolbar.Controls.AddRange(@($lblConnLogPath, $txtConnLogPath, $btnConnLogBrowse, $btnConnLogLoad))
+    $btnConnLogExport = New-Btn -Text 'Export...' -W 80
+    $lblConnLogCount = New-InlineLabel -Text '0 entries' -MarginLeft 10
+    $connLogToolbar.Controls.AddRange(@($lblConnLogPath, $txtConnLogPath, $btnConnLogBrowse,
+        $lblConnLogFilter, $txtConnLogFilter, $lblConnLogMax, $nudConnLogMax,
+        $btnConnLogLoad, $btnConnLogExport, $lblConnLogCount))
 
     $dgvConnLog = New-StyledDGV
     $tabConnLogs.Controls.Add($dgvConnLog)
     $tabConnLogs.Controls.Add($connLogToolbar)
+
+    $script:LastConnLogData = @()
+
+    # Current filter applied to the already-loaded rows (no re-parse needed)
+    $getConnLogFiltered = {
+        $filtered = @($script:LastConnLogData)
+        $f = $txtConnLogFilter.Text
+        if ($f) {
+            $filtered = @($filtered | Where-Object {
+                $match = $false
+                foreach ($prop in $_.PSObject.Properties) {
+                    if ($prop.Value -and "$($prop.Value)" -like "*$f*") { $match = $true; break }
+                }
+                $match
+            })
+        }
+        return ,$filtered
+    }
+
+    $applyConnLogFilter = {
+        try {
+            $filtered = & $getConnLogFiltered
+            Set-DGVData -DGV $dgvConnLog -Data $filtered
+            $lblConnLogCount.Text = "$(@($filtered).Count) / $(@($script:LastConnLogData).Count) entries"
+        } catch {}
+    }
+    $txtConnLogFilter.Add_TextChanged($applyConnLogFilter)
 
     $btnConnLogBrowse.Add_Click({
         try {
@@ -2063,15 +2106,17 @@ function Show-ExchangeRetryGUI {
     $btnConnLogLoad.Add_Click({
         if (-not $txtConnLogPath.Text) { return }
         $connPath = $txtConnLogPath.Text
+        $maxFiles = [int]$nudConnLogMax.Value
         Update-StatusBar 'Parsing connectivity logs...'
         Start-AsyncJob -Name 'ConnectivityLogs' -Form $form -ScriptBlock {
-            param($LogPath)
-            return @(Parse-ConnectivityLog -LogPath $LogPath)
-        } -Parameters @{ LogPath = $connPath } -OnComplete {
+            param($LogPath, $MaxFiles)
+            return @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles)
+        } -Parameters @{ LogPath = $connPath; MaxFiles = $maxFiles } -OnComplete {
             param($result)
             try {
-                Set-DGVData -DGV $dgvConnLog -Data @($result)
-                Update-StatusBar "Connectivity logs: $($result.Count) entries"
+                $script:LastConnLogData = @($result)
+                & $applyConnLogFilter
+                Update-StatusBar "Connectivity logs: $(@($result).Count) entries loaded"
             } catch {
                 Update-StatusBar "Connectivity log UI error: $_"
             }
@@ -2079,6 +2124,12 @@ function Show-ExchangeRetryGUI {
             param($err)
             Update-StatusBar "Connectivity log error: $err"
         }
+    })
+
+    $btnConnLogExport.Add_Click({
+        try {
+            Show-Export -Data (& $getConnLogFiltered) -DefaultName 'connectivity-logs'
+        } catch {}
     })
 
     $diagTabs.TabPages.AddRange(@($tabDNS, $tabRules, $tabCerts, $tabConnLogs))
