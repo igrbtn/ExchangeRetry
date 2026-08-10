@@ -77,6 +77,29 @@ function Connect-ExchangeRemote {
 
         Import-PSSession -Session $session -DisableNameChecking -AllowClobber -ErrorAction Stop | Out-Null
 
+        # Export an implicit-remoting module for async runspaces: without Exchange
+        # installed locally they cannot Add-PSSnapin, and the session imported above
+        # only exists in this runspace. The exported module reconnects on demand.
+        $script:ExchangeRemoteModule = $null
+        try {
+            $modPath = Join-Path ([System.IO.Path]::GetTempPath()) 'ExchangeRetryRemote'
+            $cmdNames = @(
+                'Get-ExchangeServer', 'Get-TransportService', 'Set-TransportService',
+                'Get-Queue', 'Get-Message', 'Retry-Queue', 'Suspend-Queue',
+                'Resume-Message', 'Suspend-Message', 'Remove-Message',
+                'Get-MessageTrackingLog', 'Get-SendConnector', 'Set-SendConnector',
+                'Get-ReceiveConnector', 'Set-ReceiveConnector', 'Get-TransportConfig',
+                'Get-TransportRule', 'Get-TransportAgent', 'Get-AgentLog',
+                'Get-ExchangeCertificate', 'Get-ExchangeDiagnosticInfo', 'Get-AcceptedDomain'
+            )
+            Export-PSSession -Session $session -OutputModule $modPath -CommandName $cmdNames `
+                -AllowClobber -Force -ErrorAction Stop | Out-Null
+            $script:ExchangeRemoteModule = $modPath
+        }
+        catch {
+            Write-Verbose "Export-PSSession failed, async jobs limited to local cmdlets: $_"
+        }
+
         return $session
     }
     catch {
@@ -1075,8 +1098,12 @@ function Search-TransportLogs {
             throw "Log path not found: $LogPath"
         }
 
-        # Pattern is treated as regex; fall back to literal match if it does not compile
-        try { [void][regex]::new($Pattern) } catch { $Pattern = [regex]::Escape($Pattern) }
+        # Pattern is treated as regex; fall back to literal match if it does not compile.
+        # Compiled + case-insensitive: interpreting -match per line is far slower on big logs
+        $rxOptions = [System.Text.RegularExpressions.RegexOptions]::Compiled -bor
+                     [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+        $rx = try { [regex]::new($Pattern, $rxOptions) }
+              catch { [regex]::new([regex]::Escape($Pattern), $rxOptions) }
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
@@ -1101,7 +1128,7 @@ function Search-TransportLogs {
                 continue
             }
             for ($i = 0; $i -lt $lines.Count; $i++) {
-                if ($lines[$i] -match $Pattern) {
+                if ($rx.IsMatch($lines[$i])) {
                     $ctxStart = [Math]::Max(0, $i - $ContextLines)
                     $ctxEnd   = [Math]::Min($lines.Count - 1, $i + $ContextLines)
 

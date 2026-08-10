@@ -6,7 +6,7 @@
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.7.1
+    Version: 0.7.2
 #>
 
 #Requires -Version 5.1

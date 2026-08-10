@@ -237,6 +237,8 @@ Invoke-Pester -Path ./tests/
 
 ## Version
 
+**0.7.2** - Remote mode fixed for async jobs: Connect-ExchangeRemote now exports an implicit-remoting module (Export-PSSession) that every async runspace imports, since Add-PSSnapin only works where Exchange is installed locally. Removed the Control.Invoke scriptblock marshaling in the job console (thread-safety hazard); log search uses a compiled case-insensitive regex.
+
 **0.7.1** - Connectivity Logs tab: live filter over loaded rows (matches any column), MaxFiles limit, entry counter and CSV/JSON export of the filtered view.
 
 **0.7.0** - "(All Servers)" scope now really aggregates: queues, tracking, errors, statistics and reports iterate every transport server (Get-Queue / Get-MessageTrackingLog only read one server per call). Log parsers read the active .LOG held open by the transport service (FileShare.ReadWrite) and skip unreadable files with a warning instead of failing. DNS Diagnostics: internal (system DNS) + external (public resolver, configurable) views side by side, Autodiscover checks (A/CNAME + SRV), domain dropdown pre-filled with accepted domains.

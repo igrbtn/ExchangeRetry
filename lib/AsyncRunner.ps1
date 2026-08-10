@@ -50,10 +50,16 @@ function Start-AsyncJob {
 
     # Import functions from lib files into runspace
     $scriptRoot = $PSScriptRoot
-    # When running inside EMS, load Exchange snap-in into the runspace
+    # Exchange cmdlets for the runspace:
+    #  - on an Exchange server: load the snap-in;
+    #  - connected remotely (no local snap-in): import the implicit-remoting module
+    #    exported by Connect-ExchangeRemote, which reconnects per runspace
     $exchangeInit = ''
     if ($script:ExchangeSnapin) {
         $exchangeInit = "try { Add-PSSnapin $($script:ExchangeSnapin) -ErrorAction SilentlyContinue } catch {}`n"
+    }
+    elseif ($script:ExchangeRemoteModule -and (Test-Path $script:ExchangeRemoteModule)) {
+        $exchangeInit = "try { Import-Module '$($script:ExchangeRemoteModule)' -DisableNameChecking -ErrorAction SilentlyContinue } catch {}`n"
     }
     $initScript = @"
 Set-Location '$($PWD.Path)'
@@ -108,13 +114,13 @@ ${exchangeInit}. '$scriptRoot/Core.ps1'
 
     $script:AsyncJobs.Add($job)
 
-    # Log to job console
+    # Log to job console. Start-AsyncJob always runs on the UI thread, so append
+    # directly: marshaling a PS scriptblock through Control.Invoke can execute it
+    # on a thread foreign to its runspace
     if ($script:JobConsole) {
         $ts = (Get-Date).ToString('HH:mm:ss')
-        $script:JobConsole.Invoke([Action]{
-            $script:JobConsole.AppendText("[$ts] START  #$jobId $Name`r`n")
-            $script:JobConsole.ScrollToCaret()
-        })
+        $script:JobConsole.AppendText("[$ts] START  #$jobId $Name`r`n")
+        $script:JobConsole.ScrollToCaret()
     }
 
     return $job
