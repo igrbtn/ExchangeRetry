@@ -75,7 +75,7 @@ function Connect-ExchangeRemote {
 
         $session = New-PSSession @sessionParams
 
-        Import-PSSession -Session $session -DisableNameChecking -AllowClobber -ErrorAction Stop | Out-Null
+        $null = Import-PSSession -Session $session -DisableNameChecking -AllowClobber -ErrorAction Stop
 
         # Export an implicit-remoting module for async runspaces: without Exchange
         # installed locally they cannot Add-PSSnapin, and the session imported above
@@ -92,8 +92,8 @@ function Connect-ExchangeRemote {
                 'Get-TransportRule', 'Get-TransportAgent', 'Get-AgentLog',
                 'Get-ExchangeCertificate', 'Get-ExchangeDiagnosticInfo', 'Get-AcceptedDomain'
             )
-            Export-PSSession -Session $session -OutputModule $modPath -CommandName $cmdNames `
-                -AllowClobber -Force -ErrorAction Stop | Out-Null
+            $null = Export-PSSession -Session $session -OutputModule $modPath -CommandName $cmdNames `
+                -AllowClobber -Force -ErrorAction Stop
             $script:ExchangeRemoteModule = $modPath
         }
         catch {
@@ -1795,7 +1795,7 @@ function Export-ResultsToFile {
     try {
         $dir = Split-Path -Path $FilePath -Parent
         if ($dir -and -not (Test-Path $dir)) {
-            New-Item -Path $dir -ItemType Directory -Force -ErrorAction Stop | Out-Null
+            $null = New-Item -Path $dir -ItemType Directory -Force -ErrorAction Stop
         }
 
         switch ($Format) {

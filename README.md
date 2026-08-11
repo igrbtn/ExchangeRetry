@@ -237,6 +237,8 @@ Invoke-Pester -Path ./tests/
 
 ## Version
 
+**0.7.3** - Output suppression cleanup: every `| Out-Null` replaced with `[void]` (method calls) or `$null =` (pipelines); Out-Null spins up a pipeline per call and is the slowest of the three.
+
 **0.7.2** - Remote mode fixed for async jobs: Connect-ExchangeRemote now exports an implicit-remoting module (Export-PSSession) that every async runspace imports, since Add-PSSnapin only works where Exchange is installed locally. Removed the Control.Invoke scriptblock marshaling in the job console (thread-safety hazard); log search uses a compiled case-insensitive regex.
 
 **0.7.1** - Connectivity Logs tab: live filter over loaded rows (matches any column), MaxFiles limit, entry counter and CSV/JSON export of the filtered view.

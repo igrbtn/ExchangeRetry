@@ -6,7 +6,7 @@
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.7.2
+    Version: 0.7.3
 #>
 
 #Requires -Version 5.1
@@ -36,7 +36,7 @@ foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'AsyncRu
                "  Get-ChildItem -Recurse '$scriptRoot' -Filter *.ps1 | Unblock-File`n`n" +
                "Or start with a relaxed policy for this session only:`n" +
                "  powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.ps1"
-        [System.Windows.Forms.MessageBox]::Show($msg, 'ExchangeRetry - Startup Error', 'OK', 'Error') | Out-Null
+        [void][System.Windows.Forms.MessageBox]::Show($msg, 'ExchangeRetry - Startup Error', 'OK', 'Error')
         exit 1
     }
 }

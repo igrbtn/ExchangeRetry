@@ -14,7 +14,7 @@ function Initialize-AppData {
 
     try {
         if (-not (Test-Path $script:AppDataPath)) {
-            New-Item -Path $script:AppDataPath -ItemType Directory -Force | Out-Null
+            $null = New-Item -Path $script:AppDataPath -ItemType Directory -Force
         }
 
         $settingsFile = Join-Path $script:AppDataPath 'settings.json'
@@ -156,7 +156,7 @@ function Update-RecentServers {
         [System.Collections.ArrayList]$list = @()
         if ($settings.RecentServers) {
             foreach ($s in $settings.RecentServers) {
-                $list.Add($s) | Out-Null
+                [void]$list.Add($s)
             }
         }
 
@@ -363,11 +363,11 @@ function Test-TransportAlerts {
 
             if ($depth -gt $maxQueueDepth) {
                 $identity = if ($queue.PSObject.Properties['Identity']) { $queue.Identity } else { 'Unknown' }
-                $alerts.Add(@{
+                [void]$alerts.Add(@{
                     Level     = 'Warning'
                     Message   = "Queue '$identity' depth ($depth) exceeds threshold ($maxQueueDepth)"
                     Timestamp = Get-Date
-                }) | Out-Null
+                })
             }
 
             # Check for Retry delivery type
@@ -385,21 +385,21 @@ function Test-TransportAlerts {
 
             if ($deliveryType -match 'Retry' -or $status -match 'Retry') {
                 $identity = if ($queue.PSObject.Properties['Identity']) { $queue.Identity } else { 'Unknown' }
-                $alerts.Add(@{
+                [void]$alerts.Add(@{
                     Level     = 'Warning'
                     Message   = "Retry queue detected: '$identity'"
                     Timestamp = Get-Date
-                }) | Out-Null
+                })
             }
 
             # Check for Suspended status
             if ($status -eq 'Suspended') {
                 $identity = if ($queue.PSObject.Properties['Identity']) { $queue.Identity } else { 'Unknown' }
-                $alerts.Add(@{
+                [void]$alerts.Add(@{
                     Level     = 'Info'
                     Message   = "Queue '$identity' is in Suspended status"
                     Timestamp = Get-Date
-                }) | Out-Null
+                })
             }
         }
 
@@ -412,11 +412,11 @@ function Test-TransportAlerts {
         if ($total -gt 0) {
             $rate = [math]::Round((($delivered + $sent) / $total) * 100, 2)
             if ($rate -lt $minDeliveryRate) {
-                $alerts.Add(@{
+                [void]$alerts.Add(@{
                     Level     = 'Critical'
                     Message   = "Delivery rate ($rate%) is below threshold ($minDeliveryRate%)"
                     Timestamp = Get-Date
-                }) | Out-Null
+                })
             }
         }
     }
@@ -455,7 +455,7 @@ function Format-AlertText {
             (Get-Date).ToString('HH:mm:ss')
         }
 
-        $lines.Add("$indicator $ts - $($alert.Level): $($alert.Message)") | Out-Null
+        [void]$lines.Add("$indicator $ts - $($alert.Level): $($alert.Message)")
     }
 
     return ($lines -join "`n")

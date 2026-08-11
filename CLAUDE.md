@@ -64,4 +64,4 @@ Invoke-Pester -Path ./tests/
 - Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`
 
 ## Versioning
-- Текущая версия: 0.7.2
+- Текущая версия: 0.7.3
