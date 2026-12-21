@@ -162,9 +162,12 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
             param($ScriptBlockAst)
             $names = @{}
             foreach ($a in $ScriptBlockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
-                $l = $a.Left
-                if ($l -is [System.Management.Automation.Language.ConvertExpressionAst]) { $l = $l.Child }
-                if ($l -is [System.Management.Automation.Language.VariableExpressionAst]) { $names[$l.VariablePath.UserPath] = $true }
+                # '$a, $b = ...' assigns every variable of the list (W6)
+                $lefts = if ($a.Left -is [System.Management.Automation.Language.ArrayLiteralAst]) { @($a.Left.Elements) } else { @($a.Left) }
+                foreach ($l in $lefts) {
+                    if ($l -is [System.Management.Automation.Language.ConvertExpressionAst]) { $l = $l.Child }
+                    if ($l -is [System.Management.Automation.Language.VariableExpressionAst]) { $names[$l.VariablePath.UserPath] = $true }
+                }
             }
             foreach ($p in $ScriptBlockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] }, $true)) {
                 $names[$p.Name.VariablePath.UserPath] = $true
@@ -208,6 +211,72 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
                 if ($outer.ContainsKey($vp.UserPath)) { "line $($v.Extent.StartLineNumber): `$$($vp.UserPath) in $($cb.Kind)" }
             }
         }
+        $violations | Should -BeNullOrEmpty
+    }
+
+    It 'sees variables assigned by destructuring' {
+        $sb = [System.Management.Automation.Language.Parser]::ParseInput('$a, [int]$b = 1, 2', [ref]$null, [ref]$null)
+        @((Get-AssignedNames $sb).Keys) | Sort-Object | Should -Be @('a', 'b')
+    }
+
+    It 'helper scriptblocks that callbacks run read only their own and GUI-level variables' {
+        # '& $helper' inside a callback runs a scriptblock of the GUI body at
+        # callback time: it may read only what exists then (W6)
+        $nearestBlock = { param($n) $p = $n.Parent; while ($p -and $p -isnot [System.Management.Automation.Language.ScriptBlockAst]) { $p = $p.Parent }; $p }
+        $topNames = @{}
+        $helpers = @{}
+        foreach ($a in $script:GuiAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+            $blk = & $nearestBlock $a
+            if ($blk -ne $script:GuiBody -and $blk -ne $script:GuiAst) { continue }
+            if ($a.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+            $topNames[$a.Left.VariablePath.UserPath] = $true
+            $expr = $a.Right.Expression
+            if ($expr -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) { $helpers[$a.Left.VariablePath.UserPath] = $expr.ScriptBlock }
+        }
+        foreach ($p in $script:GuiAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] -and (& $nearestBlock $n) -eq $script:GuiBody }, $true)) {
+            $topNames[$p.Name.VariablePath.UserPath] = $true
+        }
+        $automatic = @('_', 'PSItem', 'true', 'false', 'null', 'args', 'this', 'input', 'Matches', 'LASTEXITCODE',
+            'Error', 'PID', 'PSScriptRoot', 'PSCmdlet', 'PSBoundParameters', 'sender', 'EventArgs', 'Host', 'MyInvocation')
+        $invoked = {
+            param($block)
+            foreach ($c in $block.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Ampersand' }, $true)) {
+                $first = $c.CommandElements[0]
+                if ($first -is [System.Management.Automation.Language.VariableExpressionAst] -and $helpers.ContainsKey($first.VariablePath.UserPath)) {
+                    $first.VariablePath.UserPath
+                }
+            }
+        }
+
+        $queue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($cb in $script:Callbacks) { foreach ($h in (& $invoked $cb.Block)) { $queue.Enqueue($h) } }
+        $seen = @{}
+        $violations = [System.Collections.Generic.List[string]]::new()
+        while ($queue.Count -gt 0) {
+            $h = $queue.Dequeue()
+            if ($seen.ContainsKey($h)) { continue }
+            $seen[$h] = $true
+            $block = $helpers[$h]
+            $own = Get-AssignedNames $block
+            foreach ($v in $block.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
+                # Only reads that belong to the helper itself; nested job callbacks are checked above
+                $inner = $v.Parent
+                $nested = $false
+                while ($inner -and $inner -ne $block) {
+                    if ($inner -is [System.Management.Automation.Language.ScriptBlockAst] -and $inner.Parent -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and
+                        $inner.Parent.Parent -is [System.Management.Automation.Language.CommandAst] -and $inner.Parent.Parent.GetCommandName() -eq 'Start-AsyncJob') { $nested = $true; break }
+                    $inner = $inner.Parent
+                }
+                if ($nested) { continue }
+                $vp = $v.VariablePath
+                if ($vp.IsScript -or $vp.IsGlobal -or $vp.DriveName) { continue }
+                $n = $vp.UserPath
+                if ($own.ContainsKey($n) -or $topNames.ContainsKey($n) -or $n -in $automatic) { continue }
+                $violations.Add("`$$h line $($v.Extent.StartLineNumber): `$$n")
+            }
+            foreach ($next in (& $invoked $block)) { $queue.Enqueue($next) }
+        }
+        $seen.Count | Should -BeGreaterThan 2
         $violations | Should -BeNullOrEmpty
     }
 
@@ -592,10 +661,18 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
             # A PID that is not running
             $script:DeadPid = 2147480000
             while (Get-Process -Id $script:DeadPid -ErrorAction SilentlyContinue) { $script:DeadPid++ }
-            # Another live process whose start time can be read
-            $script:Other = Get-Process | Where-Object { $_.Id -ne $PID -and (Get-ProcessStartStamp -Id $_.Id) } | Select-Object -First 1
+            # A live process of our own that stays alive for the whole test: an
+            # arbitrary process of the machine may exit meanwhile (W6)
+            $exe = (Get-Process -Id $PID).Path
+            $spArgs = @{ FilePath = $exe; ArgumentList = @('-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 120'); PassThru = $true }
+            # -WindowStyle exists only on Windows
+            if ($env:OS -eq 'Windows_NT') { $spArgs['WindowStyle'] = 'Hidden' }
+            $script:Other = Start-Process @spArgs
+            $deadline = (Get-Date).AddSeconds(10)
+            while (-not (Get-ProcessStartStamp -Id $script:Other.Id) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
         }
         AfterEach {
+            if ($script:Other -and -not $script:Other.HasExited) { $script:Other.Kill() }
             Remove-Item -LiteralPath $script:StaleRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
 

@@ -205,7 +205,9 @@ Describe 'CLI ExchangeTrace.ps1 reports (N6, N10, N11)' {
         $script:Cli = Join-Path $script:RepoRoot 'ExchangeTrace.ps1'
         $script:CliEvents = $script:T29Events
         # The CLI script runs in a child scope of the test and finds these stubs
-        # by name (script scope: it also replaces stubs of earlier blocks)
+        # by name (script scope: it also replaces stubs of earlier blocks).
+        # Get-ExchangeServer makes the CLI see EMS, so it opens no session of its own.
+        function script:Get-ExchangeServer { [CmdletBinding()] param() }
         function script:Get-MessageTrackingLog {
             [CmdletBinding()]
             param($Server, $Start, $End, $ResultSize, $EventId)

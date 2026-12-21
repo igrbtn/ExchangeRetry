@@ -408,6 +408,23 @@ function Test-TransportAlerts {
             }
         }
 
+        if ($DeliveryStats.ContainsKey('Error') -and $DeliveryStats.Error) {
+            [void]$alerts.Add(@{
+                Level     = 'Critical'
+                Message   = "Delivery data unavailable: $($DeliveryStats.Error)"
+                Timestamp = Get-Date
+            })
+            return @($alerts)
+        }
+
+        if ($DeliveryStats.ContainsKey('Incomplete') -and $DeliveryStats.Incomplete) {
+            [void]$alerts.Add(@{
+                Level     = 'Warning'
+                Message   = "Delivery data incomplete, figures cover only the servers that answered: $($DeliveryStats.Incomplete)"
+                Timestamp = Get-Date
+            })
+        }
+
         # Same per-message formula as the Dashboard, Summary report and CLI
         $delivered = if ($DeliveryStats.ContainsKey('Delivered')) { [int]$DeliveryStats.Delivered } else { 0 }
         $failed    = if ($DeliveryStats.ContainsKey('Failed'))    { [int]$DeliveryStats.Failed }    else { 0 }
@@ -425,6 +442,24 @@ function Test-TransportAlerts {
     }
 
     return @($alerts)
+}
+
+function Get-AlertsUnavailableView {
+    <#
+    .SYNOPSIS
+        Alert panel content when a Dashboard refresh failed (W2): earlier alerts
+        and 'All clear' must not stay on screen as if they were current.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$Reason,
+        [datetime]$At = (Get-Date)
+    )
+
+    [PSCustomObject]@{
+        Label = 'ALERTS: UNAVAILABLE'
+        Text  = "[!!!] $($At.ToString('HH:mm:ss')) - Alerts unavailable: the dashboard refresh failed, no alert was evaluated.`r`nReason: $Reason"
+    }
 }
 
 function Format-AlertText {
@@ -468,6 +503,52 @@ function Format-AlertText {
 
 # Sender, Recipient, Domain and Hour statistics count messages (Get-MessageSummary
 # in lib/Core.ps1), not tracking events: one message leaves 4-6 events (N4).
+
+function Get-StatisticsData {
+    <#
+    .SYNOPSIS
+        Everything the Statistics tab shows for one period, from every tracking
+        event of the period (Get-TrackingEventsForPeriod, no 1000-event cap, W1).
+        Complete is $false when a server of the scope could not be read.
+    #>
+    [CmdletBinding()]
+    param(
+        [string[]]$Server,
+        [Parameter(Mandatory)][datetime]$Start,
+        [Parameter(Mandatory)][datetime]$End
+    )
+
+    $read = Get-TrackingEventsForPeriod -Server $Server -Start $Start -End $End
+    if (@($read.Events).Count -eq 0 -and -not $read.Complete) {
+        throw "Message tracking query failed: $($read.Errors -join '; ')"
+    }
+    $events = @($read.Events)
+    [PSCustomObject]@{
+        Sender       = @(Get-SenderStatistics -TrackingData $events)
+        Recipient    = @(Get-RecipientStatistics -TrackingData $events)
+        Domain       = @(Get-DomainStatistics -TrackingData $events)
+        Hourly       = @(Get-HourlyStatistics -TrackingData $events)
+        Connector    = @(Get-ConnectorStatistics -TrackingData $events)
+        MessageCount = [int]@(Get-MessageSummary -TrackingData $events).Count
+        EventCount   = [int]$events.Count
+        Complete     = [bool]$read.Complete
+        Errors       = @($read.Errors)
+    }
+}
+
+function Format-StatisticsStatus {
+    <#
+    .SYNOPSIS
+        Status bar text after Statistics loaded: always a number (W6), and says
+        when a server of the scope was missing from the figures.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Data, [string]$Period)
+
+    $text = "Statistics loaded ($Period): $([int]$Data.MessageCount) message(s) from $([int]$Data.EventCount) tracking event(s)"
+    if (-not $Data.Complete) { $text += " - INCOMPLETE, not read: $(@($Data.Errors) -join '; ')" }
+    $text
+}
 
 function Get-SenderStatistics {
     [CmdletBinding()]

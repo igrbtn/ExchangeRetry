@@ -63,7 +63,7 @@ Invoke-Pester -Path ./tests/
 
 ## Testing
 - Framework: Pester v5
-- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1` (данные: `tests/fixtures/`)
+- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1` (данные: `tests/fixtures/`)
 
 ## Versioning
-- Текущая версия: 0.7.6
+- Текущая версия: 0.7.7

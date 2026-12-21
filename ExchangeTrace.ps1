@@ -5,11 +5,15 @@
     Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
     builds the message route across servers, generates reports.
 .NOTES
-    Version: 0.7.6
+    Version: 0.7.7
+    Without the Exchange Management Shell, -Server opens a Kerberos session to
+    http://<Server>/PowerShell/ and closes it at the end.
+    Exit code: 0 - done (also when nothing was found), 1 - an error.
 .EXAMPLE
     .\ExchangeTrace.ps1 -HeaderFile .\header.txt
     .\ExchangeTrace.ps1 -MessageId "<abc@domain.com>" -Server exchange01
     .\ExchangeTrace.ps1 -Sender user@domain.com -StartDate "2026-03-01" -Server exchange01
+    .\ExchangeTrace.ps1 -Recipient user@domain.com -Server exchange01.domain.com
     .\ExchangeTrace.ps1 -TransportLogPath "\\exchange01\TransportLogs" -SearchPattern "user@domain.com"
     .\ExchangeTrace.ps1 -Report Full -Server exchange01
 #>
@@ -24,7 +28,8 @@ param(
     [Parameter(ParameterSetName = 'Header')]
     [string]$HeaderText,
 
-    [Parameter(ParameterSetName = 'Track')]
+    # Mandatory, so -Sender/-Recipient alone resolve to the Search set (D4)
+    [Parameter(ParameterSetName = 'Track', Mandatory)]
     [string]$MessageId,
 
     [Parameter(ParameterSetName = 'Track')]
@@ -54,7 +59,7 @@ param(
     [Parameter(ParameterSetName = 'LogSearch')]
     [string]$SearchPattern,
 
-    [Parameter(ParameterSetName = 'Report')]
+    [Parameter(ParameterSetName = 'Report', Mandatory)]
     [ValidateSet('Full', 'Queues', 'Connectors', 'AgentLog', 'RoutingTable', 'DSN', 'Summary')]
     [string]$Report,
 
@@ -208,8 +213,9 @@ function Format-MessageTrace {
         if ($event.Recipients) {
             Write-Host "             -> $($event.Recipients)" -ForegroundColor DarkCyan
         }
-        if ($event.RecipientStatus -and $event.EventId -in @('FAIL', 'DSN', 'DEFER')) {
-            Write-Host "             ! $($event.RecipientStatus)" -ForegroundColor Red
+        if ($event.EventId -in @('FAIL', 'DSN', 'DEFER')) {
+            $reason = Get-RecipientStatusText $event.RecipientStatus
+            if ($reason) { Write-Host "             ! $reason" -ForegroundColor Red }
         }
     }
 
@@ -265,6 +271,7 @@ function Get-TransportReport {
         }
         catch {
             Write-Warning "  Cannot get queues: $_"
+            $script:ReportFailures++
         }
     }
 
@@ -284,6 +291,7 @@ function Get-TransportReport {
         }
         catch {
             Write-Warning "  Cannot get send connectors: $_"
+            $script:ReportFailures++
         }
 
         Write-Host "`n-- Receive Connectors -----------------------------------------" -ForegroundColor Yellow
@@ -300,6 +308,7 @@ function Get-TransportReport {
         }
         catch {
             Write-Warning "  Cannot get receive connectors: $_"
+            $script:ReportFailures++
         }
     }
 
@@ -319,13 +328,20 @@ function Get-TransportReport {
             }
         }
         catch {
-            Write-Warning "  Cannot get agent log: $_"
+            # No AgentLog folder: no transport agent has logged on this server yet
+            # (anti-spam agents not installed). Nothing to report, not a failure.
+            if ("$_" -match 'does not exist' -and "$_" -match 'Location') {
+                Write-Host "  No transport agent log on this server: $_" -ForegroundColor DarkGray
+            } else {
+                Write-Warning "  Cannot get agent log: $_"
+                $script:ReportFailures++
+            }
         }
     }
 
     # -- Routing Table --
     if ($ReportType -in @('Full', 'RoutingTable')) {
-        Write-Host "`n-- Routing Table ----------------------------------------------" -ForegroundColor Yellow
+        Write-Host "`n-- Transport Config and Service (RoutingTable) ----------------" -ForegroundColor Yellow
         try {
             $config = Get-TransportConfig -ErrorAction Stop
             $report['TransportConfig'] = $config
@@ -335,17 +351,23 @@ function Get-TransportReport {
             Write-Host "  Shadow redundancy     : $($config.ShadowRedundancyEnabled)"
             Write-Host "  Safety net hold time  : $($config.SafetyNetHoldTime)"
 
-            $transportServer = Get-TransportService @serverParam -ErrorAction Stop
-            $report['TransportService'] = $transportServer
-            Write-Host "`n  Transport Service:"
-            Write-Host "    Message tracking   : $($transportServer.MessageTrackingLogEnabled)"
-            Write-Host "    Log path           : $($transportServer.MessageTrackingLogPath)"
-            Write-Host "    Connectivity log   : $($transportServer.ConnectivityLogPath)"
-            Write-Host "    Send protocol log  : $($transportServer.SendProtocolLogPath)"
-            Write-Host "    Recv protocol log  : $($transportServer.ReceiveProtocolLogPath)"
+            # Get-TransportService takes the server as -Identity, it has no -Server (D6)
+            $tsParams = @{ ErrorAction = 'Stop' }
+            if ($Server) { $tsParams['Identity'] = $Server }
+            $transportServers = @(Get-TransportService @tsParams)
+            $report['TransportService'] = $transportServers
+            foreach ($transportServer in $transportServers) {
+                Write-Host "`n  Transport Service $($transportServer.Name):"
+                Write-Host "    Message tracking   : $($transportServer.MessageTrackingLogEnabled)"
+                Write-Host "    Log path           : $($transportServer.MessageTrackingLogPath)"
+                Write-Host "    Connectivity log   : $($transportServer.ConnectivityLogPath)"
+                Write-Host "    Send protocol log  : $($transportServer.SendProtocolLogPath)"
+                Write-Host "    Recv protocol log  : $($transportServer.ReceiveProtocolLogPath)"
+            }
         }
         catch {
             Write-Warning "  Cannot get transport config: $_"
+            $script:ReportFailures++
         }
     }
 
@@ -386,6 +408,7 @@ function Get-TransportReport {
         }
         catch {
             Write-Warning "  Cannot get DSN config: $_"
+            $script:ReportFailures++
         }
     }
 
@@ -393,13 +416,10 @@ function Get-TransportReport {
     if ($ReportType -eq 'Summary') {
         Write-Host "`n-- Delivery Summary (last 24h) --------------------------------" -ForegroundColor Yellow
         try {
-            $trackParams = @{
-                Start      = (Get-Date).AddDays(-1)
-                End        = Get-Date
-                ResultSize = 'Unlimited'
-            }
-            if ($Server) { $trackParams['Server'] = $Server }
-            $allEvents = @(Get-MessageTrackingLog @trackParams -ErrorAction Stop)
+            # Same reader as the GUI Dashboard, Summary report and Statistics (W1)
+            $read = Get-TrackingEventsForPeriod -Server $Server -Start (Get-Date).AddDays(-1)
+            if (-not $read.Complete) { throw ($read.Errors -join '; ') }
+            $allEvents = @($read.Events)
 
             $summary = $allEvents | Group-Object EventId | Select-Object Name, Count | Sort-Object Count -Descending
             $report['Summary'] = $summary
@@ -421,9 +441,20 @@ function Get-TransportReport {
             Write-Host "`n    Messages: $($ds.Messages) accepted, $($ds.Delivered) delivered, $($ds.Failed) failed, $($ds.Pending) pending, $($ds.Deferred) deferred, $($ds.NDR) NDR sent"
             $rateColor = if ($null -eq $ds.DeliveryRate) { 'Gray' } elseif ($ds.DeliveryRate -ge 95) { 'Green' } elseif ($ds.DeliveryRate -ge 80) { 'Yellow' } else { 'Red' }
             Write-Host "    Delivery rate: $(Format-DeliveryRate -Stats $ds)" -ForegroundColor $rateColor
+
+            # The reason is in RecipientStatus, as in the GUI Summary report (N10)
+            $recentFails = @($allEvents | Where-Object { "$($_.EventId)" -in @('FAIL', 'DEFER') } |
+                Sort-Object Timestamp -Descending | Select-Object -First 20)
+            if ($recentFails.Count -gt 0) {
+                Write-Host "`n    Recent failures/defers:" -ForegroundColor Yellow
+                foreach ($f in $recentFails) {
+                    Write-Host "    $(Format-FailureLine -TrackingEvent $f)" -ForegroundColor Red
+                }
+            }
         }
         catch {
             Write-Warning "  Cannot get tracking summary: $_"
+            $script:ReportFailures++
         }
     }
 
@@ -443,130 +474,139 @@ function Export-Results {
         [string]$Format = 'CSV'
     )
 
-    switch ($Format) {
-        'CSV'  { $Data | Export-Csv -Path $FilePath -NoTypeInformation -Encoding UTF8 }
-        'JSON' { $Data | ConvertTo-Json -Depth 5 | Set-Content -Path $FilePath -Encoding UTF8 }
-        default { $Data | Out-File -FilePath $FilePath -Encoding UTF8 }
+    # Nothing to write: say so instead of reporting a file that is not there (D12)
+    $items = @($Data | Where-Object { $null -ne $_ })
+    if ($items.Count -eq 0) {
+        Write-Host "No results, nothing exported to: $FilePath" -ForegroundColor Yellow
+        return
     }
-    Write-Host "Results exported to: $FilePath" -ForegroundColor Green
+    switch ($Format) {
+        'CSV'  { $items | Export-Csv -Path $FilePath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop }
+        'JSON' { ConvertTo-Json -InputObject $items -Depth 5 | Set-Content -Path $FilePath -Encoding UTF8 -ErrorAction Stop }
+        default { $items | Out-File -FilePath $FilePath -Encoding UTF8 -ErrorAction Stop }
+    }
+    if (-not (Test-Path -LiteralPath $FilePath)) { throw "Export failed: $FilePath was not written" }
+    Write-Host "Results exported to: $FilePath ($($items.Count) record(s))" -ForegroundColor Green
 }
 
 # --- Main Entry Point --------------------------------------------------------
 
-switch ($PSCmdlet.ParameterSetName) {
+# 0 = done (also when nothing was found), 1 = error (D12, N12)
+$script:ExitCode = 0
+$script:ReportFailures = 0
 
-    'Header' {
-        # Parse email headers
-        $rawHeaders = $null
-        if ($HeaderFile) {
-            if (-not (Test-Path $HeaderFile)) {
-                Write-Error "Header file not found: $HeaderFile"
-                exit 1
-            }
-            $rawHeaders = Get-Content -Path $HeaderFile -Raw
-        }
-        elseif ($HeaderText) {
-            $rawHeaders = $HeaderText
-        }
-        else {
-            Write-Host "Paste email headers below (end with empty line):" -ForegroundColor Cyan
-            $lines = @()
-            while ($true) {
-                $line = Read-Host
-                if ([string]::IsNullOrEmpty($line)) { break }
-                $lines += $line
-            }
-            $rawHeaders = $lines -join "`n"
-        }
-
-        if ($rawHeaders) {
-            $parsed = Parse-EmailHeaders -RawHeaders $rawHeaders
-            Format-HeaderTrace -ParsedHeaders $parsed
-
-            if ($OutputFile) {
-                Export-Results -Data $parsed.Hops -FilePath $OutputFile -Format $OutputFormat
-            }
-        }
+function Invoke-TrackSearch {
+    param([hashtable]$TraceParams)
+    $traceErrors = @()
+    $results = @(Trace-ExchangeMessage @TraceParams -ErrorVariable traceErrors | Sort-Object Timestamp)
+    # A server of several that failed is a non-terminating error (already shown): still an error
+    if ($traceErrors.Count -gt 0) { $script:ExitCode = 1 }
+    Format-MessageTrace -TrackingResults $results
+    if ($OutputFile) {
+        Export-Results -Data $results -FilePath $OutputFile -Format $OutputFormat
     }
+}
 
-    'Track' {
-        # Message tracking via Exchange cmdlets
-        $traceParams = @{
-            Start = $StartDate
-            End   = $EndDate
-        }
-        if ($MessageId) { $traceParams['MessageId'] = $MessageId }
-        if ($Sender)    { $traceParams['Sender'] = $Sender }
-        if ($Recipient) { $traceParams['Recipient'] = $Recipient }
-        if ($Server)    { $traceParams['Server'] = $Server }
+try {
+    switch ($PSCmdlet.ParameterSetName) {
 
-        $results = @()
-        try { $results = @(Trace-ExchangeMessage @traceParams | Sort-Object Timestamp) }
-        catch { Write-Error "$_" }
-        Format-MessageTrace -TrackingResults $results
+        'Header' {
+            # Parse email headers
+            $rawHeaders = $null
+            if ($HeaderFile) {
+                if (-not (Test-Path $HeaderFile)) {
+                    throw "Header file not found: $HeaderFile"
+                }
+                $rawHeaders = Get-Content -Path $HeaderFile -Raw
+            }
+            elseif ($HeaderText) {
+                $rawHeaders = $HeaderText
+            }
+            else {
+                Write-Host "Paste email headers below (end with empty line):" -ForegroundColor Cyan
+                $lines = @()
+                while ($true) {
+                    $line = Read-Host
+                    if ([string]::IsNullOrEmpty($line)) { break }
+                    $lines += $line
+                }
+                $rawHeaders = $lines -join "`n"
+            }
 
-        if ($OutputFile) {
-            Export-Results -Data $results -FilePath $OutputFile -Format $OutputFormat
-        }
-    }
+            if ($rawHeaders) {
+                $parsed = Parse-EmailHeaders -RawHeaders $rawHeaders
+                Format-HeaderTrace -ParsedHeaders $parsed
 
-    'Search' {
-        # Search by sender/recipient
-        $traceParams = @{
-            Start = $StartDate
-            End   = $EndDate
-        }
-        if ($Sender)    { $traceParams['Sender'] = $Sender }
-        if ($Recipient) { $traceParams['Recipient'] = $Recipient }
-        if ($Server)    { $traceParams['Server'] = $Server }
-
-        $results = @()
-        try { $results = @(Trace-ExchangeMessage @traceParams | Sort-Object Timestamp) }
-        catch { Write-Error "$_" }
-        Format-MessageTrace -TrackingResults $results
-
-        if ($OutputFile) {
-            Export-Results -Data $results -FilePath $OutputFile -Format $OutputFormat
-        }
-    }
-
-    'LogSearch' {
-        # Raw transport log search (pattern is matched literally)
-        if (-not $TransportLogPath -or -not $SearchPattern) {
-            Write-Error "Both -TransportLogPath and -SearchPattern are required."
-            exit 1
+                if ($OutputFile) {
+                    Export-Results -Data $parsed.Hops -FilePath $OutputFile -Format $OutputFormat
+                }
+            }
         }
 
-        Write-Host "Searching logs in '$TransportLogPath' for '$SearchPattern'..." -ForegroundColor Cyan
-        $found = @()
-        try {
+        'Track' {
+            Invoke-WithExchangeSession -Server $Server -ScriptBlock {
+                $traceParams = @{ Start = $StartDate; End = $EndDate; MessageId = $MessageId }
+                if ($Sender)    { $traceParams['Sender'] = $Sender }
+                if ($Recipient) { $traceParams['Recipient'] = $Recipient }
+                if ($Server)    { $traceParams['Server'] = $Server }
+                Invoke-TrackSearch -TraceParams $traceParams
+            }
+        }
+
+        'Search' {
+            if (-not $Sender -and -not $Recipient) {
+                throw 'Search needs -Sender and/or -Recipient (or -MessageId for a trace).'
+            }
+            Invoke-WithExchangeSession -Server $Server -ScriptBlock {
+                $traceParams = @{ Start = $StartDate; End = $EndDate }
+                if ($Sender)    { $traceParams['Sender'] = $Sender }
+                if ($Recipient) { $traceParams['Recipient'] = $Recipient }
+                if ($Server)    { $traceParams['Server'] = $Server }
+                Invoke-TrackSearch -TraceParams $traceParams
+            }
+        }
+
+        'LogSearch' {
+            # Raw transport log search (pattern is matched literally)
+            if (-not $TransportLogPath -or -not $SearchPattern) {
+                throw 'Both -TransportLogPath and -SearchPattern are required.'
+            }
+
+            Write-Host "Searching logs in '$TransportLogPath' for '$SearchPattern'..." -ForegroundColor Cyan
             $found = @(Search-TransportLogs -LogPath $TransportLogPath -Pattern ([regex]::Escape($SearchPattern)))
-        }
-        catch {
-            Write-Error "$_"
-            exit 1
-        }
-        Write-Host "Found $($found.Count) match(es)" -ForegroundColor Green
+            Write-Host "Found $($found.Count) match(es)" -ForegroundColor Green
 
-        if ($found.Count -gt 0) {
             foreach ($m in $found) {
                 Write-Host "`n-- $($m.File):$($m.LineNumber) --" -ForegroundColor Yellow
                 Write-Host $m.Context
             }
-
             if ($OutputFile) {
                 Export-Results -Data $found -FilePath $OutputFile -Format $OutputFormat
             }
         }
-    }
 
-    'Report' {
-        # Transport reports
-        $reportData = Get-TransportReport -ReportType $Report -Server $Server
-
-        if ($OutputFile -and $reportData) {
-            $reportData | ConvertTo-Json -Depth 5 | Set-Content -Path $OutputFile -Encoding UTF8
-            Write-Host "Report exported to: $OutputFile" -ForegroundColor Green
+        'Report' {
+            Invoke-WithExchangeSession -Server $Server -ScriptBlock {
+                $reportData = Get-TransportReport -ReportType $Report -Server $Server
+                if ($script:ReportFailures -gt 0) {
+                    Write-Host "Report finished with $($script:ReportFailures) failed section(s)" -ForegroundColor Red
+                    $script:ExitCode = 1
+                }
+                if ($OutputFile) {
+                    if ($reportData -and $reportData.Count -gt 0) {
+                        $reportData | ConvertTo-Json -Depth 5 | Set-Content -Path $OutputFile -Encoding UTF8 -ErrorAction Stop
+                        Write-Host "Report exported to: $OutputFile" -ForegroundColor Green
+                    } else {
+                        Write-Host "No report data, nothing exported to: $OutputFile" -ForegroundColor Yellow
+                    }
+                }
+            }
         }
     }
 }
+catch {
+    Write-Error -Message "$_" -ErrorAction Continue
+    $script:ExitCode = 1
+}
+
+exit $script:ExitCode
