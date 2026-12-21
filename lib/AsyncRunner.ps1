@@ -218,6 +218,9 @@ function Update-AsyncJobs {
                     $ts = (Get-Date).ToString('HH:mm:ss')
                     $dur = [math]::Round($job.Duration.TotalSeconds, 1)
                     if ($script:JobConsole) {
+                        if ($job.InitError) {
+                            $script:JobConsole.AppendText("[$ts] WARN   #$($job.Id) $($job.Name) finished despite runspace init error: $($job.InitError)`r`n")
+                        }
                         if ($errors.Count -gt 0) {
                             $script:JobConsole.AppendText("[$ts] WARN   #$($job.Id) $($job.Name): $($errors[0])`r`n")
                         }
