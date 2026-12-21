@@ -5,7 +5,7 @@
     Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
     builds the message route across servers, generates reports.
 .NOTES
-    Version: 0.7.7
+    Version: 0.7.8
     Without the Exchange Management Shell, -Server opens a Kerberos session to
     http://<Server>/PowerShell/ and closes it at the end.
     Exit code: 0 - done (also when nothing was found), 1 - an error.
@@ -435,10 +435,11 @@ function Get-TransportReport {
                 Write-Host "    $($s.Name.PadRight(15)) $($s.Count)" -ForegroundColor $color
             }
 
-            # Same per-message figures as the GUI Dashboard and Summary report (N6)
+            # Same figures as the GUI Dashboard, Summary report and Statistics (N6, T-32)
             $ds = Get-DeliveryStats -TrackingData $allEvents
             $report['DeliveryStats'] = $ds
-            Write-Host "`n    Messages: $($ds.Messages) accepted, $($ds.Delivered) delivered, $($ds.Failed) failed, $($ds.Pending) pending, $($ds.Deferred) deferred, $($ds.NDR) NDR sent"
+            Write-Host "`n    Messages: $($ds.Messages) accepted, $($ds.Delivered) delivered, $($ds.Partial) partial, $($ds.Failed) failed, $($ds.Pending) pending, $($ds.Deferred) deferred, $($ds.NDR) NDR sent"
+            Write-Host "    Recipients: $($ds.Recipients) ($($ds.RecipientsDelivered) delivered, $($ds.RecipientsFailed) failed, $($ds.RecipientsPending) pending)"
             $rateColor = if ($null -eq $ds.DeliveryRate) { 'Gray' } elseif ($ds.DeliveryRate -ge 95) { 'Green' } elseif ($ds.DeliveryRate -ge 80) { 'Yellow' } else { 'Red' }
             Write-Host "    Delivery rate: $(Format-DeliveryRate -Stats $ds)" -ForegroundColor $rateColor
 

@@ -1043,8 +1043,10 @@ function Get-MessageSummary {
         address) replace the address named in RelatedRecipientAddress with the
         addresses of the event, so a group or an alias is not left Pending.
         Events with neither MessageId nor InternalMessageId are not merged.
-        Message Status: Failed if any recipient failed, Delivered if any was
-        delivered, else Pending. Size counts once.
+        Message Status (owner decision A, T-32): Pending while any recipient
+        has no outcome yet; otherwise Delivered when every recipient got it,
+        Failed when none did, Partial when some did and some failed. Size
+        counts once.
     #>
     [CmdletBinding()]
     param(
@@ -1104,9 +1106,13 @@ function Get-MessageSummary {
         }
 
         $values = @($state.Values)
-        $status = if ($values -contains 'Failed') { 'Failed' }
-                  elseif ($values -contains 'Delivered') { 'Delivered' }
-                  else { 'Pending' }
+        $rDelivered = @($values | Where-Object { $_ -eq 'Delivered' }).Count
+        $rFailed    = @($values | Where-Object { $_ -eq 'Failed' }).Count
+        $rPending   = $values.Count - $rDelivered - $rFailed
+        $status = if ($rPending -gt 0 -or $values.Count -eq 0) { 'Pending' }
+                  elseif ($rFailed -eq 0) { 'Delivered' }
+                  elseif ($rDelivered -eq 0) { 'Failed' }
+                  else { 'Partial' }
         $bytes = ($receives | ForEach-Object { [long]("0$($_.TotalBytes)" -replace '[^0-9]', '') } |
                   Measure-Object -Maximum).Maximum
 
@@ -1120,6 +1126,9 @@ function Get-MessageSummary {
             DeferredTo      = @($deferredTo.Keys)
             Recipients      = @($state.Keys)
             RecipientStatus = $state
+            RecipientsDelivered = [int]$rDelivered
+            RecipientsFailed    = [int]$rFailed
+            RecipientsPending   = [int]$rPending
         }
     }
 }
@@ -1127,8 +1136,8 @@ function Get-MessageSummary {
 function Get-DeliveryRate {
     <#
     .SYNOPSIS
-        Delivery rate in percent over finished messages: delivered / (delivered +
-        failed), one decimal. $null when nothing has finished yet.
+        Delivery rate in percent: delivered / (delivered + failed), one decimal.
+        Callers pass recipient counts (T-32). $null when nothing has finished.
     #>
     [CmdletBinding()]
     param([int]$Delivered, [int]$Failed)
@@ -1141,8 +1150,10 @@ function Get-DeliveryRate {
 function Get-DeliveryStats {
     <#
     .SYNOPSIS
-        Message-level delivery figures from tracking events: the single formula
-        for the Dashboard, the Summary report, alerts and the CLI.
+        Delivery figures from tracking events: the single formula for the
+        Dashboard, the Summary report, Statistics, alerts and the CLI.
+        Messages are counted by status (Get-MessageSummary); DeliveryRate is
+        over recipients with an outcome (T-32: 1 failed of 10 = 90%).
     #>
     [CmdletBinding()]
     param(
@@ -1150,19 +1161,45 @@ function Get-DeliveryStats {
     )
 
     $messages = @(Get-MessageSummary -TrackingData $TrackingData)
-    $delivered = @($messages | Where-Object { $_.Status -eq 'Delivered' }).Count
-    $failed    = @($messages | Where-Object { $_.Status -eq 'Failed' }).Count
-    $ndr = @($TrackingData | Where-Object { $_ -and "$($_.EventId)" -eq 'DSN' } |
-        ForEach-Object { "$($_.MessageId)" } | Sort-Object -Unique).Count
+    Get-DeliveryStatsFromSummary -Messages $messages -NDR (@($TrackingData | Where-Object { $_ -and "$($_.EventId)" -eq 'DSN' } |
+        ForEach-Object { "$($_.MessageId)" } | Sort-Object -Unique).Count)
+}
+
+function Get-DeliveryStatsFromSummary {
+    <#
+    .SYNOPSIS
+        Delivery figures of messages already folded by Get-MessageSummary (one
+        hour, one sender): same keys as Get-DeliveryStats.
+    #>
+    [CmdletBinding()]
+    param(
+        [array]$Messages = @(),
+        [int]$NDR = 0
+    )
+
+    $byStatus = @{ Delivered = 0; Partial = 0; Failed = 0; Pending = 0 }
+    $rd = 0; $rf = 0; $rp = 0; $deferred = 0
+    foreach ($m in $Messages) {
+        $byStatus["$($m.Status)"]++
+        $rd += [int]$m.RecipientsDelivered
+        $rf += [int]$m.RecipientsFailed
+        $rp += [int]$m.RecipientsPending
+        if ($m.Deferred) { $deferred++ }
+    }
 
     @{
-        Messages     = $messages.Count
-        Delivered    = $delivered
-        Failed       = $failed
-        Pending      = $messages.Count - $delivered - $failed
-        Deferred     = @($messages | Where-Object { $_.Deferred }).Count
-        NDR          = $ndr
-        DeliveryRate = Get-DeliveryRate -Delivered $delivered -Failed $failed
+        Messages            = @($Messages).Count
+        Delivered           = $byStatus.Delivered
+        Partial             = $byStatus.Partial
+        Failed              = $byStatus.Failed
+        Pending             = $byStatus.Pending
+        Deferred            = $deferred
+        NDR                 = $NDR
+        Recipients          = $rd + $rf + $rp
+        RecipientsDelivered = $rd
+        RecipientsFailed    = $rf
+        RecipientsPending   = $rp
+        DeliveryRate        = Get-DeliveryRate -Delivered $rd -Failed $rf
     }
 }
 
@@ -1174,12 +1211,12 @@ function Format-DeliveryRate {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Stats)
 
-    $done = [int]$Stats.Delivered + [int]$Stats.Failed
+    $done = [int]$Stats.RecipientsDelivered + [int]$Stats.RecipientsFailed
     if ($null -eq $Stats.DeliveryRate) {
-        return "N/A (no finished messages, $([int]$Stats.Pending) pending)"
+        return "N/A of recipients (no recipient with an outcome, $([int]$Stats.RecipientsPending) pending)"
     }
     $rate = ([double]$Stats.DeliveryRate).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
-    "$rate% ($([int]$Stats.Delivered) of $done finished messages delivered, $([int]$Stats.Pending) pending)"
+    "$rate% of recipients ($([int]$Stats.RecipientsDelivered) of $done recipients with an outcome delivered, $([int]$Stats.RecipientsPending) pending)"
 }
 
 function Format-FailureLine {
@@ -2114,10 +2151,12 @@ function Get-TransportReportData {
             [void]$sb.AppendLine('Messages:')
             [void]$sb.AppendLine("  Accepted  : $($ds.Messages)")
             [void]$sb.AppendLine("  Delivered : $($ds.Delivered)")
+            [void]$sb.AppendLine("  Partial   : $($ds.Partial)")
             [void]$sb.AppendLine("  Failed    : $($ds.Failed)")
             [void]$sb.AppendLine("  Pending   : $($ds.Pending)")
             [void]$sb.AppendLine("  Deferred  : $($ds.Deferred)")
             [void]$sb.AppendLine("  NDR sent  : $($ds.NDR)")
+            [void]$sb.AppendLine("Recipients: $($ds.Recipients) ($($ds.RecipientsDelivered) delivered, $($ds.RecipientsFailed) failed, $($ds.RecipientsPending) pending)")
             [void]$sb.AppendLine("Delivery Rate: $(Format-DeliveryRate -Stats $ds)")
 
             # By server breakdown
@@ -2300,14 +2339,16 @@ function Get-DashboardData {
                 return @{ Error = ($read.Errors -join '; ') }
             }
 
-            # Counted per message, not per event (N6)
+            # Messages by status, rate over recipients (N6, T-32)
             $ds = Get-DeliveryStats -TrackingData $read.Events
             [void]$sb.AppendLine("  Messages  : $($ds.Messages)")
             [void]$sb.AppendLine("  Delivered : $($ds.Delivered)")
+            [void]$sb.AppendLine("  Partial   : $($ds.Partial)")
             [void]$sb.AppendLine("  Failed    : $($ds.Failed)")
             [void]$sb.AppendLine("  Pending   : $($ds.Pending)")
             [void]$sb.AppendLine("  Deferred  : $($ds.Deferred)")
             [void]$sb.AppendLine("  NDR sent  : $($ds.NDR)")
+            [void]$sb.AppendLine("  Recipients: $($ds.Recipients) ($($ds.RecipientsDelivered) delivered, $($ds.RecipientsFailed) failed, $($ds.RecipientsPending) pending)")
             [void]$sb.AppendLine("  Delivery Rate : $(Format-DeliveryRate -Stats $ds)")
             if (-not $read.Complete) {
                 # Figures of the servers that answered only: alerts must say so
