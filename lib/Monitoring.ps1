@@ -417,6 +417,14 @@ function Test-TransportAlerts {
             return @($alerts)
         }
 
+        if ($DeliveryStats.ContainsKey('Incomplete') -and $DeliveryStats.Incomplete) {
+            [void]$alerts.Add(@{
+                Level     = 'Warning'
+                Message   = "Delivery data incomplete, figures cover only the servers that answered: $($DeliveryStats.Incomplete)"
+                Timestamp = Get-Date
+            })
+        }
+
         # Same per-message formula as the Dashboard, Summary report and CLI
         $delivered = if ($DeliveryStats.ContainsKey('Delivered')) { [int]$DeliveryStats.Delivered } else { 0 }
         $failed    = if ($DeliveryStats.ContainsKey('Failed'))    { [int]$DeliveryStats.Failed }    else { 0 }

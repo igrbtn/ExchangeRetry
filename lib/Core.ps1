@@ -115,6 +115,8 @@ function Connect-ExchangeRemote {
     }
     catch {
         # The caller never gets a session it could close
+        # Import-PSSession already loaded the proxy module: a failed -Global import must not leave it behind
+        if ($module) { Remove-Module -ModuleInfo $module -Force -ErrorAction SilentlyContinue }
         if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
         throw "Failed to connect to Exchange server '$Server': $_"
     }
@@ -284,6 +286,7 @@ function Open-ExchangeCliSession {
     )
 
     $session = $null
+    $module = $null
     try {
         $session = New-PSSession -ConfigurationName 'Microsoft.Exchange' -ConnectionUri "http://$Server/PowerShell/" `
             -Authentication Kerberos -ErrorAction Stop
@@ -292,6 +295,8 @@ function Open-ExchangeCliSession {
         return [PSCustomObject]@{ Session = $session; Module = $module }
     }
     catch {
+        # Import-PSSession already loaded the proxy module: a failed -Global import must not leave it behind
+        if ($module) { Remove-Module -ModuleInfo $module -Force -ErrorAction SilentlyContinue }
         if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
         throw "Failed to connect to Exchange server '$Server': $_"
     }
@@ -2304,6 +2309,11 @@ function Get-DashboardData {
             [void]$sb.AppendLine("  Deferred  : $($ds.Deferred)")
             [void]$sb.AppendLine("  NDR sent  : $($ds.NDR)")
             [void]$sb.AppendLine("  Delivery Rate : $(Format-DeliveryRate -Stats $ds)")
+            if (-not $read.Complete) {
+                # Figures of the servers that answered only: alerts must say so
+                $ds['Incomplete'] = ($read.Errors -join '; ')
+                [void]$sb.AppendLine('  INCOMPLETE: figures cover only the servers that answered')
+            }
 
             return $ds
         }

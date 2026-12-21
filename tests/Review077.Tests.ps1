@@ -43,7 +43,7 @@ Describe 'W1: Statistics read every event of the period' {
         function script:Get-MessageTrackingLog {
             [CmdletBinding()]
             param($Server, $Start, $End, $ResultSize, $EventId, $MessageId, $Sender, $Recipients)
-            $script:TrackingCalls.Add(@{ Server = $Server; ResultSize = "$ResultSize"; HasEnd = $PSBoundParameters.ContainsKey('End') })
+            $script:TrackingCalls.Add(@{ Server = "$Server"; ResultSize = "$ResultSize"; HasEnd = $PSBoundParameters.ContainsKey('End'); Start = $Start; End = $End })
             $data = $script:Load
             if ($EventId) { $data = @($data | Where-Object EventId -eq $EventId) }
             if ("$ResultSize" -ne 'Unlimited') { $data = @($data | Select-Object -First ([int]$ResultSize)) }
@@ -65,6 +65,10 @@ Describe 'W1: Statistics read every event of the period' {
         $r.Complete | Should -BeTrue
         @($script:TrackingCalls | ForEach-Object { $_.ResultSize }) | Should -Be @('Unlimited', 'Unlimited')
         @($script:TrackingCalls | ForEach-Object { $_.HasEnd }) | Should -Be @($true, $true)
+        # Each server once, with the period asked for (the server filters by Start/End)
+        @($script:TrackingCalls | ForEach-Object { $_.Server }) | Should -Be @('EX01', 'EX02')
+        @($script:TrackingCalls | ForEach-Object { $_.Start }) | Should -Be @($script:T0, $script:T0)
+        @($script:TrackingCalls | ForEach-Object { $_.End }) | Should -Be @($script:T0.AddHours(1), $script:T0.AddHours(1))
         $script:TrackingCalls.Clear()
         $null = Get-TrackingEventsForPeriod -Server 'EX01' -Start $script:T0
         $script:TrackingCalls[0].HasEnd | Should -BeFalse
@@ -122,6 +126,27 @@ Describe 'W2: Dashboard alerts when a refresh fails' {
         $a.Count | Should -Be 1
         $a[0].Level | Should -Be 'Critical'
         $a[0].Message | Should -Match 'Delivery data unavailable: EX01: access denied'
+    }
+
+    It 'a partial read keeps the figures but adds an incomplete-data warning' {
+        $a = @(Test-TransportAlerts -QueueData @() -DeliveryStats @{ Delivered = 9; Failed = 1; Incomplete = 'EX02: access denied' })
+        @($a | Where-Object { $_.Level -eq 'Warning' -and $_.Message -match 'incomplete.*EX02: access denied' }).Count | Should -Be 1
+    }
+
+    It 'Get-DashboardData marks figures from a partial multi-server read as incomplete' {
+        function script:Get-MessageTrackingLog {
+            [CmdletBinding()] param($Server, $Start, $End, $ResultSize)
+            if ("$Server" -eq 'EX02') { throw 'access denied' }
+            [pscustomobject]@{ Timestamp = (Get-Date); EventId = 'RECEIVE'; MessageId = '<p1@x>'; InternalMessageId = 1; Recipients = @('a@x.test'); RecipientStatus = @(); Sender = 's@x.test'; TotalBytes = 1; RelatedRecipientAddress = $null }
+            [pscustomobject]@{ Timestamp = (Get-Date); EventId = 'DELIVER'; MessageId = '<p1@x>'; InternalMessageId = 1; Recipients = @('a@x.test'); RecipientStatus = @(); Sender = 's@x.test'; TotalBytes = 1; RelatedRecipientAddress = $null }
+        }
+        function script:Get-Queue { [CmdletBinding()] param($Server, $Filter) }
+        function script:Get-SendConnector { [CmdletBinding()] param() }
+        function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) }
+        $d = Get-DashboardData -Server 'EX01', 'EX02'
+        $d.DeliveryStats.Delivered | Should -Be 1
+        $d.DeliveryStats.Incomplete | Should -Match 'EX02'
+        $d.Text | Should -Match 'INCOMPLETE'
     }
 
     It 'Get-DashboardData returns the error instead of empty figures when tracking cannot be read' {
@@ -313,6 +338,16 @@ Describe 'CLI: own Exchange session (D3)' {
         Mock Remove-PSSession -RemoveParameterType Session { $script:SessionLog.Add('closed') }
         { Open-ExchangeCliSession -Server 'ex01' } | Should -Throw "*Failed to connect to Exchange server 'ex01'*access denied*"
         $script:SessionLog | Should -Be @('closed')
+    }
+
+    It 'Open-ExchangeCliSession unloads the proxy module when the global import fails' {
+        Mock New-PSSession { 'S' }
+        Mock Import-PSSession -RemoveParameterType Session { 'MOD' }
+        Mock Import-Module { throw 'import failed' }
+        Mock Remove-Module -RemoveParameterType ModuleInfo { $script:SessionLog.Add("unload $ModuleInfo") }
+        Mock Remove-PSSession -RemoveParameterType Session { $script:SessionLog.Add("close $Session") }
+        { Open-ExchangeCliSession -Server 'ex01' } | Should -Throw '*import failed*'
+        $script:SessionLog | Should -Be @('unload MOD', 'close S')
     }
 }
 
