@@ -105,8 +105,9 @@ the GUI says to use Resume Queue. Each action is written to the operator log
 (`%APPDATA%\ExchangeRetry\operator-log.csv`) with the queue identity and OK /
 SKIPPED / FAILED; removals as `RemoveMessage(NDR=True|False)`.
 
-When reading queues fails (for example the Transport service is stopped), the grid is
-emptied and the label next to the filter shows `QUEUES UNAVAILABLE at <time>` with the
+When reading queues fails (for example the Transport service is stopped), the queue grid
+and the message grid below it are emptied (a failed message read empties the message grid
+too) and the label next to the filter shows `QUEUES UNAVAILABLE at <time>` with the
 time of the last good read; the Dashboard builds its alerts only from its own read and
 raises `Queue data unavailable` instead of alerts from older data.
 

@@ -645,7 +645,9 @@ function Show-ExchangeRetryGUI {
             # Rows from an earlier read must not pass for the current state (N7)
             $script:LastQueueData = @()
             Set-DGVData -DGV $dgvQueues -Data @()
-            $last = if ($script:LastQueueTime) { "last good read $($script:LastQueueTime.ToString('HH:mm:ss'))" } else { 'no good read yet' }
+            $script:LastMessageData = @()
+            Set-DGVData -DGV $dgvMessages -Data @()
+            $last =if ($script:LastQueueTime) { "last good read $($script:LastQueueTime.ToString('HH:mm:ss'))" } else { 'no good read yet' }
             $lblQueueState.Text = "QUEUES UNAVAILABLE at $((Get-Date).ToString('HH:mm:ss')) ($last): $err"
             $lblQueueState.ForeColor = [System.Drawing.Color]::Red
             Update-StatusBar "Queue error: $err"
@@ -751,6 +753,8 @@ function Show-ExchangeRetryGUI {
                 }
             } -OnError {
                 param($err)
+                $script:LastMessageData = @()
+                Set-DGVData -DGV $dgvMessages -Data @()
                 Update-StatusBar "Message load error: $err"
             }
         } catch {}

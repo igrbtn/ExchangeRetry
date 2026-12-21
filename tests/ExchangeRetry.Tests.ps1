@@ -220,6 +220,16 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
         }
         $bad | Should -BeNullOrEmpty
     }
+
+    It 'a failed queue or message read clears the grids instead of leaving old rows (N7)' {
+        foreach ($name in "-Name 'Queues'", '-Name "Messages ') {
+            $cb = @($script:Callbacks | Where-Object { $_.Kind -eq 'OnError' -and $_.Call.Extent.Text.Contains($name) })
+            $cb.Count | Should -Be 1 -Because $name
+            $text = $cb[0].Block.Extent.Text
+            $text | Should -Match ([regex]::Escape('Set-DGVData -DGV $dgvMessages -Data @()'))
+            $text | Should -Match ([regex]::Escape('$script:LastMessageData = @()'))
+        }
+    }
 }
 
 Describe 'Split-LogLine' {
