@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.7.5 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.7.6 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.7.5
+    Version: 0.7.6
 #>
 
 #Requires -Version 5.1
@@ -183,44 +183,18 @@ function Set-DGVData {
         [System.Windows.Forms.DataGridView]$DGV,
         [array]$Data
     )
+    # A binding error used to be swallowed here and left the grid empty without
+    # a word (N5): report it in the status bar and the job console instead
     try {
         $DGV.DataSource = $null
-        if ($Data -and $Data.Count -gt 0) {
-            $dt = New-Object System.Data.DataTable
-            $props = @($Data[0].PSObject.Properties | ForEach-Object { $_.Name })
-
-            # Type columns whose values are uniformly numeric/date/bool so grid sorting
-            # is not lexicographic ("9" > "100"); everything else falls back to string
-            $sortableTypes = @([int],[long],[double],[decimal],[datetime],[bool],[int16],[byte],[uint32],[uint64],[single])
-            foreach ($p in $props) {
-                $colType = $null
-                $mixed = $false
-                foreach ($item in $Data) {
-                    $v = $item.$p
-                    if ($null -eq $v -or $v -is [System.DBNull]) { continue }
-                    $t = $v.GetType()
-                    if ($sortableTypes -notcontains $t) { $mixed = $true; break }
-                    if ($null -eq $colType) { $colType = $t }
-                    elseif ($colType -ne $t) { $mixed = $true; break }
-                }
-                if ($colType -and -not $mixed) { [void]$dt.Columns.Add($p, $colType) }
-                else { [void]$dt.Columns.Add($p) }
-            }
-
-            foreach ($item in $Data) {
-                $row = $dt.NewRow()
-                foreach ($p in $props) {
-                    $v = $item.$p
-                    if ($null -eq $v) { $row[$p] = [System.DBNull]::Value }
-                    elseif ($dt.Columns[$p].DataType -eq [string]) { $row[$p] = "$v" }
-                    else { $row[$p] = $v }
-                }
-                [void]$dt.Rows.Add($row)
-            }
-            $DGV.DataSource = $dt
-        }
+        $table = ConvertTo-DataTable -Data $Data
+        if ($table) { $DGV.DataSource = $table }
     } catch {
-        # Silently handle DGV data binding errors
+        $msg = "Grid binding error: $_"
+        Update-StatusBar $msg
+        if ($script:JobConsole) {
+            $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] ERROR  $msg`r`n")
+        }
     }
 }
 
@@ -324,7 +298,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.7.5 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.7.6 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -460,12 +434,17 @@ function Show-ExchangeRetryGUI {
                 if ($data -and $data.PSObject.Properties['Text']) {
                     $txtDashboard.Text = "$($data.Text)"
                 }
-                $qd = if ($script:LastQueueData) { $script:LastQueueData } else { @() }
+                # Alerts use the queues read by this refresh, never the Queues tab cache:
+                # after a failed read that cache describes an earlier state (N7)
+                $qd = @()
+                $qErr = $null
+                if ($data -and $data.PSObject.Properties['QueueData'])  { $qd = @($data.QueueData) }
+                if ($data -and $data.PSObject.Properties['QueueError']) { $qErr = $data.QueueError }
                 $stats = @{}
                 if ($data -and $data.PSObject.Properties['DeliveryStats'] -and $data.DeliveryStats -is [hashtable]) {
                     $stats = $data.DeliveryStats
                 }
-                $alerts = Test-TransportAlerts -QueueData $qd -DeliveryStats $stats
+                $alerts = Test-TransportAlerts -QueueData $qd -DeliveryStats $stats -QueueError $qErr
                 $alertText = Format-AlertText -Alerts $alerts
                 $txtAlerts.Text = $alertText
 
@@ -519,7 +498,9 @@ function Show-ExchangeRetryGUI {
     $txtQueueFilter.Height = 24
     $txtQueueFilter.Margin = New-Object System.Windows.Forms.Padding(10,6,3,4)
     $lblQueueFilter = New-InlineLabel -Text 'Filter:'
-    $queueToolbar.Controls.AddRange(@($btnQueueRefresh, $btnRetryQueue, $lblQueueFilter, $txtQueueFilter))
+    # Says when the grid was read, or that the last read failed (N7)
+    $lblQueueState = New-InlineLabel -Text '' -MarginLeft 10
+    $queueToolbar.Controls.AddRange(@($btnQueueRefresh, $btnRetryQueue, $lblQueueFilter, $txtQueueFilter, $lblQueueState))
 
     $dgvQueues = New-StyledDGV
 
@@ -527,6 +508,7 @@ function Show-ExchangeRetryGUI {
     $ctxQueue = New-Object System.Windows.Forms.ContextMenuStrip
     $ctxQueueRetry = $ctxQueue.Items.Add('Retry Queue')
     $ctxQueueSuspend = $ctxQueue.Items.Add('Suspend Queue')
+    $ctxQueueResume = $ctxQueue.Items.Add('Resume Queue')
     $ctxQueueCopyId = $ctxQueue.Items.Add('Copy Identity')
     $dgvQueues.ContextMenuStrip = $ctxQueue
 
@@ -634,29 +616,38 @@ function Show-ExchangeRetryGUI {
     $tabQueues.Controls.Add($queueSplitOuter)
 
     # --- Queue async actions ---
+    $script:LastQueueTime = $null
     $refreshQueues = {
         Update-StatusBar 'Refreshing queues...'
         $scopeVal = Get-ScopeServers
-        $filterText = $txtQueueFilter.Text
         Start-AsyncJob -Name 'Queues' -Form $form -ScriptBlock {
             param($Server)
             return @(Get-ExchangeQueues -Server $Server)
-        } -Parameters @{ Server = $scopeVal } -OnComplete {
-            param($result)
+        } -Parameters @{ Server = $scopeVal } -State @{ Filter = $txtQueueFilter.Text } -OnComplete {
+            param($result, $state)
             try {
                 $script:LastQueueData = @($result)
-                $filtered = $script:LastQueueData
-                if ($filterText) {
-                    $f = $filterText
-                    $filtered = $filtered | Where-Object { ($_ | Out-String) -match [regex]::Escape($f) }
+                $script:LastQueueTime = Get-Date
+                $filtered = @($script:LastQueueData)
+                if ($state.Filter) {
+                    $f = $state.Filter
+                    $filtered = @($filtered | Where-Object { ($_ | Out-String) -match [regex]::Escape($f) })
                 }
                 Set-DGVData -DGV $dgvQueues -Data $filtered
+                $lblQueueState.Text = "As of $($script:LastQueueTime.ToString('HH:mm:ss'))"
+                $lblQueueState.ForeColor = [System.Drawing.Color]::DimGray
                 Update-StatusBar "Queues: $($filtered.Count) loaded"
             } catch {
                 Update-StatusBar "Queue UI error: $_"
             }
         } -OnError {
-            param($err)
+            param($err, $state)
+            # Rows from an earlier read must not pass for the current state (N7)
+            $script:LastQueueData = @()
+            Set-DGVData -DGV $dgvQueues -Data @()
+            $last = if ($script:LastQueueTime) { "last good read $($script:LastQueueTime.ToString('HH:mm:ss'))" } else { 'no good read yet' }
+            $lblQueueState.Text = "QUEUES UNAVAILABLE at $((Get-Date).ToString('HH:mm:ss')) ($last): $err"
+            $lblQueueState.ForeColor = [System.Drawing.Color]::Red
             Update-StatusBar "Queue error: $err"
         }
     }
@@ -673,57 +664,60 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
-    $btnRetryQueue.Add_Click({
-        try {
-            if ($dgvQueues.SelectedRows.Count -eq 0) { return }
-            $identity = "$($dgvQueues.SelectedRows[0].Cells['Identity'].Value)"
-            $confirm = [System.Windows.Forms.MessageBox]::Show("Retry queue '$identity'?", 'Confirm', 'YesNo', 'Question')
-            if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "RetryQueue $identity" -Form $form -ScriptBlock {
-                    param($Identity)
-                    Invoke-QueueRetry -QueueIdentity $Identity
-                } -Parameters @{ Identity = $identity } -OnComplete {
-                    param($r)
-                    $res = @($r) | Select-Object -First 1
-                    if ($res -and -not $res.Success) {
-                        Update-StatusBar "Retry queue '$identity' failed: $($res.Error)"
-                        try { Write-OperatorLog -Action 'RetryQueue' -Target $identity -Details "FAILED: $($res.Error)" } catch {}
-                        return
-                    }
-                    try { Write-OperatorLog -Action 'RetryQueue' -Target $identity } catch {}
-                    Update-StatusBar "Queue '$identity' retried"
-                    & $refreshQueues
-                } -OnError {
-                    param($err)
-                    Update-StatusBar "Retry error: $err"
-                }
+    # Retry / Suspend / Resume Queue share one flow: confirm, run the lib function
+    # in a job, write the outcome to the operator log. The queue identity reaches
+    # the callbacks through -State: the click handler's variables are gone by then.
+    $runQueueAction = {
+        param([string]$Action, [string]$Verb)
+        if ($dgvQueues.SelectedRows.Count -eq 0) { return }
+        $identity = "$($dgvQueues.SelectedRows[0].Cells['Identity'].Value)"
+        $confirm = [System.Windows.Forms.MessageBox]::Show("$Verb queue '$identity'?", 'Confirm', 'YesNo', 'Question')
+        if ($confirm -ne 'Yes') { return }
+        Start-AsyncJob -Name "$Action $identity" -Form $form -ScriptBlock {
+            param($Action, $Identity)
+            switch ($Action) {
+                'RetryQueue'   { Invoke-QueueRetry -QueueIdentity $Identity }
+                'SuspendQueue' { Invoke-QueueSuspend -QueueIdentity $Identity }
+                'ResumeQueue'  { Invoke-QueueResume -QueueIdentity $Identity }
             }
-        } catch { Update-StatusBar "Retry queue error: $_" }
+        } -Parameters @{ Action = $Action; Identity = $identity } -State @{ Action = $Action; Identity = $identity } -OnComplete {
+            param($r, $state)
+            $res = @($r) | Select-Object -First 1
+            if (-not $res) { $res = [PSCustomObject]@{ Success = $false; Skipped = $false; Error = 'no result returned' } }
+            if ($res.Success) {
+                Write-OperatorLog -Action $state.Action -Target $state.Identity -Details 'OK'
+                Update-StatusBar "$($state.Action) '$($state.Identity)': done"
+                & $refreshQueues
+            } elseif ($res.Skipped) {
+                # Nothing was changed on the server (Retry on a Suspended queue, N2)
+                Write-OperatorLog -Action $state.Action -Target $state.Identity -Details "SKIPPED: $($res.Error)"
+                $lblQueueState.Text = "$($state.Action) not done: $($res.Error)"
+                $lblQueueState.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
+                Update-StatusBar "$($state.Action) '$($state.Identity)' not done: $($res.Error)"
+            } else {
+                Write-OperatorLog -Action $state.Action -Target $state.Identity -Details "FAILED: $($res.Error)"
+                Update-StatusBar "$($state.Action) '$($state.Identity)' failed: $($res.Error)"
+            }
+        } -OnError {
+            param($err, $state)
+            Write-OperatorLog -Action $state.Action -Target $state.Identity -Details "FAILED: $err"
+            Update-StatusBar "$($state.Action) error: $err"
+        }
+    }
+
+    $btnRetryQueue.Add_Click({
+        try { & $runQueueAction 'RetryQueue' 'Retry' } catch { Update-StatusBar "Retry queue error: $_" }
     })
     $ctxQueueRetry.Add_Click({
         $btnRetryQueue.PerformClick()
     })
 
     $ctxQueueSuspend.Add_Click({
-        try {
-            if ($dgvQueues.SelectedRows.Count -eq 0) { return }
-            $identity = "$($dgvQueues.SelectedRows[0].Cells['Identity'].Value)"
-            $confirm = [System.Windows.Forms.MessageBox]::Show("Suspend queue '$identity'?", 'Confirm', 'YesNo', 'Question')
-            if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "SuspendQueue $identity" -Form $form -ScriptBlock {
-                    param($Identity)
-                    Suspend-Queue -Identity $Identity -Confirm:$false
-                } -Parameters @{ Identity = $identity } -OnComplete {
-                    param($r)
-                    try { Write-OperatorLog -Action 'SuspendQueue' -Target $identity } catch {}
-                    Update-StatusBar "Queue '$identity' suspended"
-                    & $refreshQueues
-                } -OnError {
-                    param($err)
-                    Update-StatusBar "Suspend error: $err"
-                }
-            }
-        } catch { Update-StatusBar "Suspend queue error: $_" }
+        try { & $runQueueAction 'SuspendQueue' 'Suspend' } catch { Update-StatusBar "Suspend queue error: $_" }
+    })
+
+    $ctxQueueResume.Add_Click({
+        try { & $runQueueAction 'ResumeQueue' 'Resume' } catch { Update-StatusBar "Resume queue error: $_" }
     })
 
     $ctxQueueCopyId.Add_Click({
@@ -847,9 +841,9 @@ function Show-ExchangeRetryGUI {
                 Start-AsyncJob -Name "RemoveMessages ($($ids.Count))" -Form $form -ScriptBlock {
                     param($MessageIds, $WithNDR)
                     return @(Remove-QueueMessages -MessageIdentities $MessageIds -WithNDR:$WithNDR)
-                } -Parameters @{ MessageIds = $ids; WithNDR = $ndr } -OnComplete {
-                    param($r)
-                    & $reportMessageOpResults $r "RemoveMessage(NDR=$ndr)"
+                } -Parameters @{ MessageIds = $ids; WithNDR = $ndr } -State @{ WithNDR = [bool]$ndr } -OnComplete {
+                    param($r, $state)
+                    & $reportMessageOpResults $r ('RemoveMessage(NDR={0})' -f $state.WithNDR)
                 } -OnError {
                     param($err)
                     Update-StatusBar "Remove error: $err"
@@ -969,6 +963,13 @@ function Show-ExchangeRetryGUI {
     $dtpEnd.CustomFormat = 'yyyy-MM-dd HH:mm'
     $dtpEnd.Width = 150
     $dtpEnd.Margin = New-Object System.Windows.Forms.Padding(3,6,10,4)
+    # End follows the clock until the user picks a value (N1): the picker is filled
+    # once at startup, and a search with that frozen End misses all newer mail
+    $script:TrackEndUserSet = $false
+    $script:TrackEndSetting = $false
+    $dtpEnd.Add_ValueChanged({
+        if (-not $script:TrackEndSetting) { $script:TrackEndUserSet = $true }
+    })
     $lblTrkEvent = New-InlineLabel -Text 'EventId:'
     $cmbEventId = New-Object System.Windows.Forms.ComboBox
     $cmbEventId.DropDownStyle = 'DropDownList'
@@ -1092,9 +1093,14 @@ function Show-ExchangeRetryGUI {
     # --- Tracking actions (async) ---
     $doTrackSearch = {
         Update-StatusBar 'Searching message tracking logs...'
+        $endValue = Resolve-TrackingEnd -End $dtpEnd.Value -UserSet $script:TrackEndUserSet
+        if (-not $script:TrackEndUserSet) {
+            $script:TrackEndSetting = $true
+            try { $dtpEnd.Value = $endValue } finally { $script:TrackEndSetting = $false }
+        }
         $searchParams = @{
             Start = $dtpStart.Value
-            End   = $dtpEnd.Value
+            End   = $endValue
         }
         if ($txtTrackMsgId.Text)    { $searchParams['MessageId'] = $txtTrackMsgId.Text }
         if ($txtTrackSender.Text)   { $searchParams['Sender'] = $txtTrackSender.Text }
@@ -1248,11 +1254,11 @@ function Show-ExchangeRetryGUI {
             Start-AsyncJob -Name "CrossTrace $mid" -Form $form -ScriptBlock {
                 param($MessageId, $Servers)
                 return @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers)
-            } -Parameters @{ MessageId = $mid; Servers = $serverList } -OnComplete {
-                param($result)
+            } -Parameters @{ MessageId = $mid; Servers = $serverList } -State @{ MessageId = $mid } -OnComplete {
+                param($result, $state)
                 try {
                     $crossForm = New-Object System.Windows.Forms.Form
-                    $crossForm.Text = "Cross-Server Trace: $mid"
+                    $crossForm.Text = "Cross-Server Trace: $($state.MessageId)"
                     $crossForm.Size = New-Object System.Drawing.Size(900, 600)
                     $crossForm.StartPosition = 'CenterParent'
                     $crossDGV = New-StyledDGV
@@ -1472,13 +1478,13 @@ function Show-ExchangeRetryGUI {
         Start-AsyncJob -Name "$action $logType" -Form $form -ScriptBlock {
             param($Server, $LogType, $Enabled)
             Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled
-        } -Parameters @{ Server = $serverVal; LogType = $logType; Enabled = $newState } -OnComplete {
-            param($result)
-            Update-StatusBar "$logType logging ${action}d"
+        } -Parameters @{ Server = $serverVal; LogType = $logType; Enabled = $newState } -State @{ LogType = $logType; Action = $action } -OnComplete {
+            param($result, $state)
+            Update-StatusBar "$($state.LogType) logging $($state.Action)d"
             & $refreshLoggingStatus
         } -OnError {
-            param($err)
-            Update-StatusBar "$action logging error: $err"
+            param($err, $state)
+            Update-StatusBar "$($state.Action) logging error: $err"
             [System.Windows.Forms.MessageBox]::Show("Error: $err", 'Logging Error', 'OK', 'Error')
         }
     })
@@ -1852,13 +1858,13 @@ function Show-ExchangeRetryGUI {
                 ExternalDns   = $ExternalDns
                 ExternalError = $externalError
             }
-        } -Parameters @{ Domain = $domain; ExternalDns = $extDns } -OnComplete {
-            param($result)
+        } -Parameters @{ Domain = $domain; ExternalDns = $extDns } -State @{ Domain = $domain } -OnComplete {
+            param($result, $state)
             try {
                 $data = @($result) | Select-Object -First 1
                 $sb = [System.Text.StringBuilder]::new()
                 [void]$sb.AppendLine('=' * 60)
-                [void]$sb.AppendLine("DOMAIN MAIL HEALTH: $domain")
+                [void]$sb.AppendLine("DOMAIN MAIL HEALTH: $($state.Domain)")
                 [void]$sb.AppendLine('=' * 60)
 
                 [void]$sb.Append((Format-DnsHealthSection -Result $data.Internal -Title 'INTERNAL VIEW (system DNS)'))
@@ -2224,8 +2230,8 @@ function Show-ExchangeRetryGUI {
                 Hourly    = @(Get-HourlyStatistics -TrackingData $trackData)
                 Connector = @(Get-ConnectorStatistics -TrackingData $trackData)
             }
-        } -Parameters @{ Params = $statsParams } -OnComplete {
-            param($result)
+        } -Parameters @{ Params = $statsParams } -State @{ Period = $periodText } -OnComplete {
+            param($result, $state)
             try {
                 $script:StatsByTab.Sender    = @($result.Sender)
                 $script:StatsByTab.Recipient = @($result.Recipient)
@@ -2239,7 +2245,7 @@ function Show-ExchangeRetryGUI {
                 Set-DGVData -DGV $dgvStatHourly    -Data $script:StatsByTab.Hourly
                 Set-DGVData -DGV $dgvStatConnector -Data $script:StatsByTab.Connector
 
-                Update-StatusBar "Statistics loaded ($periodText)"
+                Update-StatusBar "Statistics loaded ($($state.Period)): $(@($script:StatsByTab.Sender | ForEach-Object { $_.Messages } | Measure-Object -Sum).Sum) message(s)"
             } catch {
                 Update-StatusBar "Statistics UI error: $_"
             }
@@ -2308,13 +2314,13 @@ function Show-ExchangeRetryGUI {
             $p = @{ ReportType = $ReportType }
             if (@($Server).Count -gt 0) { $p['Server'] = $Server }
             return (Get-TransportReportData @p)
-        } -Parameters @{ ReportType = $reportType; Server = $scopeVal } -OnComplete {
-            param($result)
+        } -Parameters @{ ReportType = $reportType; Server = $scopeVal } -State @{ ReportType = $reportType } -OnComplete {
+            param($result, $state)
             try {
                 $script:LastReportText = $result
                 $txtReport.Text = ($result | Out-String)
-                try { Write-OperatorLog -Action 'RunReport' -Target $reportType } catch {}
-                Update-StatusBar "$reportType report generated"
+                Write-OperatorLog -Action 'RunReport' -Target $state.ReportType
+                Update-StatusBar "$($state.ReportType) report generated"
             } catch {
                 Update-StatusBar "Report UI error: $_"
             }
@@ -2366,6 +2372,7 @@ function Show-ExchangeRetryGUI {
     $completeConnect = {
         param([string]$server, $transportServers)
         $script:Connected = $true
+        $script:ConnectedServer = $server
         $script:TransportServers = $transportServers
 
         $lblConnStatus.Text = "Connected: $server"
@@ -2390,7 +2397,7 @@ function Show-ExchangeRetryGUI {
             }
         } catch {}
 
-        try { Write-OperatorLog -Action 'Connect' -Target $server } catch {}
+        Write-OperatorLog -Action 'Connect' -Target $server
         Update-StatusBar "Connected to $server"
 
         # Fetch log paths from transport config
@@ -2463,6 +2470,23 @@ function Show-ExchangeRetryGUI {
         & $refreshLoggingStatus
     }
 
+    # Helper: a Connect that failed. An earlier connection, if any, still works
+    # (its module stays registered), so say so instead of 'Connection failed' (V2)
+    $script:ConnectedServer = $null
+    $showConnectFailure = {
+        param([string]$server, [string]$reason)
+        $btnConnect.Enabled = $true
+        if ($script:Connected -and $script:ConnectedServer) {
+            $lblConnStatus.Text = "Connected: $($script:ConnectedServer) (connect to $server failed)"
+            $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
+            $txtServer.Text = $script:ConnectedServer
+        } else {
+            $lblConnStatus.Text = 'Connection failed'
+            $lblConnStatus.ForeColor = [System.Drawing.Color]::Red
+        }
+        Update-StatusBar "Connection to $server failed: $reason"
+    }
+
     # --- Connect button ------------------------------------------------------
     $btnConnect.Add_Click({
         $server = $txtServer.Text.Trim()
@@ -2482,40 +2506,36 @@ function Show-ExchangeRetryGUI {
                 try { $transportServers = @(Get-ExchangeTransportServers) } catch {}
                 & $completeConnect $server $transportServers
             } catch {
-                $lblConnStatus.Text = 'Connection failed'
-                $lblConnStatus.ForeColor = [System.Drawing.Color]::Red
-                $btnConnect.Enabled = $true
-                Update-StatusBar "EMS connect error: $_"
+                & $showConnectFailure $server "EMS connect error: $_"
             }
         } else {
             # Remote connection via PSSession
             # Open-ExchangeRemoteModule throws when the module was not exported, so
             # the job fails and OnError reports why; nothing is marked Connected.
+            # With a registered snap-in the jobs load Exchange cmdlets from it, so a
+            # failed export is only a warning there (V4).
             Start-AsyncJob -Name "Connect $server" -Form $form -ScriptBlock {
-                param($Server)
-                return Open-ExchangeRemoteModule -Server $Server
-            } -Parameters @{ Server = $server } -OnComplete {
-                param($result)
+                param($Server, $AllowMissingModule)
+                return Open-ExchangeRemoteModule -Server $Server -AllowMissingModule:$AllowMissingModule
+            } -Parameters @{ Server = $server; AllowMissingModule = [bool]$script:ExchangeSnapin } -State @{ Server = $server } -OnComplete {
+                param($result, $state)
                 try {
+                    if ($result.ModuleWarning -and $script:JobConsole) {
+                        $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   $($result.ModuleWarning); jobs use snap-in $($script:ExchangeSnapin)`r`n")
+                    }
                     # The module was exported in the Connect job's runspace; register it
                     # before completeConnect starts the first background jobs
                     $oldModule = Get-AsyncExchangeModule
                     Set-AsyncExchangeModule -Path $result.ModulePath
                     if ($oldModule -and $oldModule -ne $result.ModulePath) { & $removeRemoteModule $oldModule }
-                    & $completeConnect $server $result.TransportServers
+                    & $completeConnect $state.Server $result.TransportServers
                 } catch {
-                    $lblConnStatus.Text = 'Connection setup error'
-                    $lblConnStatus.ForeColor = [System.Drawing.Color]::Red
-                    $btnConnect.Enabled = $true
-                    Update-StatusBar "Connection setup error: $_"
+                    & $showConnectFailure $state.Server "setup error: $_"
                 }
             } -OnError {
-                param($err)
-                $lblConnStatus.Text = 'Connection failed'
-                $lblConnStatus.ForeColor = [System.Drawing.Color]::Red
-                $btnConnect.Enabled = $true
-                Update-StatusBar "Connection failed: $err"
-                [System.Windows.Forms.MessageBox]::Show("Failed to connect: $err",'Connection Error','OK','Error')
+                param($err, $state)
+                & $showConnectFailure $state.Server "$err"
+                [System.Windows.Forms.MessageBox]::Show("Failed to connect to $($state.Server): $err",'Connection Error','OK','Error')
             }
         }
     })
@@ -2523,6 +2543,7 @@ function Show-ExchangeRetryGUI {
     $btnDisconnect.Add_Click({
         try {
             $script:Connected = $false
+            $script:ConnectedServer = $null
             $oldModule = Get-AsyncExchangeModule
             Set-AsyncExchangeModule -Path $null
             & $removeRemoteModule $oldModule
@@ -2646,9 +2667,19 @@ function Show-ExchangeRetryGUI {
             }
         } catch {}
 
-        # Background jobs are stopped; their remoting module folder is no longer needed
+        # Background jobs are stopped; their remoting module folders are no longer
+        # needed, including one a still-running Connect job had just exported (V3)
         & $removeRemoteModule (Get-AsyncExchangeModule)
+        try { [void](Remove-StaleExchangeRemoteModules -IncludeCurrentProcess) } catch {}
     })
+
+    # --- Leftovers of instances that crashed or closed during Connect (V3) -----
+    try {
+        $stale = Remove-StaleExchangeRemoteModules
+        foreach ($f in @($stale.Failed)) {
+            $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   $f`r`n")
+        }
+    } catch {}
 
     # --- Auto-connect when running inside EMS --------------------------------
     $form.Add_Shown({

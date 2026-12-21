@@ -5,7 +5,7 @@
     Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
     builds the message route across servers, generates reports.
 .NOTES
-    Version: 0.7.5
+    Version: 0.7.6
 .EXAMPLE
     .\ExchangeTrace.ps1 -HeaderFile .\header.txt
     .\ExchangeTrace.ps1 -MessageId "<abc@domain.com>" -Server exchange01
@@ -241,7 +241,8 @@ function Get-TransportReport {
     if ($ReportType -in @('Full', 'Queues', 'Summary')) {
         Write-Host "`n-- Queue Status -----------------------------------------------" -ForegroundColor Yellow
         try {
-            $queues = Get-Queue @serverParam -ErrorAction Stop
+            # @(): a single queue comes back as a scalar without .Count (N11)
+            $queues = @(Get-Queue @serverParam -ErrorAction Stop)
             $report['Queues'] = $queues
 
             $queueSummary = $queues | Group-Object Status | Select-Object Name, Count
@@ -367,7 +368,7 @@ function Get-TransportReport {
                 ResultSize = 50
             }
             if ($Server) { $dsnParams['Server'] = $Server }
-            $dsnEvents = Get-MessageTrackingLog @dsnParams -ErrorAction Stop
+            $dsnEvents = @(Get-MessageTrackingLog @dsnParams -ErrorAction Stop)
             $report['DSNEvents'] = $dsnEvents
 
             if ($dsnEvents.Count -eq 0) {
@@ -376,7 +377,10 @@ function Get-TransportReport {
             else {
                 foreach ($dsn in $dsnEvents) {
                     Write-Host "    $($dsn.Timestamp.ToString('MM-dd HH:mm')) $($dsn.Sender) -> $($dsn.Recipients -join ', ')" -ForegroundColor Red
-                    Write-Host "      $($dsn.RecipientStatus)" -ForegroundColor DarkRed
+                    # A DSN event carries the NDR subject; RecipientStatus is empty for it (N10)
+                    foreach ($detail in (Get-DsnEventDetail -TrackingEvent $dsn)) {
+                        Write-Host "      $detail" -ForegroundColor DarkRed
+                    }
                 }
             }
         }
@@ -395,7 +399,7 @@ function Get-TransportReport {
                 ResultSize = 'Unlimited'
             }
             if ($Server) { $trackParams['Server'] = $Server }
-            $allEvents = Get-MessageTrackingLog @trackParams -ErrorAction Stop
+            $allEvents = @(Get-MessageTrackingLog @trackParams -ErrorAction Stop)
 
             $summary = $allEvents | Group-Object EventId | Select-Object Name, Count | Sort-Object Count -Descending
             $report['Summary'] = $summary
@@ -411,13 +415,12 @@ function Get-TransportReport {
                 Write-Host "    $($s.Name.PadRight(15)) $($s.Count)" -ForegroundColor $color
             }
 
-            $delivered = ($allEvents | Where-Object EventId -eq 'DELIVER').Count
-            $failed = ($allEvents | Where-Object EventId -eq 'FAIL').Count
-            $total = $delivered + $failed
-            if ($total -gt 0) {
-                $rate = [math]::Round(($delivered / $total) * 100, 1)
-                Write-Host "`n    Delivery rate: $rate% ($delivered/$total)" -ForegroundColor $(if ($rate -ge 95) { 'Green' } elseif ($rate -ge 80) { 'Yellow' } else { 'Red' })
-            }
+            # Same per-message figures as the GUI Dashboard and Summary report (N6)
+            $ds = Get-DeliveryStats -TrackingData $allEvents
+            $report['DeliveryStats'] = $ds
+            Write-Host "`n    Messages: $($ds.Messages) accepted, $($ds.Delivered) delivered, $($ds.Failed) failed, $($ds.Pending) pending, $($ds.Deferred) deferred, $($ds.NDR) NDR sent"
+            $rateColor = if ($null -eq $ds.DeliveryRate) { 'Gray' } elseif ($ds.DeliveryRate -ge 95) { 'Green' } elseif ($ds.DeliveryRate -ge 80) { 'Yellow' } else { 'Red' }
+            Write-Host "    Delivery rate: $(Format-DeliveryRate -Stats $ds)" -ForegroundColor $rateColor
         }
         catch {
             Write-Warning "  Cannot get tracking summary: $_"

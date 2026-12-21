@@ -147,6 +147,81 @@ Describe 'Call sites match lib function signatures' {
     }
 }
 
+Describe 'GUI callbacks get click values only through -State (V1)' {
+    # A callback runs later from the poller timer: variables of the click handler
+    # (or of any other scriptblock that started the job) no longer exist then, so a
+    # callback reading one sees $null (D7, N3). Every OnComplete/OnError must read
+    # such values from its $state parameter.
+    BeforeAll {
+        $L = 'System.Management.Automation.Language'
+        $file = Join-Path $script:RepoRoot 'ExchangeRetry.ps1'
+        $script:GuiAst = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+        $script:GuiBody = $script:GuiAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Show-ExchangeRetryGUI' }, $true).Body
+
+        function script:Get-AssignedNames {
+            param($ScriptBlockAst)
+            $names = @{}
+            foreach ($a in $ScriptBlockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+                $l = $a.Left
+                if ($l -is [System.Management.Automation.Language.ConvertExpressionAst]) { $l = $l.Child }
+                if ($l -is [System.Management.Automation.Language.VariableExpressionAst]) { $names[$l.VariablePath.UserPath] = $true }
+            }
+            foreach ($p in $ScriptBlockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] }, $true)) {
+                $names[$p.Name.VariablePath.UserPath] = $true
+            }
+            foreach ($f in $ScriptBlockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ForEachStatementAst] }, $true)) {
+                $names[$f.Variable.VariablePath.UserPath] = $true
+            }
+            $names
+        }
+
+        # Every -OnComplete / -OnError scriptblock with the Start-AsyncJob call it belongs to
+        $script:Callbacks = foreach ($cmd in $script:GuiAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-AsyncJob' }, $true)) {
+            $els = $cmd.CommandElements
+            for ($i = 0; $i -lt $els.Count - 1; $i++) {
+                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnComplete', 'OnError') {
+                    [PSCustomObject]@{ Call = $cmd; Kind = $els[$i].ParameterName; Block = $els[$i + 1].ScriptBlock }
+                }
+            }
+        }
+    }
+
+    It 'finds the callbacks of every job' {
+        @($script:Callbacks).Count | Should -BeGreaterThan 40
+    }
+
+    It 'no callback reads a variable of the scriptblock that started its job' {
+        $violations = foreach ($cb in $script:Callbacks) {
+            $own = Get-AssignedNames $cb.Block
+            $outer = @{}
+            $p = $cb.Call.Parent
+            while ($p -and $p -ne $script:GuiBody) {
+                if ($p -is [System.Management.Automation.Language.ScriptBlockAst]) {
+                    foreach ($k in (Get-AssignedNames $p).Keys) { $outer[$k] = $true }
+                }
+                $p = $p.Parent
+            }
+            foreach ($v in $cb.Block.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
+                $vp = $v.VariablePath
+                if ($vp.IsScript -or $vp.IsGlobal -or $vp.DriveName) { continue }
+                if ($own.ContainsKey($vp.UserPath)) { continue }
+                if ($outer.ContainsKey($vp.UserPath)) { "line $($v.Extent.StartLineNumber): `$$($vp.UserPath) in $($cb.Kind)" }
+            }
+        }
+        $violations | Should -BeNullOrEmpty
+    }
+
+    It 'a callback that reads $state declares it as its second parameter' {
+        $bad = foreach ($cb in $script:Callbacks) {
+            $reads = $cb.Block.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq 'state' }, $true)
+            if (@($reads).Count -eq 0) { continue }
+            $params = @($cb.Block.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+            if ($params.Count -lt 2 -or $params[1] -ne 'state') { "line $($cb.Block.Extent.StartLineNumber) ($($cb.Kind))" }
+        }
+        $bad | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Split-LogLine' {
 
     It 'splits a plain CSV line' {
@@ -383,7 +458,7 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
             $s.Name | Should -Be 'fake'
             $first = Get-ExchangeRemoteModule
             $first.Error | Should -BeNullOrEmpty
-            Split-Path $first.Path -Leaf | Should -Match "^ExchangeRetryRemote-$PID-[0-9a-f]{12}$"
+            Split-Path $first.Path -Leaf | Should -Match "^ExchangeRetryRemote-$PID-$(Get-ProcessStartStamp -Id $PID)-[0-9a-f]{12}$"
             Should -Invoke Export-PSSession -Times 1 -ParameterFilter { $CommandName -contains 'Get-Queue' }
 
             $null = Connect-ExchangeRemote -Server 'ex02.contoso.com'
@@ -419,6 +494,23 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
             { Open-ExchangeRemoteModule -Server 'ex01.contoso.com' } | Should -Throw '*Export-PSSession failed*access denied*'
             Should -Invoke Remove-PSSession -Times 1 -Exactly
         }
+
+        It 'with -AllowMissingModule (snap-in machine) a failed export is a warning, not a failed connect (V4)' {
+            Mock Export-PSSession { throw 'access denied' } -RemoveParameterType Session
+            Mock Get-ExchangeTransportServers { 'EX01' }
+            $r = Open-ExchangeRemoteModule -Server 'ex01.contoso.com' -AllowMissingModule
+            $r.ModulePath | Should -BeNullOrEmpty
+            $r.ModuleWarning | Should -Match 'access denied'
+            $r.TransportServers | Should -Be @('EX01')
+            Should -Invoke Remove-PSSession -Times 1 -Exactly
+        }
+
+        It 'exports Resume-Queue for the Resume Queue action (N2)' {
+            Mock Export-PSSession {} -RemoveParameterType Session
+            $null = Connect-ExchangeRemote -Server 'ex01.contoso.com'
+            Should -Invoke Export-PSSession -Times 1 -ParameterFilter { $CommandName -contains 'Resume-Queue' }
+            Remove-ExchangeRemoteModule -Path (Get-ExchangeRemoteModule).Path
+        }
     }
 
     Context 'Remove-ExchangeRemoteModule' {
@@ -442,6 +534,28 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
             }
         }
 
+        It 'works when TEMP is a drive root (V6)' {
+            $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetTempPath())
+            $gone = Join-Path $root "ExchangeRetryRemote-gone-$([guid]::NewGuid().ToString('N'))"
+            { Remove-ExchangeRemoteModule -Path $gone -TempRoot $root } | Should -Not -Throw
+            { Remove-ExchangeRemoteModule -Path (Join-Path $root 'Other') -TempRoot $root } | Should -Throw '*Refusing*'
+        }
+
+        It 'refuses a module folder that is a link and leaves its target alone (V6)' {
+            $target = New-FakeExchangeModule -Name "LinkTarget-$([guid]::NewGuid())"
+            $link = Join-Path ([System.IO.Path]::GetTempPath()) "ExchangeRetryRemote-link-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+            $onWindows = [System.Environment]::OSVersion.Platform -eq 'Win32NT'
+            $type = if ($onWindows) { 'Junction' } else { 'SymbolicLink' }
+            $null = New-Item -ItemType $type -Path $link -Value $target
+            try {
+                { Remove-ExchangeRemoteModule -Path $link } | Should -Throw '*reparse point*'
+                @(Get-ChildItem -LiteralPath $target).Count | Should -Be 1
+            } finally {
+                if ($onWindows) { cmd /c rmdir "$link" | Out-Null } else { [System.IO.Directory]::Delete($link) }
+                Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
         It 'refuses an ExchangeRetryRemote-* folder outside TEMP' {
             $parent = New-FakeExchangeModule -Name "Outer-$([guid]::NewGuid())"
             $dir = Join-Path $parent 'ExchangeRetryRemote-nested'
@@ -452,6 +566,53 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
             } finally {
                 Remove-Item -LiteralPath $parent -Recurse -Force -ErrorAction SilentlyContinue
             }
+        }
+    }
+
+    Context 'Remove-StaleExchangeRemoteModules (V3)' {
+        BeforeEach {
+            $script:StaleRoot = Join-Path ([System.IO.Path]::GetTempPath()) "StaleTest-$([guid]::NewGuid().ToString('N'))"
+            $null = New-Item -ItemType Directory -Path $script:StaleRoot
+            $script:MkDir = {
+                param([string]$Name)
+                $null = New-Item -ItemType Directory -Path (Join-Path $script:StaleRoot $Name)
+                $Name
+            }
+            $script:Hex = { [guid]::NewGuid().ToString('N').Substring(0, 12) }
+            # A PID that is not running
+            $script:DeadPid = 2147480000
+            while (Get-Process -Id $script:DeadPid -ErrorAction SilentlyContinue) { $script:DeadPid++ }
+            # Another live process whose start time can be read
+            $script:Other = Get-Process | Where-Object { $_.Id -ne $PID -and (Get-ProcessStartStamp -Id $_.Id) } | Select-Object -First 1
+        }
+        AfterEach {
+            Remove-Item -LiteralPath $script:StaleRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It 'removes folders of dead or replaced processes and keeps folders of live ones' {
+            $me = Get-ProcessStartStamp -Id $PID
+            $dead       = & $script:MkDir "ExchangeRetryRemote-$($script:DeadPid)-20200101000000-$(& $script:Hex)"
+            $deadOld    = & $script:MkDir "ExchangeRetryRemote-$($script:DeadPid)-$(& $script:Hex)"
+            $reusedPid  = & $script:MkDir "ExchangeRetryRemote-$PID-20000101000000-$(& $script:Hex)"
+            $mine       = & $script:MkDir "ExchangeRetryRemote-$PID-$me-$(& $script:Hex)"
+            $liveOther  = & $script:MkDir "ExchangeRetryRemote-$($script:Other.Id)-$(Get-ProcessStartStamp -Id $script:Other.Id)-$(& $script:Hex)"
+            $liveOld    = & $script:MkDir "ExchangeRetryRemote-$($script:Other.Id)-$(& $script:Hex)"
+            $notOurs    = & $script:MkDir 'ExchangeRetryRemote-handmade'
+
+            $r = Remove-StaleExchangeRemoteModules -TempRoot $script:StaleRoot
+            @($r.Removed) | Sort-Object | Should -Be (@($dead, $deadOld, $reusedPid) | Sort-Object)
+            @($r.Failed).Count | Should -Be 0
+            $left = @(Get-ChildItem -LiteralPath $script:StaleRoot | ForEach-Object Name)
+            $left | Should -Contain $mine
+            $left | Should -Contain $liveOther
+            $left | Should -Contain $liveOld
+            $left | Should -Contain $notOurs
+        }
+
+        It 'removes the own folders only with -IncludeCurrentProcess' {
+            $mine = & $script:MkDir "ExchangeRetryRemote-$PID-$(Get-ProcessStartStamp -Id $PID)-$(& $script:Hex)"
+            @((Remove-StaleExchangeRemoteModules -TempRoot $script:StaleRoot).Removed).Count | Should -Be 0
+            @((Remove-StaleExchangeRemoteModules -TempRoot $script:StaleRoot -IncludeCurrentProcess).Removed) | Should -Be @($mine)
         }
     }
 
@@ -492,6 +653,18 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
                 $r.Failure | Should -BeNullOrEmpty
                 @($r.Output)[0] | Should -Be 'from-module'
                 @($r.Output)[1] | Should -Be $dir
+            } finally {
+                Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        It 'imports a module from a path with [ ] that Import-Module -Name would read as a wildcard (V5)' {
+            $dir = New-FakeExchangeModule -Name "ExRemote [x] [1] $([guid]::NewGuid())"
+            try {
+                $init = New-AsyncInitScript -ScriptRoot $script:LibRoot -WorkingDirectory $script:WorkDir -RemoteModule $dir
+                $r = Invoke-InitInRunspace -Init $init -Probe 'Get-Queue'
+                $r.Failure | Should -BeNullOrEmpty
+                @($r.Output)[0] | Should -Be 'from-module'
             } finally {
                 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
             }
@@ -544,6 +717,37 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
             Wait-AsyncJobs
             $job.Status | Should -Be 'Failed'
             $script:Seen[0] | Should -Match 'Get-Queue'
+        }
+
+        It 'passes -State to the callbacks after the caller is gone (V1)' {
+            function script:Invoke-FakeClick {
+                $identity = 'EX01\7'
+                $null = Start-AsyncJob -Name 'RetryQueue' -ScriptBlock { 'ok' } -State @{ Identity = $identity } -OnComplete {
+                    param($r, $state)
+                    $script:Seen.Add("$($state.Identity)|$r")
+                }
+                $null = Start-AsyncJob -Name 'Broken' -ScriptBlock { throw 'boom' } -State @{ Identity = $identity } -OnError {
+                    param($err, $state)
+                    $script:Seen.Add("$($state.Identity)|error")
+                }
+            }
+            Invoke-FakeClick
+            Wait-AsyncJobs
+            $script:Seen | Should -Contain 'EX01\7|ok'
+            $script:Seen | Should -Contain 'EX01\7|error'
+        }
+
+        It 'a callback that reads a variable of the finished click handler fails visibly, not silently (N3)' {
+            function script:Invoke-OldStyleClick {
+                $identity = 'EX01\7'
+                Start-AsyncJob -Name 'RetryQueue' -ScriptBlock { 'ok' } -OnComplete {
+                    param($r)
+                    if (-not $identity) { throw 'identity is empty in the callback' }
+                }
+            }
+            $job = Invoke-OldStyleClick
+            Wait-AsyncJobs
+            $job.CallbackError | Should -Match 'identity is empty'
         }
 
         It 'the module path returned by a Connect job reaches the next job (D2 chain)' {
