@@ -4,7 +4,7 @@
     Uses PowerShell runspaces with form timer polling for thread-safe UI updates.
 #>
 
-# ─── Job Tracker ─────────────────────────────────────────────────────────────
+# --- Job Tracker -------------------------------------------------------------
 
 $script:AsyncJobs = [System.Collections.Generic.List[hashtable]]::new()
 $script:AsyncJobId = 0
@@ -20,6 +20,76 @@ if (-not $script:ExchangeSnapin) {
         $snap = Get-PSSnapin -Name Microsoft.Exchange.Management.PowerShell.E2010 -Registered -ErrorAction SilentlyContinue
         if ($snap) { $script:ExchangeSnapin = $snap.Name }
     } catch {}
+}
+
+# Implicit-remoting module exported by Connect-ExchangeRemote. Connect runs in its
+# own async runspace, so the GUI passes the path here when Connect completes.
+$script:ExchangeRemoteModule = $null
+
+function Set-AsyncExchangeModule {
+    [CmdletBinding()]
+    param([string]$Path)
+    $script:ExchangeRemoteModule = if ($Path) { $Path } else { $null }
+}
+
+function New-AsyncInitScript {
+    <#
+    .SYNOPSIS
+        Script that prepares a job runspace: lib functions plus Exchange cmdlets,
+        from the local snap-in on an Exchange server or from the implicit-remoting
+        module when connected remotely. A failed module import is written to the
+        error stream, never swallowed.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ScriptRoot,
+        [Parameter(Mandatory)][string]$WorkingDirectory,
+        [string]$Snapin,
+        [string]$RemoteModule
+    )
+
+    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("Set-Location -LiteralPath $(& $q $WorkingDirectory)")
+    foreach ($lib in 'Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1') {
+        $lines.Add(". $(& $q (Join-Path $ScriptRoot $lib))")
+    }
+    if ($Snapin) {
+        $lines.Add("try { Add-PSSnapin $(& $q $Snapin) -ErrorAction SilentlyContinue } catch {}")
+    }
+    elseif ($RemoteModule) {
+        $m = & $q $RemoteModule
+        $lines.Add("try { Import-Module $m -DisableNameChecking -ErrorAction Stop } catch { Write-Error ('Exchange remoting module import failed (' + $m + '): ' + `$_) }")
+    }
+    $lines -join "`n"
+}
+
+function Invoke-AsyncInitScript {
+    <#
+    .SYNOPSIS
+        Run the init script in the job's PowerShell instance. Returns the error
+        text when anything failed, otherwise $null; leaves the instance clean
+        for the job script.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][powershell]$PowerShell,
+        [Parameter(Mandatory)][string]$InitScript
+    )
+
+    [void]$PowerShell.AddScript($InitScript)
+    $failure = $null
+    try {
+        [void]$PowerShell.Invoke()
+        if ($PowerShell.Streams.Error.Count -gt 0) {
+            $failure = ($PowerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join '; '
+        }
+    } catch {
+        $failure = "$_"
+    }
+    $PowerShell.Commands.Clear()
+    $PowerShell.Streams.Error.Clear()
+    $failure
 }
 
 function Start-AsyncJob {
@@ -48,44 +118,17 @@ function Start-AsyncJob {
     $runspace.ThreadOptions = 'ReuseThread'
     $runspace.Open()
 
-    # Import functions from lib files into runspace
-    $scriptRoot = $PSScriptRoot
-    # Exchange cmdlets for the runspace:
-    #  - on an Exchange server: load the snap-in;
-    #  - connected remotely (no local snap-in): import the implicit-remoting module
-    #    exported by Connect-ExchangeRemote, which reconnects per runspace
-    $exchangeInit = ''
-    if ($script:ExchangeSnapin) {
-        $exchangeInit = "try { Add-PSSnapin $($script:ExchangeSnapin) -ErrorAction SilentlyContinue } catch {}`n"
-    }
-    elseif ($script:ExchangeRemoteModule -and (Test-Path $script:ExchangeRemoteModule)) {
-        $exchangeInit = "try { Import-Module '$($script:ExchangeRemoteModule)' -DisableNameChecking -ErrorAction SilentlyContinue } catch {}`n"
-    }
-    $initScript = @"
-Set-Location '$($PWD.Path)'
-${exchangeInit}. '$scriptRoot/Core.ps1'
-. '$scriptRoot/Diagnostics.ps1'
-. '$scriptRoot/Monitoring.ps1'
-"@
+    $initScript = New-AsyncInitScript -ScriptRoot $PSScriptRoot -WorkingDirectory $PWD.Path `
+        -Snapin $script:ExchangeSnapin -RemoteModule $script:ExchangeRemoteModule
 
     $ps = [powershell]::Create()
     $ps.Runspace = $runspace
 
-    # First run init script to load functions
-    [void]$ps.AddScript($initScript)
-    $initFailure = $null
-    try {
-        [void]$ps.Invoke()
-        if ($ps.Streams.Error.Count -gt 0) { $initFailure = "$($ps.Streams.Error[0])" }
-    } catch {
-        $initFailure = "$_"
-    }
+    $initFailure = Invoke-AsyncInitScript -PowerShell $ps -InitScript $initScript
     if ($initFailure -and $script:JobConsole) {
         $tsInit = (Get-Date).ToString('HH:mm:ss')
-        $script:JobConsole.AppendText("[$tsInit] WARN   #$jobId $Name runspace init: $initFailure`r`n")
+        $script:JobConsole.AppendText("[$tsInit] ERROR  #$jobId $Name runspace init: $initFailure`r`n")
     }
-    $ps.Commands.Clear()
-    $ps.Streams.Error.Clear()
 
     # Now add the actual work
     [void]$ps.AddScript($ScriptBlock)
@@ -110,6 +153,7 @@ ${exchangeInit}. '$scriptRoot/Core.ps1'
         Form        = $Form
         Result      = $null
         Error       = $null
+        InitError   = $initFailure
     }
 
     $script:AsyncJobs.Add($job)
@@ -152,6 +196,7 @@ function Update-AsyncJobs {
                 if ($errors.Count -gt 0 -and $resultCount -eq 0) {
                     $job.Status = 'Failed'
                     $job.Error = ($errors | ForEach-Object { $_.ToString() }) -join '; '
+                    if ($job.InitError) { $job.Error = "$($job.InitError); $($job.Error)" }
 
                     # Log
                     $ts = (Get-Date).ToString('HH:mm:ss')
@@ -173,6 +218,9 @@ function Update-AsyncJobs {
                     $ts = (Get-Date).ToString('HH:mm:ss')
                     $dur = [math]::Round($job.Duration.TotalSeconds, 1)
                     if ($script:JobConsole) {
+                        if ($job.InitError) {
+                            $script:JobConsole.AppendText("[$ts] WARN   #$($job.Id) $($job.Name) finished despite runspace init error: $($job.InitError)`r`n")
+                        }
                         if ($errors.Count -gt 0) {
                             $script:JobConsole.AppendText("[$ts] WARN   #$($job.Id) $($job.Name): $($errors[0])`r`n")
                         }
@@ -188,6 +236,7 @@ function Update-AsyncJobs {
             catch {
                 $job.Status = 'Failed'
                 $job.Error = $_.ToString()
+                if ($job.InitError) { $job.Error = "$($job.InitError); $($job.Error)" }
                 $job.EndTime = Get-Date
                 $job.Duration = ($job.EndTime - $job.StartTime)
 
@@ -264,7 +313,7 @@ function Clear-CompletedJobs {
     }
 }
 
-# ─── GUI Components for Job Console ──────────────────────────────────────────
+# --- GUI Components for Job Console ------------------------------------------
 
 function New-JobConsolePanel {
     <#
@@ -351,7 +400,7 @@ function New-JobConsolePanel {
     return $panel
 }
 
-# ─── Async Poller Timer ──────────────────────────────────────────────────────
+# --- Async Poller Timer ------------------------------------------------------
 
 function New-AsyncPollerTimer {
     <#

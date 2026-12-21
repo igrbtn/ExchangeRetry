@@ -7,9 +7,9 @@
     All functions return data only - no Write-Host.
 #>
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 # Connection
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 
 function Test-ExchangeManagementShell {
     <#
@@ -80,7 +80,10 @@ function Connect-ExchangeRemote {
         # Export an implicit-remoting module for async runspaces: without Exchange
         # installed locally they cannot Add-PSSnapin, and the session imported above
         # only exists in this runspace. The exported module reconnects on demand.
+        # The GUI runs this inside an async job, so the caller must hand the result
+        # of Get-ExchangeRemoteModule back to the UI runspace (Set-AsyncExchangeModule).
         $script:ExchangeRemoteModule = $null
+        $script:ExchangeRemoteModuleError = $null
         try {
             $modPath = Join-Path ([System.IO.Path]::GetTempPath()) 'ExchangeRetryRemote'
             $cmdNames = @(
@@ -97,13 +100,28 @@ function Connect-ExchangeRemote {
             $script:ExchangeRemoteModule = $modPath
         }
         catch {
-            Write-Verbose "Export-PSSession failed, async jobs limited to local cmdlets: $_"
+            $script:ExchangeRemoteModuleError = "Export-PSSession failed, background jobs will not have Exchange cmdlets: $_"
         }
 
         return $session
     }
     catch {
         throw "Failed to connect to Exchange server '$Server': $_"
+    }
+}
+
+function Get-ExchangeRemoteModule {
+    <#
+    .SYNOPSIS
+        Result of the last Connect-ExchangeRemote in this runspace: path of the
+        exported implicit-remoting module (Path) or why it was not exported (Error).
+    #>
+    [CmdletBinding()]
+    param()
+
+    [PSCustomObject]@{
+        Path  = $script:ExchangeRemoteModule
+        Error = $script:ExchangeRemoteModuleError
     }
 }
 
@@ -316,9 +334,9 @@ function Set-TransportLogging {
     }
 }
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 # Queue Operations
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 
 function Get-ExchangeQueues {
     <#
@@ -503,9 +521,9 @@ function Remove-QueueMessages {
     return $results
 }
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 # Message Tracking
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 
 function Trace-ExchangeMessage {
     <#
@@ -710,9 +728,9 @@ function Get-RecentErrors {
     return ($allResults | Sort-Object Timestamp -Descending)
 }
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 # Header Parsing
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 
 function Parse-EmailHeaders {
     [CmdletBinding()]
@@ -918,9 +936,9 @@ function Parse-EmailHeaders {
     }
 }
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 # Log Parsing
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 
 function Split-LogLine {
     <#
@@ -1240,9 +1258,9 @@ function Parse-ConnectivityLog {
     }
 }
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 # Reports
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 
 function Get-TransportReportData {
     [CmdletBinding()]
@@ -1261,7 +1279,7 @@ function Get-TransportReportData {
     $singleServer  = if ($serverTargets.Count -eq 1) { $serverTargets[0] } else { $null }
     $trackTargets  = if ($serverTargets.Count -gt 0) { $serverTargets } else { @($null) }
 
-    # ── Helper: section separator ──
+    # -- Helper: section separator --
     $sep = { param($title)
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine(('=' * 80))
@@ -1269,7 +1287,7 @@ function Get-TransportReportData {
         [void]$sb.AppendLine(('=' * 80))
     }
 
-    # ── Queues ──
+    # -- Queues --
     $buildQueues = {
         & $sep 'QUEUE STATUS'
         try {
@@ -1306,7 +1324,7 @@ function Get-TransportReportData {
         }
     }
 
-    # ── Connectors ──
+    # -- Connectors --
     $buildConnectors = {
         & $sep 'SEND CONNECTORS'
         try {
@@ -1349,7 +1367,7 @@ function Get-TransportReportData {
         }
     }
 
-    # ── AgentLog ──
+    # -- AgentLog --
     $buildAgentLog = {
         & $sep 'TRANSPORT AGENTS'
         try {
@@ -1377,7 +1395,7 @@ function Get-TransportReportData {
         }
     }
 
-    # ── RoutingTable / TransportConfig ──
+    # -- RoutingTable / TransportConfig --
     $buildRoutingTable = {
         & $sep 'TRANSPORT CONFIGURATION'
         try {
@@ -1423,7 +1441,7 @@ function Get-TransportReportData {
         }
     }
 
-    # ── DSN ──
+    # -- DSN --
     $buildDSN = {
         & $sep 'DSN CONFIGURATION'
         try {
@@ -1473,7 +1491,7 @@ function Get-TransportReportData {
         }
     }
 
-    # ── Summary ──
+    # -- Summary --
     $buildSummary = {
         & $sep 'DELIVERY SUMMARY (last 24 hours)'
         try {
@@ -1550,7 +1568,7 @@ function Get-TransportReportData {
         }
     }
 
-    # ── Pipeline ──
+    # -- Pipeline --
     $buildPipeline = {
         & $sep 'TRANSPORT PIPELINE (Agents by Priority)'
         try {
@@ -1567,7 +1585,7 @@ function Get-TransportReportData {
         }
     }
 
-    # ── BackPressure ──
+    # -- BackPressure --
     $buildBackPressure = {
         & $sep 'BACK PRESSURE / RESOURCE THROTTLING'
         $diagServers = if ($serverTargets.Count -gt 0) { $serverTargets } else { @($env:COMPUTERNAME) }
@@ -1599,7 +1617,7 @@ function Get-TransportReportData {
         }
     }
 
-    # ── Build the requested report ──
+    # -- Build the requested report --
     [void]$sb.AppendLine("Exchange Transport Report: $ReportType")
     [void]$sb.AppendLine("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
     if ($serverTargets.Count -gt 0) { [void]$sb.AppendLine("Servers: $($serverTargets -join ', ')") }
@@ -1643,7 +1661,7 @@ function Get-DashboardData {
     [void]$sb.AppendLine("Scope: $scopeLabel")
     [void]$sb.AppendLine(('-' * 60))
 
-    # ── Queue Summary ──
+    # -- Queue Summary --
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('QUEUE OVERVIEW')
     try {
@@ -1673,7 +1691,7 @@ function Get-DashboardData {
         [void]$sb.AppendLine("  ERROR: $_")
     }
 
-    # ── Delivery Stats ──
+    # -- Delivery Stats --
     # Returns a counts hashtable so callers (alerts) can evaluate thresholds
     $buildStats = { param($label, $hours)
         [void]$sb.AppendLine('')
@@ -1738,7 +1756,7 @@ function Get-DashboardData {
     [void](& $buildStats '1 hour' 1)
     $stats24 = & $buildStats '24 hours' 24
 
-    # ── Connector Health ──
+    # -- Connector Health --
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('CONNECTOR HEALTH')
     try {
@@ -1774,9 +1792,9 @@ function Get-DashboardData {
     }
 }
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 # Export
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 
 function Export-ResultsToFile {
     [CmdletBinding()]
