@@ -328,8 +328,14 @@ function Get-TransportReport {
             }
         }
         catch {
-            Write-Warning "  Cannot get agent log: $_"
-            $script:ReportFailures++
+            # No AgentLog folder: no transport agent has logged on this server yet
+            # (anti-spam agents not installed). Nothing to report, not a failure.
+            if ("$_" -match 'does not exist' -and "$_" -match 'Location') {
+                Write-Host "  No transport agent log on this server: $_" -ForegroundColor DarkGray
+            } else {
+                Write-Warning "  Cannot get agent log: $_"
+                $script:ReportFailures++
+            }
         }
     }
 

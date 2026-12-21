@@ -332,7 +332,8 @@ Describe 'CLI: search, exit codes, export (D4, D12, N12, N10)' {
         $script:RunCli = {
             param([hashtable]$CliArgs)
             $global:LASTEXITCODE = $null
-            $out = (& $script:Cli @CliArgs *>&1 | Out-String)
+            # Wide: a console-less host wraps at 80 columns and splits long lines
+            $out = (& $script:Cli @CliArgs *>&1 | Out-String -Width 1000)
             [PSCustomObject]@{ Out = $out; Exit = $global:LASTEXITCODE }
         }
     }
@@ -380,6 +381,15 @@ Describe 'CLI: search, exit codes, export (D4, D12, N12, N10)' {
         $r = & $script:RunCli @{ Report = 'Queues'; Server = 'EX01' }
         $r.Out | Should -Match 'Cannot get queues'
         $r.Exit | Should -Be 1
+    }
+
+    It 'a server without an agent log folder is not a failed AgentLog section' {
+        function script:Get-AgentLog { [CmdletBinding()] param() throw 'The location "C:\X\AgentLog" does not exist. Please specify a valid file or directory to look for agent logs using the -Location parameter.' }
+        $r = & $script:RunCli @{ Report = 'AgentLog'; Server = 'EX01' }
+        $r.Out | Should -Match 'No transport agent log on this server'
+        $r.Exit | Should -Be 0
+        function script:Get-AgentLog { [CmdletBinding()] param() throw 'Access is denied' }
+        (& $script:RunCli @{ Report = 'AgentLog'; Server = 'EX01' }).Exit | Should -Be 1
     }
 
     It 'RoutingTable asks Get-TransportService by -Identity, not -Server (D6)' {
