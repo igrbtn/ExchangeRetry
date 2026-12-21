@@ -123,8 +123,9 @@ When launched inside **Exchange Management Shell**, the tool:
 # Track message by Message-ID
 .\ExchangeTrace.ps1 -MessageId "<abc@domain.com>" -Server exchange01
 
-# Search by sender (last 7 days)
+# Search by sender (last 7 days) or by recipient (last 24 hours)
 .\ExchangeTrace.ps1 -Sender user@domain.com -StartDate (Get-Date).AddDays(-7) -Server exchange01
+.\ExchangeTrace.ps1 -Recipient user@domain.com -Server exchange01.domain.local
 
 # Search transport log files
 .\ExchangeTrace.ps1 -TransportLogPath "\\exchange01\TransportLogs" -SearchPattern "user@domain.com"
@@ -135,6 +136,18 @@ When launched inside **Exchange Management Shell**, the tool:
 # Export to CSV
 .\ExchangeTrace.ps1 -MessageId "<abc@domain.com>" -Server exchange01 -OutputFile results.csv -OutputFormat CSV
 ```
+
+Outside the Exchange Management Shell, `-Server` opens a Kerberos session to `http://<Server>/PowerShell/` as the current Windows user (domain-joined machine, Exchange admin rights) and closes it at the end; use the FQDN if the short name has no HTTP SPN. Without EMS and without `-Server` the CLI stops with a message.
+
+Exit code: `0` - done, also when nothing was found (`-OutputFile` then writes no file and says so); `1` - an error: no connection, a failed query, a report section that could not be read.
+
+### Delivery figures
+
+Dashboard, Summary report, Statistics and the CLI summary read every tracking event of the period (no 1000-event cap) and count messages, not events:
+- A message is a Message-ID with a RECEIVE event in the period. NDRs that Exchange generates are counted separately (NDR sent).
+- Per recipient: FAIL or DROP - not delivered; DELIVER, SEND, DUPLICATEDELIVER or PROCESS - delivered; otherwise pending. A group expanded to its members (EXPAND) and an address resolved to another one (RESOLVE) are replaced by the members or the resolved address.
+- A message with several recipients: if any recipient was not delivered, the message counts as **Failed**, even when the others got it; if none failed and at least one got it - Delivered; else Pending. GUI and CLI use the same rule (`Get-DeliveryStats`).
+- Delivery rate = delivered / (delivered + failed) messages; pending messages are not in the rate.
 
 ### Environment Variable
 ```powershell
@@ -212,6 +225,8 @@ ExchangeRetry/
 +-- tests/
 |   +-- ExchangeRetry.Tests.ps1 # Syntax + AST call-site validation, lib unit tests
 |   +-- ExchangeTrace.Tests.ps1 # Header/log parsing and export tests
+|   +-- MailFlow.Tests.ps1      # Delivery figures on lab events, reports, queue actions
+|   +-- Review077.Tests.ps1     # 0.7.7 review findings: statistics, alerts, CLI
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -236,6 +251,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.7.7** - Findings of the 0.7.6 review and the remaining CLI defects. Statistics read every tracking event of the period through the same reader as the Dashboard and Summary report (before: the first 1000 events per server); the status bar shows messages and events and marks a server that could not be read. A failed Dashboard refresh replaces the alerts with "ALERTS: UNAVAILABLE"; an unreadable tracking log is a Critical alert instead of "All clear". A right click in the Queues and message grids acts on the row under the cursor; message confirmations list identity, sender and subject. Delivery figures: EXPAND/RESOLVE, DUPLICATEDELIVER, PROCESS and DROP are handled, events without any id are not merged. Message Tracking shows whether End is fixed and has a Now button. Retry Queue reports a queue suspended meanwhile; a failed setup after a reconnect shows the server the jobs now use. CLI: connects to `-Server` by itself (Kerberos) and closes the session, `-Sender`/`-Recipient` searches work, exit code 1 on errors, no "Results exported" without a file, failure reasons in traces and the summary, RoutingTable reads Get-TransportService by identity.
 
 **0.7.6** - Fixes from the mail-flow lab run (T-29) and the 0.7.5 review. Callbacks of async jobs get the values of the click through `Start-AsyncJob -State` (status `Connected: <server>`, operator log with queue identity, `RemoveMessage(NDR=True|False)`); a Pester test checks every callback; callback and grid binding errors go to the job console instead of being dropped. One delivery formula per message (`Get-DeliveryStats`: delivered / (delivered + failed) over messages accepted in the window) shown with the same text in Dashboard, Summary report and CLI; Statistics count messages, By Hour is filled. Resume Queue added; Retry Queue on a Suspended queue reports that nothing was done. Message Tracking End follows the clock until the user picks one. A failed queue read empties the Queues grid and marks it unavailable; Dashboard alerts use only their own read, Suspended queues get their own alert, alerts one per line. Summary and CLI show the failure reason and NDR subject; CLI counts a single queue. Remote mode: a failed reconnect keeps the old connection and says so, module folders of dead processes are cleaned up at start and all own folders on close, the module is imported by file (paths with `[ ]`), TEMP at a drive root and links are handled safely, a failed export is only a warning when the Exchange snap-in is registered.
 
