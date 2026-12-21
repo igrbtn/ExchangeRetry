@@ -283,11 +283,12 @@ Describe 'CLI: own Exchange session (D3)' {
 
     It 'opens a Kerberos session to -Server and closes it, also when the action fails' {
         Mock Test-ExchangeManagementShell { $false }
-        Mock Open-ExchangeCliSession { $script:SessionLog.Add("open $Server"); 'SESSION' }
+        Mock Open-ExchangeCliSession { $script:SessionLog.Add("open $Server"); [PSCustomObject]@{ Session = 'SESSION'; Module = 'MODULE' } }
         Mock Remove-PSSession -RemoveParameterType Session { $script:SessionLog.Add("close $Session") }
+        Mock Remove-Module -RemoveParameterType ModuleInfo { $script:SessionLog.Add("unload $ModuleInfo") }
         Invoke-WithExchangeSession -Server 'ex01.x.test' -ScriptBlock { $script:SessionLog.Add('work') }
         { Invoke-WithExchangeSession -Server 'ex01.x.test' -ScriptBlock { throw 'query failed' } } | Should -Throw '*query failed*'
-        $script:SessionLog | Should -Be @('open ex01.x.test', 'work', 'close SESSION', 'open ex01.x.test', 'close SESSION')
+        $script:SessionLog | Should -Be @('open ex01.x.test', 'work', 'unload MODULE', 'close SESSION', 'open ex01.x.test', 'unload MODULE', 'close SESSION')
     }
 
     It 'inside EMS it opens no session' {
@@ -300,7 +301,9 @@ Describe 'CLI: own Exchange session (D3)' {
         Mock New-PSSession { $script:SessionLog.Add("new $ConnectionUri $Authentication $ConfigurationName"); 'S' }
         Mock Import-PSSession -RemoveParameterType Session { 'MOD' }
         Mock Import-Module { $script:SessionLog.Add("import global=$Global") }
-        Open-ExchangeCliSession -Server 'ex01.x.test' | Should -Be 'S'
+        $c = Open-ExchangeCliSession -Server 'ex01.x.test'
+        $c.Session | Should -Be 'S'
+        $c.Module | Should -Be 'MOD'
         $script:SessionLog | Should -Be @('new http://ex01.x.test/PowerShell/ Kerberos Microsoft.Exchange', 'import global=True')
     }
 

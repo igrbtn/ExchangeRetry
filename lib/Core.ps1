@@ -275,7 +275,7 @@ function Open-ExchangeCliSession {
         Remote Exchange session for the CLI on a machine without EMS (D3):
         Kerberos to http://<Server>/PowerShell/, cmdlets imported globally so the
         library functions see them. No module export (that is for GUI jobs).
-        The caller closes the returned session with Remove-PSSession.
+        Returns Session and Module: the caller removes both (Close-ExchangeCliSession).
     #>
     [CmdletBinding()]
     param(
@@ -289,12 +289,26 @@ function Open-ExchangeCliSession {
             -Authentication Kerberos -ErrorAction Stop
         $module = Import-PSSession -Session $session -DisableNameChecking -AllowClobber -ErrorAction Stop
         Import-Module $module -Global -DisableNameChecking -ErrorAction Stop
-        return $session
+        return [PSCustomObject]@{ Session = $session; Module = $module }
     }
     catch {
         if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
         throw "Failed to connect to Exchange server '$Server': $_"
     }
+}
+
+function Close-ExchangeCliSession {
+    <#
+    .SYNOPSIS
+        Closes what Open-ExchangeCliSession opened. The imported proxy commands
+        go too: left in a console they look like EMS to the next run, and implicit
+        remoting would silently open a new session that nobody closes.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Connection)
+
+    if ($Connection.Module) { Remove-Module -ModuleInfo $Connection.Module -Force -ErrorAction SilentlyContinue }
+    if ($Connection.Session) { Remove-PSSession -Session $Connection.Session -ErrorAction SilentlyContinue }
 }
 
 function Invoke-WithExchangeSession {
@@ -315,12 +329,12 @@ function Invoke-WithExchangeSession {
     if (-not $Server) {
         throw 'Exchange cmdlets are not available here: run in the Exchange Management Shell or pass -Server <Exchange server FQDN>'
     }
-    $session = Open-ExchangeCliSession -Server $Server
+    $connection = Open-ExchangeCliSession -Server $Server
     try {
         & $ScriptBlock
     }
     finally {
-        Remove-PSSession -Session $session -ErrorAction SilentlyContinue
+        Close-ExchangeCliSession -Connection $connection
     }
 }
 
