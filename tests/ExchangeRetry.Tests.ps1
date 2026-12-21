@@ -26,6 +26,45 @@ Describe 'Script syntax' {
     }
 }
 
+Describe 'ASCII-only scripts' {
+    # Windows PowerShell 5.1 reads a BOM-less UTF-8 file as ANSI: a multi-byte
+    # character can turn into a quote and break parsing (baseline defect D1).
+    BeforeAll {
+        function script:Get-NonAsciiLines {
+            param([Parameter(Mandatory)][string]$Path)
+            $bytes = [System.IO.File]::ReadAllBytes($Path)
+            $line = 1
+            $hits = [System.Collections.Generic.List[int]]::new()
+            foreach ($b in $bytes) {
+                if ($b -eq 10) { $line++; continue }
+                if ($b -gt 127 -and ($hits.Count -eq 0 -or $hits[$hits.Count - 1] -ne $line)) { $hits.Add($line) }
+            }
+            , $hits.ToArray()
+        }
+    }
+
+    It 'detects a non-ASCII byte and reports its line' {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "ascii-check-$([guid]::NewGuid()).ps1"
+        try {
+            [System.IO.File]::WriteAllBytes($tmp, [byte[]](0x61, 0x0A, 0x62, 0xE2, 0x94, 0x80, 0x0A))
+            Get-NonAsciiLines -Path $tmp | Should -Be @(2)
+        } finally {
+            Remove-Item $tmp -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'every .ps1 in the repository is pure ASCII' {
+        $files = @(Get-ChildItem -Path $script:RepoRoot -Recurse -File -Filter '*.ps1' |
+            Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' })
+        $files.Count | Should -BeGreaterThan 0
+        $bad = foreach ($f in $files) {
+            $lines = Get-NonAsciiLines -Path $f.FullName
+            if ($lines.Count -gt 0) { "$($f.FullName) lines $($lines -join ',')" }
+        }
+        $bad | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Function definitions' {
 
     It 'defines core functions after dot-sourcing lib' {

@@ -2,8 +2,8 @@
 .SYNOPSIS
     ExchangeTrace - console utility for Exchange message tracing.
 .DESCRIPTION
-    Парсит заголовки писем (Received, X-MS-Exchange-*), ищет по транспортным логам,
-    строит маршрут прохождения письма через серверы, генерирует отчёты.
+    Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
+    builds the message route across servers, generates reports.
 .NOTES
     Version: 0.7.0
 .EXAMPLE
@@ -82,7 +82,7 @@ try {
 function Format-HeaderTrace {
     <#
     .SYNOPSIS
-        Красиво выводит маршрут письма.
+        Pretty-prints the message route.
     #>
     [CmdletBinding()]
     param(
@@ -90,9 +90,9 @@ function Format-HeaderTrace {
         $ParsedHeaders
     )
 
-    Write-Host "`n═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+    Write-Host "`n===============================================================" -ForegroundColor Cyan
     Write-Host "  EMAIL TRACE REPORT" -ForegroundColor Cyan
-    Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+    Write-Host "===============================================================" -ForegroundColor Cyan
 
     Write-Host "`n  Message-ID : $($ParsedHeaders.MessageId)" -ForegroundColor White
     Write-Host "  From       : $($ParsedHeaders.From)"
@@ -101,7 +101,7 @@ function Format-HeaderTrace {
     Write-Host "  Date       : $($ParsedHeaders.Date)"
 
     # Authentication
-    Write-Host "`n── Authentication ─────────────────────────────────────────────" -ForegroundColor Yellow
+    Write-Host "`n-- Authentication ---------------------------------------------" -ForegroundColor Yellow
     $spfColor = if ($ParsedHeaders.SPF -eq 'pass') { 'Green' } else { 'Red' }
     $dkimColor = if ($ParsedHeaders.DKIM -eq 'pass') { 'Green' } else { 'Red' }
     $dmarcColor = if ($ParsedHeaders.DMARC -eq 'pass') { 'Green' } else { 'Red' }
@@ -116,7 +116,7 @@ function Format-HeaderTrace {
     if ($dtHops.Count -ge 2) {
         $totalSec = [math]::Round(($dtHops[-1].Timestamp - $dtHops[0].Timestamp).TotalSeconds, 2)
     }
-    Write-Host "`n── Route ($($hopList.Count) hops, total: ${totalSec}s) ──" -ForegroundColor Yellow
+    Write-Host "`n-- Route ($($hopList.Count) hops, total: ${totalSec}s) --" -ForegroundColor Yellow
     $hopNum = 0
     foreach ($hop in $hopList) {
         $hopNum++
@@ -129,7 +129,7 @@ function Format-HeaderTrace {
 
         Write-Host "  [$hopNum] " -NoNewline -ForegroundColor DarkGray
         Write-Host "$(if ($hop.From) { $hop.From } else { '?' })" -NoNewline -ForegroundColor White
-        Write-Host " → " -NoNewline -ForegroundColor DarkGray
+        Write-Host " -> " -NoNewline -ForegroundColor DarkGray
         Write-Host "$(if ($hop.By) { $hop.By } else { '?' })" -NoNewline -ForegroundColor Green
         Write-Host " ($(if ($hop.With) { $hop.With } else { '?' }))" -NoNewline -ForegroundColor DarkGray
         if ($delayStr) {
@@ -144,21 +144,21 @@ function Format-HeaderTrace {
 
     # X-Headers
     if ($ParsedHeaders.XHeaders.Count -gt 0) {
-        Write-Host "`n── Exchange X-Headers ─────────────────────────────────────────" -ForegroundColor Yellow
+        Write-Host "`n-- Exchange X-Headers -----------------------------------------" -ForegroundColor Yellow
         foreach ($key in ($ParsedHeaders.XHeaders.Keys | Sort-Object)) {
             Write-Host "  $key : $($ParsedHeaders.XHeaders[$key])" -ForegroundColor Gray
         }
     }
 
-    Write-Host "`n═══════════════════════════════════════════════════════════════`n" -ForegroundColor Cyan
+    Write-Host "`n===============================================================`n" -ForegroundColor Cyan
 }
 
-# ─── Message Trace Formatting ────────────────────────────────────────────────
+# --- Message Trace Formatting ------------------------------------------------
 
 function Format-MessageTrace {
     <#
     .SYNOPSIS
-        Красивый вывод трассировки сообщения.
+        Pretty-prints a message trace.
     #>
     [CmdletBinding()]
     param(
@@ -171,9 +171,9 @@ function Format-MessageTrace {
         return
     }
 
-    Write-Host "`n═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+    Write-Host "`n===============================================================" -ForegroundColor Cyan
     Write-Host "  MESSAGE TRACKING TRACE ($($TrackingResults.Count) events)" -ForegroundColor Cyan
-    Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+    Write-Host "===============================================================" -ForegroundColor Cyan
 
     $first = $TrackingResults[0]
     Write-Host "  Subject    : $($first.Subject)"
@@ -206,22 +206,22 @@ function Format-MessageTrace {
         }
         Write-Host ''
         if ($event.Recipients) {
-            Write-Host "             → $($event.Recipients)" -ForegroundColor DarkCyan
+            Write-Host "             -> $($event.Recipients)" -ForegroundColor DarkCyan
         }
         if ($event.RecipientStatus -and $event.EventId -in @('FAIL', 'DSN', 'DEFER')) {
             Write-Host "             ! $($event.RecipientStatus)" -ForegroundColor Red
         }
     }
 
-    Write-Host "`n═══════════════════════════════════════════════════════════════`n" -ForegroundColor Cyan
+    Write-Host "`n===============================================================`n" -ForegroundColor Cyan
 }
 
-# ─── Transport Reports ───────────────────────────────────────────────────────
+# --- Transport Reports -------------------------------------------------------
 
 function Get-TransportReport {
     <#
     .SYNOPSIS
-        Генерация отчётов по транспортной подсистеме Exchange.
+        Generates reports on the Exchange transport subsystem.
     #>
     [CmdletBinding()]
     param(
@@ -237,9 +237,9 @@ function Get-TransportReport {
 
     $report = [ordered]@{}
 
-    # ── Queue Status ──
+    # -- Queue Status --
     if ($ReportType -in @('Full', 'Queues', 'Summary')) {
-        Write-Host "`n── Queue Status ───────────────────────────────────────────────" -ForegroundColor Yellow
+        Write-Host "`n-- Queue Status -----------------------------------------------" -ForegroundColor Yellow
         try {
             $queues = Get-Queue @serverParam -ErrorAction Stop
             $report['Queues'] = $queues
@@ -267,9 +267,9 @@ function Get-TransportReport {
         }
     }
 
-    # ── Send/Receive Connectors ──
+    # -- Send/Receive Connectors --
     if ($ReportType -in @('Full', 'Connectors')) {
-        Write-Host "`n── Send Connectors ────────────────────────────────────────────" -ForegroundColor Yellow
+        Write-Host "`n-- Send Connectors --------------------------------------------" -ForegroundColor Yellow
         try {
             $sendConn = Get-SendConnector -ErrorAction Stop
             $report['SendConnectors'] = $sendConn
@@ -277,7 +277,7 @@ function Get-TransportReport {
                 $state = if ($c.Enabled) { '[ON]' } else { '[OFF]' }
                 $stateColor = if ($c.Enabled) { 'Green' } else { 'Red' }
                 Write-Host "  $state " -NoNewline -ForegroundColor $stateColor
-                Write-Host "$($c.Name) → $($c.AddressSpaces -join ', ')" -ForegroundColor White
+                Write-Host "$($c.Name) -> $($c.AddressSpaces -join ', ')" -ForegroundColor White
                 Write-Host "         SmartHosts: $($c.SmartHosts -join ', ')" -ForegroundColor DarkGray
             }
         }
@@ -285,7 +285,7 @@ function Get-TransportReport {
             Write-Warning "  Cannot get send connectors: $_"
         }
 
-        Write-Host "`n── Receive Connectors ─────────────────────────────────────────" -ForegroundColor Yellow
+        Write-Host "`n-- Receive Connectors -----------------------------------------" -ForegroundColor Yellow
         try {
             $recvConn = Get-ReceiveConnector @serverParam -ErrorAction Stop
             $report['ReceiveConnectors'] = $recvConn
@@ -302,9 +302,9 @@ function Get-TransportReport {
         }
     }
 
-    # ── Transport Agent Log ──
+    # -- Transport Agent Log --
     if ($ReportType -in @('Full', 'AgentLog')) {
-        Write-Host "`n── Transport Agent Log (last 50) ──────────────────────────────" -ForegroundColor Yellow
+        Write-Host "`n-- Transport Agent Log (last 50) ------------------------------" -ForegroundColor Yellow
         try {
             # Get-AgentLog has no -Server parameter (Exchange 2013-2019/SE)
             $agentLog = Get-AgentLog -ErrorAction Stop |
@@ -322,9 +322,9 @@ function Get-TransportReport {
         }
     }
 
-    # ── Routing Table ──
+    # -- Routing Table --
     if ($ReportType -in @('Full', 'RoutingTable')) {
-        Write-Host "`n── Routing Table ──────────────────────────────────────────────" -ForegroundColor Yellow
+        Write-Host "`n-- Routing Table ----------------------------------------------" -ForegroundColor Yellow
         try {
             $config = Get-TransportConfig -ErrorAction Stop
             $report['TransportConfig'] = $config
@@ -348,9 +348,9 @@ function Get-TransportReport {
         }
     }
 
-    # ── DSN (Delivery Status Notifications) ──
+    # -- DSN (Delivery Status Notifications) --
     if ($ReportType -in @('Full', 'DSN')) {
-        Write-Host "`n── DSN Configuration ──────────────────────────────────────────" -ForegroundColor Yellow
+        Write-Host "`n-- DSN Configuration ------------------------------------------" -ForegroundColor Yellow
         try {
             $config = Get-TransportConfig -ErrorAction Stop
             Write-Host "  Generate copy of DSN to : $($config.GenerateCopyOfDSNFor -join ', ')"
@@ -375,7 +375,7 @@ function Get-TransportReport {
             }
             else {
                 foreach ($dsn in $dsnEvents) {
-                    Write-Host "    $($dsn.Timestamp.ToString('MM-dd HH:mm')) $($dsn.Sender) → $($dsn.Recipients -join ', ')" -ForegroundColor Red
+                    Write-Host "    $($dsn.Timestamp.ToString('MM-dd HH:mm')) $($dsn.Sender) -> $($dsn.Recipients -join ', ')" -ForegroundColor Red
                     Write-Host "      $($dsn.RecipientStatus)" -ForegroundColor DarkRed
                 }
             }
@@ -385,9 +385,9 @@ function Get-TransportReport {
         }
     }
 
-    # ── Summary ──
+    # -- Summary --
     if ($ReportType -eq 'Summary') {
-        Write-Host "`n── Delivery Summary (last 24h) ────────────────────────────────" -ForegroundColor Yellow
+        Write-Host "`n-- Delivery Summary (last 24h) --------------------------------" -ForegroundColor Yellow
         try {
             $trackParams = @{
                 Start      = (Get-Date).AddDays(-1)
@@ -428,7 +428,7 @@ function Get-TransportReport {
     return $report
 }
 
-# ─── Output Helpers ──────────────────────────────────────────────────────────
+# --- Output Helpers ----------------------------------------------------------
 
 function Export-Results {
     [CmdletBinding()]
@@ -448,7 +448,7 @@ function Export-Results {
     Write-Host "Results exported to: $FilePath" -ForegroundColor Green
 }
 
-# ─── Main Entry Point ────────────────────────────────────────────────────────
+# --- Main Entry Point --------------------------------------------------------
 
 switch ($PSCmdlet.ParameterSetName) {
 
@@ -547,7 +547,7 @@ switch ($PSCmdlet.ParameterSetName) {
 
         if ($found.Count -gt 0) {
             foreach ($m in $found) {
-                Write-Host "`n── $($m.File):$($m.LineNumber) ──" -ForegroundColor Yellow
+                Write-Host "`n-- $($m.File):$($m.LineNumber) --" -ForegroundColor Yellow
                 Write-Host $m.Context
             }
 

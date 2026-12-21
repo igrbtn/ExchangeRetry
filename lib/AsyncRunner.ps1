@@ -4,7 +4,7 @@
     Uses PowerShell runspaces with form timer polling for thread-safe UI updates.
 #>
 
-# ─── Job Tracker ─────────────────────────────────────────────────────────────
+# --- Job Tracker -------------------------------------------------------------
 
 $script:AsyncJobs = [System.Collections.Generic.List[hashtable]]::new()
 $script:AsyncJobId = 0
@@ -264,7 +264,7 @@ function Clear-CompletedJobs {
     }
 }
 
-# ─── GUI Components for Job Console ──────────────────────────────────────────
+# --- GUI Components for Job Console ------------------------------------------
 
 function New-JobConsolePanel {
     <#
@@ -351,7 +351,7 @@ function New-JobConsolePanel {
     return $panel
 }
 
-# ─── Async Poller Timer ──────────────────────────────────────────────────────
+# --- Async Poller Timer ------------------------------------------------------
 
 function New-AsyncPollerTimer {
     <#

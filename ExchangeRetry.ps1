@@ -44,7 +44,7 @@ foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'AsyncRu
 try { Initialize-AppData } catch {}
 $script:Settings = try { Get-AppSettings } catch { @{} }
 
-# ─── Script-scope state ─────────────────────────────────────────────────────
+# --- Script-scope state -----------------------------------------------------
 $script:Session              = $null
 $script:Connected            = $false
 $script:TransportServers     = @()
@@ -62,9 +62,9 @@ $script:LastStatisticsData   = @()
 $script:LastReportText       = ''
 $script:LogPaths             = $null
 
-# ═══════════════════════════════════════════════════════════════════════════════
+# ===============================================================================
 # GUI HELPERS
-# ═══════════════════════════════════════════════════════════════════════════════
+# ===============================================================================
 
 function New-StyledDGV {
     param([switch]$Multi)
@@ -317,13 +317,13 @@ function Format-DnsHealthSection {
     return $sb.ToString()
 }
 
-# ═══════════════════════════════════════════════════════════════════════════════
+# ===============================================================================
 # MAIN GUI FUNCTION
-# ═══════════════════════════════════════════════════════════════════════════════
+# ===============================================================================
 
 function Show-ExchangeRetryGUI {
 
-    # ─── Form ────────────────────────────────────────────────────────────────
+    # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'ExchangeRetry v0.7 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
@@ -339,7 +339,7 @@ function Show-ExchangeRetryGUI {
         }
     } catch {}
 
-    # ─── Top Panel ───────────────────────────────────────────────────────────
+    # --- Top Panel -----------------------------------------------------------
     $topPanel = New-FlowBar -H 44
     $topPanel.BackColor = [System.Drawing.Color]::FromArgb(240,240,245)
 
@@ -390,7 +390,7 @@ function Show-ExchangeRetryGUI {
     $topPanel.Controls.AddRange(@($lblServer, $txtServer, $btnConnect, $btnDisconnect, $lblConnStatus, $lblScope, $script:ScopeCombo, $chkAutoRefresh))
     $form.Controls.Add($topPanel)
 
-    # ─── Status Bar ──────────────────────────────────────────────────────────
+    # --- Status Bar ----------------------------------------------------------
     $statusStrip = New-Object System.Windows.Forms.StatusStrip
     $script:StatusLabel = New-Object System.Windows.Forms.ToolStripStatusLabel
     $script:StatusLabel.Spring = $true
@@ -403,20 +403,20 @@ function Show-ExchangeRetryGUI {
     [void]$statusStrip.Items.Add($script:LastActionLabel)
     $form.Controls.Add($statusStrip)
 
-    # ─── Job Console Panel (bottom) ──────────────────────────────────────────
+    # --- Job Console Panel (bottom) ------------------------------------------
     $jobPanel = New-JobConsolePanel -Height 130
     $form.Controls.Add($jobPanel)
 
-    # ─── Tab Control ─────────────────────────────────────────────────────────
+    # --- Tab Control ---------------------------------------------------------
     $tabs = New-Object System.Windows.Forms.TabControl
     $tabs.Dock = 'Fill'
     $tabs.Font = New-Object System.Drawing.Font('Segoe UI', 10)
     $tabs.Padding = New-Object System.Drawing.Point(12, 4)
     $tabs.ItemSize = New-Object System.Drawing.Size(0, 28)
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 1: DASHBOARD
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabDash = New-Object System.Windows.Forms.TabPage
     $tabDash.Text = 'Dashboard'
 
@@ -492,9 +492,9 @@ function Show-ExchangeRetryGUI {
     }
     $btnDashRefresh.Add_Click($refreshDashboard)
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 2: QUEUES (3-panel vertical split)
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabQueues = New-Object System.Windows.Forms.TabPage
     $tabQueues.Text = 'Queues'
 
@@ -927,9 +927,9 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 3: MESSAGE TRACKING
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabTracking = New-Object System.Windows.Forms.TabPage
     $tabTracking.Text = 'Message Tracking'
 
@@ -1299,9 +1299,9 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 4: PROTOCOL LOGS
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabProtocol = New-Object System.Windows.Forms.TabPage
     $tabProtocol.Text = 'Protocol Logs'
 
@@ -1484,9 +1484,9 @@ function Show-ExchangeRetryGUI {
         }
     })
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 5: LOG SEARCH
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabLogSearch = New-Object System.Windows.Forms.TabPage
     $tabLogSearch.Text = 'Log Search'
 
@@ -1601,9 +1601,9 @@ function Show-ExchangeRetryGUI {
     })
     $btnLogExport.Add_Click({ Show-Export -Data $script:LastLogSearchResults -DefaultName 'log-search' })
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 6: HEADER ANALYZER
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabHeaders = New-Object System.Windows.Forms.TabPage
     $tabHeaders.Text = 'Header Analyzer'
 
@@ -1796,9 +1796,9 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 7: DIAGNOSTICS (inner TabControl)
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabDiag = New-Object System.Windows.Forms.TabPage
     $tabDiag.Text = 'Diagnostics'
 
@@ -2135,9 +2135,9 @@ function Show-ExchangeRetryGUI {
     $diagTabs.TabPages.AddRange(@($tabDNS, $tabRules, $tabCerts, $tabConnLogs))
     $tabDiag.Controls.Add($diagTabs)
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 8: STATISTICS
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabStats = New-Object System.Windows.Forms.TabPage
     $tabStats.Text = 'Statistics'
 
@@ -2265,9 +2265,9 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     # TAB 9: REPORTS
-    # ═══════════════════════════════════════════════════════════════════════════
+    # ===========================================================================
     $tabReports = New-Object System.Windows.Forms.TabPage
     $tabReports.Text = 'Reports'
 
@@ -2342,13 +2342,13 @@ function Show-ExchangeRetryGUI {
         } catch { Update-StatusBar "Save error: $_" }
     })
 
-    # ─── Assemble tabs ───────────────────────────────────────────────────────
+    # --- Assemble tabs -------------------------------------------------------
     $tabs.TabPages.AddRange(@($tabDash, $tabQueues, $tabTracking, $tabProtocol, $tabLogSearch, $tabHeaders, $tabDiag, $tabStats, $tabReports))
     $form.Controls.Add($tabs)
     # BringToFront sets z-order so Fill docks LAST (after Top/Bottom panels claim space)
     $tabs.BringToFront()
 
-    # ─── EMS detection flag ─────────────────────────────────────────────────
+    # --- EMS detection flag -------------------------------------------------
     $script:IsEMS = Test-ExchangeManagementShell
 
     # Helper: finish connect UI (shared by EMS and remote paths)
@@ -2457,7 +2457,7 @@ function Show-ExchangeRetryGUI {
         & $refreshLoggingStatus
     }
 
-    # ─── Connect button ──────────────────────────────────────────────────────
+    # --- Connect button ------------------------------------------------------
     $btnConnect.Add_Click({
         $server = $txtServer.Text.Trim()
         if (-not $server) {
@@ -2524,10 +2524,10 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
-    # ─── Async Poller Timer ──────────────────────────────────────────────────
+    # --- Async Poller Timer --------------------------------------------------
     $asyncPoller = New-AsyncPollerTimer
 
-    # ─── Global auto-refresh timer ───────────────────────────────────────────
+    # --- Global auto-refresh timer -------------------------------------------
     $autoRefreshTimer = New-Object System.Windows.Forms.Timer
     $interval = try { if ($script:Settings.RefreshIntervalSec) { [int]$script:Settings.RefreshIntervalSec * 1000 } else { 30000 } } catch { 30000 }
     $autoRefreshTimer.Interval = $interval
@@ -2554,7 +2554,7 @@ function Show-ExchangeRetryGUI {
         }
     })
 
-    # ─── Keyboard shortcuts (form-level KeyPreview) ──────────────────────────
+    # --- Keyboard shortcuts (form-level KeyPreview) --------------------------
     $form.Add_KeyDown({
         param($s, $e)
         try {
@@ -2604,7 +2604,7 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
-    # ─── Form events ────────────────────────────────────────────────────────
+    # --- Form events --------------------------------------------------------
     $form.Add_FormClosing({
         # Save settings
         try {
@@ -2643,20 +2643,20 @@ function Show-ExchangeRetryGUI {
         }
     })
 
-    # ─── Auto-connect when running inside EMS ────────────────────────────────
+    # --- Auto-connect when running inside EMS --------------------------------
     $form.Add_Shown({
         if ($script:IsEMS -and $txtServer.Text) {
             $btnConnect.PerformClick()
         }
     })
 
-    # ─── Show form ───────────────────────────────────────────────────────────
+    # --- Show form -----------------------------------------------------------
     [void]$form.ShowDialog()
 }
 
-# ═══════════════════════════════════════════════════════════════════════════════
+# ===============================================================================
 # ENTRY POINT
-# ═══════════════════════════════════════════════════════════════════════════════
+# ===============================================================================
 
 if ($MyInvocation.InvocationName -ne '.') {
     Show-ExchangeRetryGUI
