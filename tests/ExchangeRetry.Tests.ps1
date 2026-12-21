@@ -464,13 +464,13 @@ Describe 'Test-TransportAlerts' {
     }
 
     It 'raises a critical alert when delivery rate is below threshold' {
-        $stats = @{ Delivered = 10; Sent = 0; Failed = 90 }
+        $stats = @{ RecipientsDelivered = 10; RecipientsFailed = 90 }
         $alerts = @(Test-TransportAlerts -DeliveryStats $stats)
         @($alerts | Where-Object { $_.Level -eq 'Critical' }).Count | Should -BeGreaterOrEqual 1
     }
 
     It 'stays quiet when delivery rate is healthy' {
-        $stats = @{ Delivered = 950; Sent = 40; Failed = 10 }
+        $stats = @{ RecipientsDelivered = 990; RecipientsFailed = 10 }
         $alerts = @(Test-TransportAlerts -DeliveryStats $stats)
         @($alerts | Where-Object { $_.Level -eq 'Critical' }).Count | Should -Be 0
     }

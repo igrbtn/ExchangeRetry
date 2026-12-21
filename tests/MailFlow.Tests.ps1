@@ -28,7 +28,11 @@ BeforeAll {
         }
     }
     $script:T29Events = @($script:T29 | ConvertTo-TrackingEvent)
-    $script:Expected = '71.4% (25 of 35 finished messages delivered, 0 pending)'
+    # T-32 recount (rate over recipients): every one of the 35 S1 messages had a
+    # single recipient (5 nouser, 3 nodns, RecipSize, SendSize.Org each to one
+    # address), so recipients = messages: 25 of 35 delivered, 10 failed, no
+    # Partial message, and the rate stays 71.4% - only its text names recipients.
+    $script:Expected = '71.4% of recipients (25 of 35 recipients with an outcome delivered, 0 pending)'
 }
 
 Describe 'Delivery figures per message (N4, N6)' {
@@ -44,6 +48,10 @@ Describe 'Delivery figures per message (N4, N6)' {
         $s.Failed | Should -Be 10
         $s.Pending | Should -Be 0
         $s.NDR | Should -Be 10
+        $s.Partial | Should -Be 0
+        $s.Recipients | Should -Be 35
+        $s.RecipientsDelivered | Should -Be 25
+        $s.RecipientsFailed | Should -Be 10
         $s.DeliveryRate | Should -Be 71.4
         Format-DeliveryRate -Stats $s | Should -Be $script:Expected
     }

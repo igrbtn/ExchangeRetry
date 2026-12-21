@@ -143,11 +143,17 @@ Exit code: `0` - done, also when nothing was found (`-OutputFile` then writes no
 
 ### Delivery figures
 
-Dashboard, Summary report, Statistics and the CLI summary read every tracking event of the period (no 1000-event cap) and count messages, not events:
+Dashboard, Summary report, Statistics and the CLI summary read every tracking event of the period (no 1000-event cap) and count messages and recipients, not events. One rule in `lib/Core.ps1` (`Get-MessageSummary`, `Get-DeliveryStats`) serves all of them:
 - A message is a Message-ID with a RECEIVE event in the period. NDRs that Exchange generates are counted separately (NDR sent).
-- Per recipient: FAIL or DROP - not delivered; DELIVER, SEND, DUPLICATEDELIVER or PROCESS - delivered; otherwise pending. A group expanded to its members (EXPAND) and an address resolved to another one (RESOLVE) are replaced by the members or the resolved address.
-- A message with several recipients: if any recipient was not delivered, the message counts as **Failed**, even when the others got it; if none failed and at least one got it - Delivered; else Pending. GUI and CLI use the same rule (`Get-DeliveryStats`).
-- Delivery rate = delivered / (delivered + failed) messages; pending messages are not in the rate.
+- Outcome per recipient: FAIL or DROP - failed; DELIVER, SEND, DUPLICATEDELIVER or PROCESS - delivered; otherwise pending. A group expanded to its members (EXPAND) and an address resolved to another one (RESOLVE) are replaced by the members or the resolved address, so neither the group nor the alias is an extra recipient.
+- Status of a message:
+  - **Pending** - at least one recipient has no outcome yet;
+  - **Delivered** - every recipient delivered;
+  - **Failed** - every recipient failed;
+  - **Partial** - some recipients delivered, the others failed.
+- Delivery rate is over **recipients**: delivered / (delivered + failed) recipients; pending recipients are not in the rate. A message to 10 recipients with 1 failure gives 9 of 10 = 90% and one Partial message. The text always says so: `90.0% of recipients (9 of 10 recipients with an outcome delivered, 0 pending)`.
+- The Critical alert (default threshold 95%) uses this per-recipient rate.
+- Statistics show the counts by status in the status bar and a Partial column in By Sender and By Hour; the rate in By Hour is per recipient as well.
 
 ### Environment Variable
 ```powershell
@@ -227,6 +233,7 @@ ExchangeRetry/
 |   +-- ExchangeTrace.Tests.ps1 # Header/log parsing and export tests
 |   +-- MailFlow.Tests.ps1      # Delivery figures on lab events, reports, queue actions
 |   +-- Review077.Tests.ps1     # 0.7.7 review findings: statistics, alerts, CLI
+|   +-- Partial078.Tests.ps1    # 0.7.8 partial delivery, rate over recipients
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -251,6 +258,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.7.8** - Partial delivery (owner decision A, T-32). A message with some recipients delivered and the others failed is Partial instead of Failed; Pending while a recipient has no outcome. The delivery rate is over recipients (1 failure of 10 = 90%) in the Dashboard, Summary report, Statistics, CLI and the 95% alert, and its text says "of recipients". Summary report, Dashboard, CLI and the Statistics status bar show Partial and recipient counts; By Sender and By Hour have a Partial column.
 
 **0.7.7** - Findings of the 0.7.6 review and the remaining CLI defects. Statistics read every tracking event of the period through the same reader as the Dashboard and Summary report (before: the first 1000 events per server); the status bar shows messages and events and marks a server that could not be read. A failed Dashboard refresh replaces the alerts with "ALERTS: UNAVAILABLE"; an unreadable tracking log is a Critical alert instead of "All clear". A right click in the Queues and message grids acts on the row under the cursor; message confirmations list identity, sender and subject. Delivery figures: EXPAND/RESOLVE, DUPLICATEDELIVER, PROCESS and DROP are handled, events without any id are not merged. Message Tracking shows whether End is fixed and has a Now button. Retry Queue reports a queue suspended meanwhile; a failed setup after a reconnect shows the server the jobs now use. CLI: connects to `-Server` by itself (Kerberos) and closes the session, `-Sender`/`-Recipient` searches work, exit code 1 on errors, no "Results exported" without a file, failure reasons in traces and the summary, RoutingTable reads Get-TransportService by identity.
 

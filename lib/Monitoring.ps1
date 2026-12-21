@@ -425,14 +425,14 @@ function Test-TransportAlerts {
             })
         }
 
-        # Same per-message formula as the Dashboard, Summary report and CLI
-        $delivered = if ($DeliveryStats.ContainsKey('Delivered')) { [int]$DeliveryStats.Delivered } else { 0 }
-        $failed    = if ($DeliveryStats.ContainsKey('Failed'))    { [int]$DeliveryStats.Failed }    else { 0 }
+        # Same per-recipient rate as the Dashboard, Summary report and CLI (T-32)
+        $delivered = if ($DeliveryStats.ContainsKey('RecipientsDelivered')) { [int]$DeliveryStats.RecipientsDelivered } else { 0 }
+        $failed    = if ($DeliveryStats.ContainsKey('RecipientsFailed'))    { [int]$DeliveryStats.RecipientsFailed }    else { 0 }
         $rate = Get-DeliveryRate -Delivered $delivered -Failed $failed
         if ($null -ne $rate -and $rate -lt $minDeliveryRate) {
             [void]$alerts.Add(@{
                 Level     = 'Critical'
-                Message   = "Delivery rate ($rate%) is below threshold ($minDeliveryRate%)"
+                Message   = "Delivery rate ($rate% of recipients) is below threshold ($minDeliveryRate%)"
                 Timestamp = Get-Date
             })
         }
@@ -523,13 +523,15 @@ function Get-StatisticsData {
         throw "Message tracking query failed: $($read.Errors -join '; ')"
     }
     $events = @($read.Events)
+    $delivery = Get-DeliveryStats -TrackingData $events
     [PSCustomObject]@{
         Sender       = @(Get-SenderStatistics -TrackingData $events)
         Recipient    = @(Get-RecipientStatistics -TrackingData $events)
         Domain       = @(Get-DomainStatistics -TrackingData $events)
         Hourly       = @(Get-HourlyStatistics -TrackingData $events)
         Connector    = @(Get-ConnectorStatistics -TrackingData $events)
-        MessageCount = [int]@(Get-MessageSummary -TrackingData $events).Count
+        MessageCount = [int]$delivery.Messages
+        Delivery     = $delivery
         EventCount   = [int]$events.Count
         Complete     = [bool]$read.Complete
         Errors       = @($read.Errors)
@@ -546,6 +548,10 @@ function Format-StatisticsStatus {
     param([Parameter(Mandatory)]$Data, [string]$Period)
 
     $text = "Statistics loaded ($Period): $([int]$Data.MessageCount) message(s) from $([int]$Data.EventCount) tracking event(s)"
+    if ($Data.PSObject.Properties['Delivery'] -and $Data.Delivery -is [hashtable]) {
+        $d = $Data.Delivery
+        $text += " | $([int]$d.Delivered) delivered, $([int]$d.Partial) partial, $([int]$d.Failed) failed, $([int]$d.Pending) pending | Delivery rate: $(Format-DeliveryRate -Stats $d)"
+    }
     if (-not $Data.Complete) { $text += " - INCOMPLETE, not read: $(@($Data.Errors) -join '; ')" }
     $text
 }
@@ -566,6 +572,7 @@ function Get-SenderStatistics {
                 Sender    = $g.Name
                 Messages  = [int]$g.Count
                 Delivered = [int]@($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
+                Partial   = [int]@($g.Group | Where-Object { $_.Status -eq 'Partial' }).Count
                 Failed    = [int]@($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
                 Pending   = [int]@($g.Group | Where-Object { $_.Status -eq 'Pending' }).Count
                 TotalMB   = [math]::Round([double](($g.Group | Measure-Object -Property TotalBytes -Sum).Sum) / 1MB, 2)
@@ -696,7 +703,7 @@ function Get-HourlyStatistics {
     <#
     .SYNOPSIS
         Messages per hour of day in which transport accepted them, with their
-        outcome and the delivery rate of that hour.
+        outcome and the delivery rate of that hour (over recipients, T-32).
     #>
     [CmdletBinding()]
     param(
@@ -709,16 +716,17 @@ function Get-HourlyStatistics {
         if ($messages.Count -eq 0) { return @() }
 
         $results = foreach ($g in ($messages | Group-Object -Property { $_.Received.Hour } | Sort-Object { [int]$_.Name })) {
-            $delivered = @($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
-            $failed    = @($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
+            $s = Get-DeliveryStatsFromSummary -Messages $g.Group
             [PSCustomObject]@{
                 Hour         = [int]$g.Name
-                Messages     = [int]$g.Count
-                Delivered    = [int]$delivered
-                Failed       = [int]$failed
-                Pending      = [int]($g.Count - $delivered - $failed)
-                Deferred     = [int]@($g.Group | Where-Object { $_.Deferred }).Count
-                DeliveryRate = Get-DeliveryRate -Delivered $delivered -Failed $failed
+                Messages     = [int]$s.Messages
+                Delivered    = [int]$s.Delivered
+                Partial      = [int]$s.Partial
+                Failed       = [int]$s.Failed
+                Pending      = [int]$s.Pending
+                Deferred     = [int]$s.Deferred
+                Recipients   = [int]$s.Recipients
+                DeliveryRate = $s.DeliveryRate
             }
         }
 
