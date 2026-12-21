@@ -86,13 +86,16 @@ function Connect-ExchangeRemote {
         $script:ExchangeRemoteModule = $null
         $script:ExchangeRemoteModuleError = $null
         # One folder per process and connection: a second GUI instance connected to
-        # another server must not overwrite the module the first one uses.
+        # another server must not overwrite the module the first one uses. PID and
+        # process start time in the name let a later start tell leftovers of a dead
+        # process from folders of a live one (Remove-StaleExchangeRemoteModules).
         $modPath = Join-Path ([System.IO.Path]::GetTempPath()) (
-            'ExchangeRetryRemote-{0}-{1}' -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 12))
+            'ExchangeRetryRemote-{0}-{1}-{2}' -f $PID, (Get-ProcessStartStamp -Id $PID),
+            [guid]::NewGuid().ToString('N').Substring(0, 12))
         try {
             $cmdNames = @(
                 'Get-ExchangeServer', 'Get-TransportService', 'Set-TransportService',
-                'Get-Queue', 'Get-Message', 'Retry-Queue', 'Suspend-Queue',
+                'Get-Queue', 'Get-Message', 'Retry-Queue', 'Suspend-Queue', 'Resume-Queue',
                 'Resume-Message', 'Suspend-Message', 'Remove-Message',
                 'Get-MessageTrackingLog', 'Get-SendConnector', 'Set-SendConnector',
                 'Get-ReceiveConnector', 'Set-ReceiveConnector', 'Get-TransportConfig',
@@ -124,21 +127,25 @@ function Open-ExchangeRemoteModule {
         for background jobs, lists transport servers, then closes its own session
         (the job runspace is disposed right after, so a session handed to the UI
         would be dead). Throws with the reason when the module was not exported:
-        without it no background job has Exchange cmdlets.
+        without it no background job has Exchange cmdlets. With -AllowMissingModule
+        (the machine has the Exchange snap-in, which jobs load instead) a failed
+        export comes back as ModuleWarning and the connect goes on.
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$Server
+        [Parameter(Mandatory)][string]$Server,
+        [switch]$AllowMissingModule
     )
 
     $session = Connect-ExchangeRemote -Server $Server
     try {
         $module = Get-ExchangeRemoteModule
-        if (-not $module.Path) { throw $module.Error }
+        if (-not $module.Path -and -not $AllowMissingModule) { throw $module.Error }
         $transportServers = @()
         try { $transportServers = @(Get-ExchangeTransportServers) } catch {}
         [PSCustomObject]@{
             ModulePath       = $module.Path
+            ModuleWarning    = if ($module.Path) { $null } else { $module.Error }
             TransportServers = $transportServers
         }
     }
@@ -147,27 +154,103 @@ function Open-ExchangeRemoteModule {
     }
 }
 
+function Get-ProcessStartStamp {
+    <#
+    .SYNOPSIS
+        Start time of a process as yyyyMMddHHmmss (UTC), or $null when the process
+        does not exist or its start time cannot be read.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][int]$Id)
+
+    try { (Get-Process -Id $Id -ErrorAction Stop).StartTime.ToUniversalTime().ToString('yyyyMMddHHmmss') }
+    catch { $null }
+}
+
 function Remove-ExchangeRemoteModule {
     <#
     .SYNOPSIS
         Delete a module folder made by Connect-ExchangeRemote. Refuses any path that
-        is not an ExchangeRetryRemote-* folder directly in %TEMP%.
+        is not an ExchangeRetryRemote-* folder directly in %TEMP% (also when TEMP is
+        a drive root), and refuses a folder that is a link: removing a junction or
+        symlink recursively could delete what it points to.
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$Path
+        [Parameter(Mandatory)][string]$Path,
+        # Only tests pass another root
+        [string]$TempRoot = [System.IO.Path]::GetTempPath()
     )
 
-    $temp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\', '/')
+    $withSep = {
+        param([string]$p)
+        $f = [System.IO.Path]::GetFullPath($p)
+        if ($f.EndsWith('\') -or $f.EndsWith('/')) { $f } else { $f + [System.IO.Path]::DirectorySeparatorChar }
+    }
+    $temp = & $withSep $TempRoot
     $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
-    $parent = [System.IO.Path]::GetDirectoryName($full)
+    $parentDir = [System.IO.Path]::GetDirectoryName($full)
+    $parent = if ($parentDir) { & $withSep $parentDir } else { '' }
     $leaf = [System.IO.Path]::GetFileName($full)
     if ($parent -ne $temp -or $leaf -notlike 'ExchangeRetryRemote-*') {
         throw "Refusing to remove '$Path': not an ExchangeRetry module folder in $temp"
     }
-    if (Test-Path -LiteralPath $full) {
-        try { Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop }
-        catch { throw "Failed to remove Exchange module folder '$full': $_" }
+    $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to remove '$full': it is a link (reparse point), not a module folder"
+    }
+    try { Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop }
+    catch { throw "Failed to remove Exchange module folder '$full': $_" }
+}
+
+function Remove-StaleExchangeRemoteModules {
+    <#
+    .SYNOPSIS
+        Delete module folders left in %TEMP% by ExchangeRetry processes that are
+        gone (crashed, or closed while Connect was still running). A folder is
+        kept when its process still runs or that cannot be ruled out: same PID
+        alive and the start time matches, is unreadable, or the folder name has
+        no start time (format before 0.7.6). -IncludeCurrentProcess also removes
+        this process's own folders; use it only when no job can still need them.
+        Returns Removed (folder names) and Failed (messages).
+    #>
+    [CmdletBinding()]
+    param(
+        [switch]$IncludeCurrentProcess,
+        [string]$TempRoot = [System.IO.Path]::GetTempPath()
+    )
+
+    $removed = [System.Collections.Generic.List[string]]::new()
+    $failed  = [System.Collections.Generic.List[string]]::new()
+    $myStamp = Get-ProcessStartStamp -Id $PID
+
+    $dirs = @(Get-ChildItem -LiteralPath $TempRoot -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'ExchangeRetryRemote-*' })
+    foreach ($dir in $dirs) {
+        if ($dir.Name -notmatch '^ExchangeRetryRemote-(\d+)-(?:(\d{14})-)?[0-9a-f]{12}$') { continue }
+        $ownerPid = [int]$Matches[1]
+        $stamp = $Matches[2]
+
+        if ($ownerPid -eq $PID -and $stamp -and $stamp -eq $myStamp) {
+            if (-not $IncludeCurrentProcess) { continue }
+        }
+        elseif (Get-Process -Id $ownerPid -ErrorAction SilentlyContinue) {
+            $liveStamp = Get-ProcessStartStamp -Id $ownerPid
+            if (-not $stamp -or -not $liveStamp -or $liveStamp -eq $stamp) { continue }
+            # Same PID, other start time: the PID was reused, the owner is gone
+        }
+
+        try {
+            Remove-ExchangeRemoteModule -Path $dir.FullName -TempRoot $TempRoot
+            $removed.Add($dir.Name)
+        }
+        catch { $failed.Add("$_") }
+    }
+
+    [PSCustomObject]@{
+        Removed = $removed.ToArray()
+        Failed  = $failed.ToArray()
     }
 }
 
@@ -467,6 +550,12 @@ function Get-QueueMessages {
 }
 
 function Invoke-QueueRetry {
+    <#
+    .SYNOPSIS
+        Retry-Queue with a result object. Retry-Queue on a Suspended queue succeeds
+        without doing anything, so that case is reported as Skipped (Success =
+        $false) with the hint to resume the queue instead.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -474,10 +563,20 @@ function Invoke-QueueRetry {
     )
 
     try {
+        $queue = Get-Queue -Identity $QueueIdentity -ErrorAction Stop | Select-Object -First 1
+        if ("$($queue.Status)" -eq 'Suspended') {
+            return [PSCustomObject]@{
+                Queue   = $QueueIdentity
+                Success = $false
+                Skipped = $true
+                Error   = "queue '$QueueIdentity' is Suspended; Retry Queue does not resume it, use Resume Queue"
+            }
+        }
         Retry-Queue -Identity $QueueIdentity -Confirm:$false -ErrorAction Stop
         return [PSCustomObject]@{
             Queue   = $QueueIdentity
             Success = $true
+            Skipped = $false
             Error   = $null
         }
     }
@@ -485,8 +584,41 @@ function Invoke-QueueRetry {
         return [PSCustomObject]@{
             Queue   = $QueueIdentity
             Success = $false
+            Skipped = $false
             Error   = $_.Exception.Message
         }
+    }
+}
+
+function Invoke-QueueSuspend {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$QueueIdentity
+    )
+
+    try {
+        Suspend-Queue -Identity $QueueIdentity -Confirm:$false -ErrorAction Stop
+        [PSCustomObject]@{ Queue = $QueueIdentity; Success = $true; Skipped = $false; Error = $null }
+    }
+    catch {
+        [PSCustomObject]@{ Queue = $QueueIdentity; Success = $false; Skipped = $false; Error = $_.Exception.Message }
+    }
+}
+
+function Invoke-QueueResume {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$QueueIdentity
+    )
+
+    try {
+        Resume-Queue -Identity $QueueIdentity -Confirm:$false -ErrorAction Stop
+        [PSCustomObject]@{ Queue = $QueueIdentity; Success = $true; Skipped = $false; Error = $null }
+    }
+    catch {
+        [PSCustomObject]@{ Queue = $QueueIdentity; Success = $false; Skipped = $false; Error = $_.Exception.Message }
     }
 }
 
@@ -670,6 +802,213 @@ function Trace-ExchangeMessage {
     }
 
     return $logs
+}
+
+function Resolve-TrackingEnd {
+    <#
+    .SYNOPSIS
+        End of a tracking search: the value the user picked, or now when the user
+        did not touch the End field (it would otherwise stay at the time the form
+        was opened and hide all newer mail).
+    #>
+    [CmdletBinding()]
+    param(
+        [datetime]$End,
+        [bool]$UserSet,
+        [datetime]$Now = (Get-Date)
+    )
+
+    if ($UserSet) { $End } else { $Now }
+}
+
+function Split-RecipientList {
+    # Recipients come as an array (Get-MessageTrackingLog) or as one '; '-joined
+    # string (Trace-ExchangeMessage output)
+    param($Value)
+    if ($null -eq $Value) { return @() }
+    $items = if ($Value -is [string]) { $Value -split ';' } else { @($Value) }
+    @($items | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+}
+
+function Get-RecipientStatusText {
+    <#
+    .SYNOPSIS
+        Readable text of a RecipientStatus value (array per recipient, or text).
+        The status itself contains ';', so it is never split. From the
+        '[{LED=550 5.1.10 ...};{MSG=};...]' form only the LED part is kept.
+    #>
+    param($Value)
+    $parts = foreach ($v in @($Value)) {
+        $s = "$v".Trim()
+        if (-not $s) { continue }
+        if ($s -match '\{LED=([^}]*)\}' -and $Matches[1]) { $Matches[1].Trim() } else { $s }
+    }
+    @($parts) -join ' / '
+}
+
+function Get-MessageSummary {
+    <#
+    .SYNOPSIS
+        Fold message tracking events into one object per message.
+    .DESCRIPTION
+        A message is a MessageId with a RECEIVE event in the data: it was accepted
+        by transport inside the window. NDRs that Exchange generates (DSN event,
+        no RECEIVE) and events of messages accepted before the window are not
+        messages here; NDRs are counted by Get-DeliveryStats separately.
+        Per recipient: FAIL -> Failed (wins), DELIVER or SEND -> Delivered,
+        otherwise Pending. Message Status: Failed if any recipient failed,
+        Delivered if any was delivered, else Pending. Size counts once.
+    #>
+    [CmdletBinding()]
+    param(
+        [array]$TrackingData = @()
+    )
+
+    $groups = [ordered]@{}
+    foreach ($e in $TrackingData) {
+        if ($null -eq $e) { continue }
+        $key = "$($e.MessageId)"
+        if (-not $key) { $key = "internal:$($e.InternalMessageId)" }
+        if (-not $groups.Contains($key)) { $groups[$key] = [System.Collections.Generic.List[object]]::new() }
+        $groups[$key].Add($e)
+    }
+
+    foreach ($key in $groups.Keys) {
+        $events = @($groups[$key] | Sort-Object { [datetime]$_.Timestamp })
+        $receives = @($events | Where-Object { "$($_.EventId)" -eq 'RECEIVE' })
+        if ($receives.Count -eq 0) { continue }
+
+        $state = [ordered]@{}
+        $deferred = $false
+        $deferredTo = [ordered]@{}
+        foreach ($r in $receives) {
+            foreach ($addr in (Split-RecipientList $r.Recipients)) {
+                $k = $addr.ToLowerInvariant()
+                if (-not $state.Contains($k)) { $state[$k] = 'Pending' }
+            }
+        }
+        foreach ($e in $events) {
+            $eid = "$($e.EventId)"
+            if ($eid -notin @('DELIVER', 'SEND', 'FAIL', 'DEFER')) { continue }
+            foreach ($addr in (Split-RecipientList $e.Recipients)) {
+                $k = $addr.ToLowerInvariant()
+                switch ($eid) {
+                    'FAIL'  { $state[$k] = 'Failed' }
+                    'DEFER' { $deferred = $true; $deferredTo[$k] = $true; if (-not $state.Contains($k)) { $state[$k] = 'Pending' } }
+                    default { if ($state[$k] -ne 'Failed') { $state[$k] = 'Delivered' } }
+                }
+            }
+        }
+
+        $values = @($state.Values)
+        $status = if ($values -contains 'Failed') { 'Failed' }
+                  elseif ($values -contains 'Delivered') { 'Delivered' }
+                  else { 'Pending' }
+        $bytes = ($receives | ForEach-Object { [long]("0$($_.TotalBytes)" -replace '[^0-9]', '') } |
+                  Measure-Object -Maximum).Maximum
+
+        [PSCustomObject]@{
+            MessageId       = $key
+            Sender          = "$($receives[0].Sender)"
+            Received        = [datetime]$receives[0].Timestamp
+            TotalBytes      = [long]$bytes
+            Status          = $status
+            Deferred        = $deferred
+            DeferredTo      = @($deferredTo.Keys)
+            Recipients      = @($state.Keys)
+            RecipientStatus = $state
+        }
+    }
+}
+
+function Get-DeliveryRate {
+    <#
+    .SYNOPSIS
+        Delivery rate in percent over finished messages: delivered / (delivered +
+        failed), one decimal. $null when nothing has finished yet.
+    #>
+    [CmdletBinding()]
+    param([int]$Delivered, [int]$Failed)
+
+    $done = $Delivered + $Failed
+    if ($done -le 0) { return $null }
+    [math]::Round($Delivered / $done * 100, 1)
+}
+
+function Get-DeliveryStats {
+    <#
+    .SYNOPSIS
+        Message-level delivery figures from tracking events: the single formula
+        for the Dashboard, the Summary report, alerts and the CLI.
+    #>
+    [CmdletBinding()]
+    param(
+        [array]$TrackingData = @()
+    )
+
+    $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+    $delivered = @($messages | Where-Object { $_.Status -eq 'Delivered' }).Count
+    $failed    = @($messages | Where-Object { $_.Status -eq 'Failed' }).Count
+    $ndr = @($TrackingData | Where-Object { $_ -and "$($_.EventId)" -eq 'DSN' } |
+        ForEach-Object { "$($_.MessageId)" } | Sort-Object -Unique).Count
+
+    @{
+        Messages     = $messages.Count
+        Delivered    = $delivered
+        Failed       = $failed
+        Pending      = $messages.Count - $delivered - $failed
+        Deferred     = @($messages | Where-Object { $_.Deferred }).Count
+        NDR          = $ndr
+        DeliveryRate = Get-DeliveryRate -Delivered $delivered -Failed $failed
+    }
+}
+
+function Format-DeliveryRate {
+    <#
+    .SYNOPSIS
+        One-line delivery rate text, identical wherever it is shown.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Stats)
+
+    $done = [int]$Stats.Delivered + [int]$Stats.Failed
+    if ($null -eq $Stats.DeliveryRate) {
+        return "N/A (no finished messages, $([int]$Stats.Pending) pending)"
+    }
+    $rate = ([double]$Stats.DeliveryRate).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
+    "$rate% ($([int]$Stats.Delivered) of $done finished messages delivered, $([int]$Stats.Pending) pending)"
+}
+
+function Format-FailureLine {
+    <#
+    .SYNOPSIS
+        One report line for a FAIL/DEFER event. The reason is in RecipientStatus
+        (e.g. '550 5.1.10 RESOLVER.ADR.RecipientNotFound'); SourceContext is
+        mostly empty for these events.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$TrackingEvent)
+
+    $reason = Get-RecipientStatusText $TrackingEvent.RecipientStatus
+    if (-not $reason) { $reason = "$($TrackingEvent.SourceContext)" }
+    if (-not $reason) { $reason = '(no reason logged)' }
+    "$($TrackingEvent.Timestamp) | $($TrackingEvent.EventId) | $($TrackingEvent.Sender) -> $((Split-RecipientList $TrackingEvent.Recipients) -join ';') | $reason"
+}
+
+function Get-DsnEventDetail {
+    <#
+    .SYNOPSIS
+        Detail lines worth printing under a DSN tracking event: its subject and,
+        when logged, the recipient status. Empty values give no line.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$TrackingEvent)
+
+    $subject = "$($TrackingEvent.MessageSubject)"
+    if (-not $subject -and $TrackingEvent.PSObject.Properties['Subject']) { $subject = "$($TrackingEvent.Subject)" }
+    if ($subject) { "Subject: $subject" }
+    $status = Get-RecipientStatusText $TrackingEvent.RecipientStatus
+    if ($status) { "Status: $status" }
 }
 
 function Trace-CrossServerMessage {
@@ -1581,15 +1920,16 @@ function Get-TransportReportData {
                 [void]$sb.AppendLine("  $($ec.Name): $($ec.Count)")
             }
 
-            $delivered = ($eventCounts | Where-Object { $_.Name -eq 'DELIVER' }).Count
-            $sent      = ($eventCounts | Where-Object { $_.Name -eq 'SEND' }).Count
-            $received  = ($eventCounts | Where-Object { $_.Name -eq 'RECEIVE' }).Count
-            $failed    = ($eventCounts | Where-Object { $_.Name -eq 'FAIL' }).Count
-            $total = $delivered + $sent + $failed
-            $deliveryRate = if ($total -gt 0) { [math]::Round(($delivered + $sent) / $total * 100, 1) } else { 'N/A' }
-
+            $ds = Get-DeliveryStats -TrackingData $allLogs.ToArray()
             [void]$sb.AppendLine('')
-            [void]$sb.AppendLine("Delivery Rate: $deliveryRate%")
+            [void]$sb.AppendLine('Messages:')
+            [void]$sb.AppendLine("  Accepted  : $($ds.Messages)")
+            [void]$sb.AppendLine("  Delivered : $($ds.Delivered)")
+            [void]$sb.AppendLine("  Failed    : $($ds.Failed)")
+            [void]$sb.AppendLine("  Pending   : $($ds.Pending)")
+            [void]$sb.AppendLine("  Deferred  : $($ds.Deferred)")
+            [void]$sb.AppendLine("  NDR sent  : $($ds.NDR)")
+            [void]$sb.AppendLine("Delivery Rate: $(Format-DeliveryRate -Stats $ds)")
 
             # By server breakdown
             $byServer = $allLogs | Group-Object ServerHostname
@@ -1621,7 +1961,7 @@ function Get-TransportReportData {
             [void]$sb.AppendLine('')
             [void]$sb.AppendLine('Recent Failures/Defers (last 20):')
             foreach ($f in $recentFails) {
-                [void]$sb.AppendLine("  $($f.Timestamp) | $($f.EventId) | $($f.Sender) -> $(($f.Recipients -join ';')) | $($f.SourceContext)")
+                [void]$sb.AppendLine("  $(Format-FailureLine -TrackingEvent $f)")
             }
         }
         catch {
@@ -1725,8 +2065,12 @@ function Get-DashboardData {
     # -- Queue Summary --
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('QUEUE OVERVIEW')
+    # Returned with the text so alerts are built from this read, not from a cache
+    $queueData = @()
+    $queueError = $null
     try {
         $queues = @(Get-ExchangeQueues -Server $Server -ErrorAction SilentlyContinue)
+        $queueData = $queues
 
         $totalMessages = ($queues | Measure-Object -Property MessageCount -Sum).Sum
         [void]$sb.AppendLine("  Total Queues   : $($queues.Count)")
@@ -1749,6 +2093,7 @@ function Get-DashboardData {
         }
     }
     catch {
+        $queueError = "$_"
         [void]$sb.AppendLine("  ERROR: $_")
     }
 
@@ -1762,7 +2107,7 @@ function Get-DashboardData {
             $targets = @($Server | Where-Object { $_ })
             if ($targets.Count -eq 0) { $targets = @($null) }
 
-            $counts = @{}
+            $events = [System.Collections.Generic.List[object]]::new()
             foreach ($srv in $targets) {
                 $baseParams = @{
                     Start       = $since
@@ -1771,42 +2116,24 @@ function Get-DashboardData {
                 }
                 if ($srv) { $baseParams['Server'] = $srv }
                 try {
-                    foreach ($entry in (Get-MessageTrackingLog @baseParams)) {
-                        $eid = $entry.EventId
-                        if ($counts.ContainsKey($eid)) { $counts[$eid]++ } else { $counts[$eid] = 1 }
-                    }
+                    foreach ($entry in (Get-MessageTrackingLog @baseParams)) { $events.Add($entry) }
                 }
                 catch {
                     [void]$sb.AppendLine("  ($srv ERROR: $_)")
                 }
             }
 
-            $received  = if ($counts['RECEIVE'])  { $counts['RECEIVE'] }  else { 0 }
-            $delivered = if ($counts['DELIVER'])   { $counts['DELIVER'] }  else { 0 }
-            $sent      = if ($counts['SEND'])      { $counts['SEND'] }     else { 0 }
-            $failed    = if ($counts['FAIL'])       { $counts['FAIL'] }    else { 0 }
-            $deferred  = if ($counts['DEFER'])      { $counts['DEFER'] }   else { 0 }
-            $dsn       = if ($counts['DSN'])        { $counts['DSN'] }     else { 0 }
+            # Counted per message, not per event (N6)
+            $ds = Get-DeliveryStats -TrackingData $events.ToArray()
+            [void]$sb.AppendLine("  Messages  : $($ds.Messages)")
+            [void]$sb.AppendLine("  Delivered : $($ds.Delivered)")
+            [void]$sb.AppendLine("  Failed    : $($ds.Failed)")
+            [void]$sb.AppendLine("  Pending   : $($ds.Pending)")
+            [void]$sb.AppendLine("  Deferred  : $($ds.Deferred)")
+            [void]$sb.AppendLine("  NDR sent  : $($ds.NDR)")
+            [void]$sb.AppendLine("  Delivery Rate : $(Format-DeliveryRate -Stats $ds)")
 
-            $total = $delivered + $sent + $failed
-            $rate = if ($total -gt 0) { [math]::Round(($delivered + $sent) / $total * 100, 1) } else { 'N/A' }
-
-            [void]$sb.AppendLine("  Received  : $received")
-            [void]$sb.AppendLine("  Delivered : $delivered")
-            [void]$sb.AppendLine("  Sent      : $sent")
-            [void]$sb.AppendLine("  Failed    : $failed")
-            [void]$sb.AppendLine("  Deferred  : $deferred")
-            [void]$sb.AppendLine("  DSN       : $dsn")
-            [void]$sb.AppendLine("  Delivery Rate : $rate%")
-
-            return @{
-                Received  = $received
-                Delivered = $delivered
-                Sent      = $sent
-                Failed    = $failed
-                Deferred  = $deferred
-                DSN       = $dsn
-            }
+            return $ds
         }
         catch {
             [void]$sb.AppendLine("  ERROR: $_")
@@ -1850,6 +2177,8 @@ function Get-DashboardData {
     return [PSCustomObject]@{
         Text          = $sb.ToString()
         DeliveryStats = $stats24
+        QueueData     = $queueData
+        QueueError    = $queueError
     }
 }
 

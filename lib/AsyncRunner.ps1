@@ -52,7 +52,18 @@ if ($ExchangeRetrySnapin) {
     catch { Write-Error ("Exchange snap-in load failed ($ExchangeRetrySnapin): $_") }
 }
 elseif ($ExchangeRetryRemoteModule) {
-    try { Import-Module -Name $ExchangeRetryRemoteModule -DisableNameChecking -ErrorAction Stop }
+    # Import the module file, not the folder: Import-Module -Name treats a folder
+    # path as a wildcard pattern, so a TEMP path with [ ] would never resolve
+    try {
+        $ExchangeRetryModLeaf = Split-Path -Path $ExchangeRetryRemoteModule -Leaf
+        $ExchangeRetryModFile = $null
+        foreach ($ExchangeRetryExt in '.psd1', '.psm1') {
+            $ExchangeRetryCandidate = Join-Path $ExchangeRetryRemoteModule ($ExchangeRetryModLeaf + $ExchangeRetryExt)
+            if (Test-Path -LiteralPath $ExchangeRetryCandidate -PathType Leaf) { $ExchangeRetryModFile = $ExchangeRetryCandidate; break }
+        }
+        if (-not $ExchangeRetryModFile) { throw "no $ExchangeRetryModLeaf.psd1 or .psm1 in the folder" }
+        Import-Module -Name $ExchangeRetryModFile -DisableNameChecking -ErrorAction Stop
+    }
     catch { Write-Error ("Exchange remoting module import failed ($ExchangeRetryRemoteModule): $_") }
 }
 '@
@@ -129,6 +140,10 @@ function Start-AsyncJob {
         [hashtable]$Parameters = @{},
         [scriptblock]$OnComplete,
         [scriptblock]$OnError,
+        # Values the callbacks need from the caller. Callbacks run later from the
+        # poller timer, when the caller's local variables are gone, so they get
+        # this hashtable as their second argument: param($result, $state)
+        [hashtable]$State = @{},
         # Untyped: the WinForms type does not resolve where tests run without it
         $Form
     )
@@ -174,10 +189,12 @@ function Start-AsyncJob {
         Runspace    = $runspace
         OnComplete  = $OnComplete
         OnError     = $OnError
+        State       = $State
         Form        = $Form
         Result      = $null
         Error       = $null
         InitError   = $initFailure
+        CallbackError = $null
     }
 
     $script:AsyncJobs.Add($job)
@@ -192,6 +209,33 @@ function Start-AsyncJob {
     }
 
     return $job
+}
+
+function Invoke-AsyncCallback {
+    <#
+    .SYNOPSIS
+        Run a job callback as & $Callback $Argument $Job.State. An exception in
+        the callback is kept on the job and written to the job console instead of
+        being dropped: a silent failure here leaves stale data on screen.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$Job,
+        [Parameter(Mandatory)][scriptblock]$Callback,
+        $Argument
+    )
+
+    $state = if ($Job.State) { $Job.State } else { @{} }
+    try {
+        & $Callback $Argument $state
+    } catch {
+        $Job.CallbackError = "$_ (line $($_.InvocationInfo.ScriptLineNumber))"
+        if ($script:JobConsole) {
+            $ts = (Get-Date).ToString('HH:mm:ss')
+            $script:JobConsole.AppendText("[$ts] ERROR  #$($Job.Id) $($Job.Name) callback: $($Job.CallbackError)`r`n")
+            $script:JobConsole.ScrollToCaret()
+        }
+    }
 }
 
 function Update-AsyncJobs {
@@ -230,9 +274,7 @@ function Update-AsyncJobs {
                         $script:JobConsole.ScrollToCaret()
                     }
 
-                    if ($job.OnError) {
-                        try { & $job.OnError $job.Error } catch {}
-                    }
+                    if ($job.OnError) { Invoke-AsyncCallback -Job $job -Callback $job.OnError -Argument $job.Error }
                 } else {
                     # Non-terminating errors with a usable result: complete, but surface a warning
                     $job.Status = 'Completed'
@@ -252,9 +294,7 @@ function Update-AsyncJobs {
                         $script:JobConsole.ScrollToCaret()
                     }
 
-                    if ($job.OnComplete) {
-                        try { & $job.OnComplete $result } catch {}
-                    }
+                    if ($job.OnComplete) { Invoke-AsyncCallback -Job $job -Callback $job.OnComplete -Argument $result }
                 }
             }
             catch {
@@ -270,9 +310,7 @@ function Update-AsyncJobs {
                     $script:JobConsole.ScrollToCaret()
                 }
 
-                if ($job.OnError) {
-                    try { & $job.OnError $job.Error } catch {}
-                }
+                if ($job.OnError) { Invoke-AsyncCallback -Job $job -Callback $job.OnError -Argument $job.Error }
             }
             finally {
                 # Cleanup runspace and release references so completed jobs do not hold memory

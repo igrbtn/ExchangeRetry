@@ -337,13 +337,21 @@ function Clear-OperatorLog {
 #region Alert Thresholds
 
 function Test-TransportAlerts {
+    <#
+    .SYNOPSIS
+        Alerts from one read of queues and delivery figures. When the queue read
+        failed (QueueError) there is no queue data to judge: that is an alert of
+        its own, and no queue alert is built from older data.
+    #>
     [CmdletBinding()]
     param(
         [Parameter()]
         [array]$QueueData = @(),
 
         [Parameter()]
-        [hashtable]$DeliveryStats = @{}
+        [hashtable]$DeliveryStats = @{},
+
+        [string]$QueueError
     )
 
     $alerts = [System.Collections.ArrayList]::new()
@@ -354,15 +362,23 @@ function Test-TransportAlerts {
         $maxQueueDepth  = if ($thresholds.MaxQueueDepth)   { $thresholds.MaxQueueDepth }   else { 100 }
         $minDeliveryRate = if ($thresholds.MinDeliveryRate) { $thresholds.MinDeliveryRate } else { 95 }
 
-        # Check queue depths
+        if ($QueueError) {
+            [void]$alerts.Add(@{
+                Level     = 'Critical'
+                Message   = "Queue data unavailable: $QueueError"
+                Timestamp = Get-Date
+            })
+            $QueueData = @()
+        }
+
         foreach ($queue in $QueueData) {
+            $identity = if ($queue.PSObject.Properties['Identity']) { $queue.Identity } else { 'Unknown' }
             $depth = 0
             if ($queue.PSObject.Properties['MessageCount']) {
                 $depth = [int]$queue.MessageCount
             }
 
             if ($depth -gt $maxQueueDepth) {
-                $identity = if ($queue.PSObject.Properties['Identity']) { $queue.Identity } else { 'Unknown' }
                 [void]$alerts.Add(@{
                     Level     = 'Warning'
                     Message   = "Queue '$identity' depth ($depth) exceeds threshold ($maxQueueDepth)"
@@ -370,54 +386,38 @@ function Test-TransportAlerts {
                 })
             }
 
-            # Check for Retry delivery type
-            $deliveryType = ''
-            if ($queue.PSObject.Properties['DeliveryType']) {
-                $deliveryType = [string]$queue.DeliveryType
-            }
-            if ($queue.PSObject.Properties['NextHopDomain']) {
-                $nhd = [string]$queue.NextHopDomain
-            }
             $status = ''
             if ($queue.PSObject.Properties['Status']) {
                 $status = [string]$queue.Status
             }
 
-            if ($deliveryType -match 'Retry' -or $status -match 'Retry') {
-                $identity = if ($queue.PSObject.Properties['Identity']) { $queue.Identity } else { 'Unknown' }
+            # A Suspended queue is not retrying: it waits for an operator (N8)
+            if ($status -eq 'Suspended') {
+                [void]$alerts.Add(@{
+                    Level     = 'Warning'
+                    Message   = "Queue '$identity' is Suspended ($depth msg), resume it to deliver"
+                    Timestamp = Get-Date
+                })
+            }
+            elseif ($status -eq 'Retry') {
                 [void]$alerts.Add(@{
                     Level     = 'Warning'
                     Message   = "Retry queue detected: '$identity'"
                     Timestamp = Get-Date
                 })
             }
-
-            # Check for Suspended status
-            if ($status -eq 'Suspended') {
-                $identity = if ($queue.PSObject.Properties['Identity']) { $queue.Identity } else { 'Unknown' }
-                [void]$alerts.Add(@{
-                    Level     = 'Info'
-                    Message   = "Queue '$identity' is in Suspended status"
-                    Timestamp = Get-Date
-                })
-            }
         }
 
-        # Check delivery rate (same formula as the Dashboard: (delivered+sent)/(delivered+sent+failed))
+        # Same per-message formula as the Dashboard, Summary report and CLI
         $delivered = if ($DeliveryStats.ContainsKey('Delivered')) { [int]$DeliveryStats.Delivered } else { 0 }
-        $sent      = if ($DeliveryStats.ContainsKey('Sent'))      { [int]$DeliveryStats.Sent }      else { 0 }
         $failed    = if ($DeliveryStats.ContainsKey('Failed'))    { [int]$DeliveryStats.Failed }    else { 0 }
-        $total = $delivered + $sent + $failed
-
-        if ($total -gt 0) {
-            $rate = [math]::Round((($delivered + $sent) / $total) * 100, 2)
-            if ($rate -lt $minDeliveryRate) {
-                [void]$alerts.Add(@{
-                    Level     = 'Critical'
-                    Message   = "Delivery rate ($rate%) is below threshold ($minDeliveryRate%)"
-                    Timestamp = Get-Date
-                })
-            }
+        $rate = Get-DeliveryRate -Delivered $delivered -Failed $failed
+        if ($null -ne $rate -and $rate -lt $minDeliveryRate) {
+            [void]$alerts.Add(@{
+                Level     = 'Critical'
+                Message   = "Delivery rate ($rate%) is below threshold ($minDeliveryRate%)"
+                Timestamp = Get-Date
+            })
         }
     }
     catch {
@@ -458,12 +458,16 @@ function Format-AlertText {
         [void]$lines.Add("$indicator $ts - $($alert.Level): $($alert.Message)")
     }
 
-    return ($lines -join "`n")
+    # CRLF: a WinForms TextBox shows a bare LF as nothing (N14)
+    return ($lines -join "`r`n")
 }
 
 #endregion
 
 #region Statistics
+
+# Sender, Recipient, Domain and Hour statistics count messages (Get-MessageSummary
+# in lib/Core.ps1), not tracking events: one message leaves 4-6 events (N4).
 
 function Get-SenderStatistics {
     [CmdletBinding()]
@@ -473,39 +477,22 @@ function Get-SenderStatistics {
     )
 
     try {
-        if ($TrackingData.Count -eq 0) { return @() }
+        $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+        if ($messages.Count -eq 0) { return @() }
 
-        $groups = $TrackingData | Where-Object {
-            $_.PSObject.Properties['Sender'] -and $_.Sender
-        } | Group-Object -Property Sender
-
-        $results = foreach ($g in $groups) {
-            $totalBytes = 0
-            $lastSeen = [datetime]::MinValue
-
-            foreach ($entry in $g.Group) {
-                if ($entry.PSObject.Properties['TotalBytes']) {
-                    $totalBytes += [long]$entry.TotalBytes
-                }
-                elseif ($entry.PSObject.Properties['MessageSize']) {
-                    $totalBytes += [long]$entry.MessageSize
-                }
-
-                if ($entry.PSObject.Properties['Timestamp']) {
-                    $ts = [datetime]$entry.Timestamp
-                    if ($ts -gt $lastSeen) { $lastSeen = $ts }
-                }
-            }
-
+        $results = foreach ($g in ($messages | Group-Object -Property { if ($_.Sender) { $_.Sender } else { '<>' } })) {
             [PSCustomObject]@{
-                Sender       = $g.Name
-                MessageCount = $g.Count
-                TotalMB      = [math]::Round($totalBytes / 1MB, 2)
-                LastSeen     = if ($lastSeen -eq [datetime]::MinValue) { $null } else { $lastSeen }
+                Sender    = $g.Name
+                Messages  = [int]$g.Count
+                Delivered = [int]@($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
+                Failed    = [int]@($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
+                Pending   = [int]@($g.Group | Where-Object { $_.Status -eq 'Pending' }).Count
+                TotalMB   = [math]::Round([double](($g.Group | Measure-Object -Property TotalBytes -Sum).Sum) / 1MB, 2)
+                LastSeen  = ($g.Group | Sort-Object -Property Received -Descending | Select-Object -First 1).Received
             }
         }
 
-        return @($results | Sort-Object -Property MessageCount -Descending)
+        return @($results | Sort-Object -Property Messages -Descending)
     }
     catch {
         Write-Verbose "Get-SenderStatistics error: $_"
@@ -521,45 +508,32 @@ function Get-RecipientStatistics {
     )
 
     try {
-        if ($TrackingData.Count -eq 0) { return @() }
-
-        # Flatten recipients (Recipients field may be an array or semicolon-separated string)
-        $expanded = foreach ($entry in $TrackingData) {
-            if (-not $entry.PSObject.Properties['Recipients']) { continue }
-            $recips = $entry.Recipients
-            if ($recips -is [string]) {
-                $recips = $recips -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
-            }
-            foreach ($r in $recips) {
+        $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+        $pairs = foreach ($m in $messages) {
+            foreach ($r in $m.Recipients) {
                 [PSCustomObject]@{
-                    Recipient = $r
-                    TotalBytes = if ($entry.PSObject.Properties['TotalBytes']) { [long]$entry.TotalBytes }
-                                 elseif ($entry.PSObject.Properties['MessageSize']) { [long]$entry.MessageSize }
-                                 else { 0 }
-                    Timestamp  = if ($entry.PSObject.Properties['Timestamp']) { $entry.Timestamp } else { $null }
+                    Recipient  = $r
+                    Status     = $m.RecipientStatus[$r]
+                    TotalBytes = $m.TotalBytes
+                    Received   = $m.Received
                 }
             }
         }
+        if (-not $pairs) { return @() }
 
-        if (-not $expanded) { return @() }
-
-        $groups = @($expanded) | Group-Object -Property Recipient
-
-        $results = foreach ($g in $groups) {
-            $totalBytes = ($g.Group | Measure-Object -Property TotalBytes -Sum).Sum
-            $lastSeen = ($g.Group | Where-Object { $_.Timestamp } |
-                         Sort-Object -Property Timestamp -Descending |
-                         Select-Object -First 1).Timestamp
-
+        $results = foreach ($g in (@($pairs) | Group-Object -Property Recipient)) {
             [PSCustomObject]@{
-                Recipient    = $g.Name
-                MessageCount = $g.Count
-                TotalMB      = [math]::Round([long]$totalBytes / 1MB, 2)
-                LastSeen     = $lastSeen
+                Recipient = $g.Name
+                Messages  = [int]$g.Count
+                Delivered = [int]@($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
+                Failed    = [int]@($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
+                Pending   = [int]@($g.Group | Where-Object { $_.Status -eq 'Pending' }).Count
+                TotalMB   = [math]::Round([double](($g.Group | Measure-Object -Property TotalBytes -Sum).Sum) / 1MB, 2)
+                LastSeen  = ($g.Group | Sort-Object -Property Received -Descending | Select-Object -First 1).Received
             }
         }
 
-        return @($results | Sort-Object -Property MessageCount -Descending)
+        return @($results | Sort-Object -Property Messages -Descending)
     }
     catch {
         Write-Verbose "Get-RecipientStatistics error: $_"
@@ -568,6 +542,12 @@ function Get-RecipientStatistics {
 }
 
 function Get-DomainStatistics {
+    <#
+    .SYNOPSIS
+        Per domain: messages sent from it (sender domain), messages to it (at
+        least one recipient there), and of those how many failed or were deferred
+        for a recipient in that domain. Each message counts once per column.
+    #>
     [CmdletBinding()]
     param(
         [Parameter()]
@@ -575,67 +555,55 @@ function Get-DomainStatistics {
     )
 
     try {
-        if ($TrackingData.Count -eq 0) { return @() }
+        $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+        if ($messages.Count -eq 0) { return @() }
 
         $domainData = @{}
+        $touch = {
+            param($d)
+            if (-not $domainData.ContainsKey($d)) {
+                $domainData[$d] = @{ Sent = 0; Received = 0; Failed = 0; Deferred = 0 }
+            }
+        }
 
-        foreach ($entry in $TrackingData) {
-            $eventId = ''
-            if ($entry.PSObject.Properties['EventId']) {
-                $eventId = [string]$entry.EventId
+        foreach ($m in $messages) {
+            if ($m.Sender -match '@(.+)$') {
+                $sd = $Matches[1].ToLowerInvariant()
+                & $touch $sd
+                $domainData[$sd].Sent++
             }
 
-            # Extract sender domain
-            if ($entry.PSObject.Properties['Sender'] -and $entry.Sender -match '@(.+)$') {
-                $domain = $Matches[1].ToLower()
-                if (-not $domainData.ContainsKey($domain)) {
-                    $domainData[$domain] = @{ Sent = 0; Received = 0; Failed = 0; Deferred = 0 }
-                }
-
-                switch ($eventId) {
-                    'SEND'    { $domainData[$domain].Sent++ }
-                    'FAIL'    { $domainData[$domain].Failed++ }
-                    'DEFER'   { $domainData[$domain].Deferred++ }
-                    default   { $domainData[$domain].Sent++ }
-                }
+            $toDomains = @{}
+            foreach ($r in $m.Recipients) {
+                if ($r -notmatch '@(.+)$') { continue }
+                $rd = $Matches[1].ToLowerInvariant()
+                if (-not $toDomains.ContainsKey($rd)) { $toDomains[$rd] = @() }
+                $toDomains[$rd] += $m.RecipientStatus[$r]
             }
-
-            # Extract recipient domains
-            if ($entry.PSObject.Properties['Recipients']) {
-                $recips = $entry.Recipients
-                if ($recips -is [string]) {
-                    $recips = $recips -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
-                }
-                foreach ($r in $recips) {
-                    if ($r -match '@(.+)$') {
-                        $domain = $Matches[1].ToLower()
-                        if (-not $domainData.ContainsKey($domain)) {
-                            $domainData[$domain] = @{ Sent = 0; Received = 0; Failed = 0; Deferred = 0 }
-                        }
-
-                        switch ($eventId) {
-                            'DELIVER'  { $domainData[$domain].Received++ }
-                            'RECEIVE'  { $domainData[$domain].Received++ }
-                            'FAIL'     { $domainData[$domain].Failed++ }
-                            'DEFER'    { $domainData[$domain].Deferred++ }
-                            default    { $domainData[$domain].Received++ }
-                        }
-                    }
-                }
+            # A defer counts only for the domains of the recipients it named
+            $deferDomains = @{}
+            foreach ($r in @($m.DeferredTo)) {
+                if ("$r" -match '@(.+)$') { $deferDomains[$Matches[1].ToLowerInvariant()] = $true }
+            }
+            foreach ($rd in $toDomains.Keys) {
+                & $touch $rd
+                $domainData[$rd].Received++
+                if ($toDomains[$rd] -contains 'Failed') { $domainData[$rd].Failed++ }
+                if ($deferDomains.ContainsKey($rd)) { $domainData[$rd].Deferred++ }
             }
         }
 
         $results = foreach ($kvp in $domainData.GetEnumerator()) {
             [PSCustomObject]@{
-                Domain        = $kvp.Key
-                SentCount     = $kvp.Value.Sent
-                ReceivedCount = $kvp.Value.Received
-                FailedCount   = $kvp.Value.Failed
-                DeferredCount = $kvp.Value.Deferred
+                Domain           = $kvp.Key
+                MessagesFrom     = [int]$kvp.Value.Sent
+                MessagesTo       = [int]$kvp.Value.Received
+                FailedTo         = [int]$kvp.Value.Failed
+                DeferredTo       = [int]$kvp.Value.Deferred
             }
         }
 
-        return @($results | Sort-Object -Property { $_.SentCount + $_.ReceivedCount } -Descending)
+        return @($results | Sort-Object -Property { $_.MessagesFrom + $_.MessagesTo } -Descending)
     }
     catch {
         Write-Verbose "Get-DomainStatistics error: $_"
@@ -644,6 +612,11 @@ function Get-DomainStatistics {
 }
 
 function Get-HourlyStatistics {
+    <#
+    .SYNOPSIS
+        Messages per hour of day in which transport accepted them, with their
+        outcome and the delivery rate of that hour.
+    #>
     [CmdletBinding()]
     param(
         [Parameter()]
@@ -651,51 +624,20 @@ function Get-HourlyStatistics {
     )
 
     try {
-        if ($TrackingData.Count -eq 0) { return @() }
+        $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+        if ($messages.Count -eq 0) { return @() }
 
-        $hourly = @{}
-
-        foreach ($entry in $TrackingData) {
-            if (-not $entry.PSObject.Properties['Timestamp']) { continue }
-
-            $hour = ([datetime]$entry.Timestamp).Hour
-
-            if (-not $hourly.ContainsKey($hour)) {
-                $hourly[$hour] = @{
-                    Received  = 0
-                    Delivered = 0
-                    Failed    = 0
-                    Deferred  = 0
-                }
-            }
-
-            $eventId = ''
-            if ($entry.PSObject.Properties['EventId']) {
-                $eventId = [string]$entry.EventId
-            }
-
-            switch ($eventId) {
-                'RECEIVE'  { $hourly[$hour].Received++ }
-                'DELIVER'  { $hourly[$hour].Delivered++ }
-                'FAIL'     { $hourly[$hour].Failed++ }
-                'DEFER'    { $hourly[$hour].Deferred++ }
-                'SEND'     { $hourly[$hour].Delivered++ }
-                default    { $hourly[$hour].Received++ }
-            }
-        }
-
-        $results = foreach ($h in ($hourly.Keys | Sort-Object)) {
-            $d = $hourly[$h]
-            $total = $d.Delivered + $d.Failed + $d.Deferred
-            $rate  = if ($total -gt 0) { [math]::Round(($d.Delivered / $total) * 100, 2) } else { 100.0 }
-
+        $results = foreach ($g in ($messages | Group-Object -Property { $_.Received.Hour } | Sort-Object { [int]$_.Name })) {
+            $delivered = @($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
+            $failed    = @($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
             [PSCustomObject]@{
-                Hour           = $h
-                ReceivedCount  = $d.Received
-                DeliveredCount = $d.Delivered
-                FailedCount    = $d.Failed
-                DeferredCount  = $d.Deferred
-                DeliveryRate   = $rate
+                Hour         = [int]$g.Name
+                Messages     = [int]$g.Count
+                Delivered    = [int]$delivered
+                Failed       = [int]$failed
+                Pending      = [int]($g.Count - $delivered - $failed)
+                Deferred     = [int]@($g.Group | Where-Object { $_.Deferred }).Count
+                DeliveryRate = Get-DeliveryRate -Delivered $delivered -Failed $failed
             }
         }
 
@@ -743,6 +685,63 @@ function Get-ConnectorStatistics {
         Write-Verbose "Get-ConnectorStatistics error: $_"
         return @()
     }
+}
+
+#endregion
+
+#region Grid data
+
+function ConvertTo-DataTable {
+    <#
+    .SYNOPSIS
+        DataTable for a DataGridView from objects. Columns whose values are all of
+        one numeric/date/bool type get that type, so sorting is not lexicographic.
+        Values are unwrapped from PSObject first: a wrapped int cannot be stored
+        in an Int32 column, which left By Hour empty (N5).
+    #>
+    [CmdletBinding()]
+    param([array]$Data)
+
+    if (-not $Data -or $Data.Count -eq 0) { return $null }
+
+    $dt = New-Object System.Data.DataTable
+    $props = @($Data[0].PSObject.Properties | ForEach-Object { $_.Name })
+    $sortableTypes = @([int],[long],[double],[decimal],[datetime],[bool],[int16],[byte],[uint32],[uint64],[single])
+
+    $valueOf = {
+        param($item, $name)
+        $v = $item.$name
+        if ($null -eq $v -or $v -is [System.DBNull]) { return $null }
+        $v.PSObject.BaseObject
+    }
+
+    foreach ($p in $props) {
+        $colType = $null
+        $mixed = $false
+        foreach ($item in $Data) {
+            $v = & $valueOf $item $p
+            if ($null -eq $v) { continue }
+            $t = $v.GetType()
+            if ($sortableTypes -notcontains $t) { $mixed = $true; break }
+            if ($null -eq $colType) { $colType = $t }
+            elseif ($colType -ne $t) { $mixed = $true; break }
+        }
+        if ($colType -and -not $mixed) { [void]$dt.Columns.Add($p, $colType) }
+        else { [void]$dt.Columns.Add($p) }
+    }
+
+    foreach ($item in $Data) {
+        $row = $dt.NewRow()
+        foreach ($p in $props) {
+            $v = & $valueOf $item $p
+            if ($null -eq $v) { $row[$p] = [System.DBNull]::Value }
+            elseif ($dt.Columns[$p].DataType -eq [string]) { $row[$p] = "$v" }
+            else { $row[$p] = $v }
+        }
+        [void]$dt.Rows.Add($row)
+    }
+
+    return ,$dt
 }
 
 #endregion
