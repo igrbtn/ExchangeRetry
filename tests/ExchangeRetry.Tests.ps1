@@ -398,6 +398,12 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
             $m.Error | Should -Match 'access denied'
         }
 
+        It 'closes the session when Import-PSSession fails' {
+            Mock Import-PSSession { throw 'import broke' } -RemoveParameterType Session
+            { Connect-ExchangeRemote -Server 'ex01.contoso.com' } | Should -Throw '*import broke*'
+            Should -Invoke Remove-PSSession -Times 1 -Exactly
+        }
+
         It 'Open-ExchangeRemoteModule returns the module and servers and closes its session' {
             Mock Export-PSSession {} -RemoveParameterType Session
             Mock Get-ExchangeTransportServers { 'EX01', 'EX02' }

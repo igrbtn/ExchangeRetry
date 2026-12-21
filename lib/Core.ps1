@@ -62,6 +62,7 @@ function Connect-ExchangeRemote {
         [string]$ConfigurationName = 'Microsoft.Exchange'
     )
 
+    $session = $null
     try {
         $sessionParams = @{
             ConfigurationName = $ConfigurationName
@@ -110,6 +111,8 @@ function Connect-ExchangeRemote {
         return $session
     }
     catch {
+        # The caller never gets a session it could close
+        if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
         throw "Failed to connect to Exchange server '$Server': $_"
     }
 }
