@@ -237,6 +237,8 @@ Invoke-Pester -Path ./tests/
 
 ## Version
 
+**0.7.4** - Windows PowerShell 5.1 and remote mode fixes. Every .ps1 is pure ASCII (box-drawing characters, arrows and Cyrillic comments replaced): PS 5.1 reads BOM-less UTF-8 as ANSI and failed to parse ExchangeTrace.ps1; a Pester test now fails on any non-ASCII byte. Remote mode: the implicit-remoting module is exported inside the Connect job, so its path is now handed back to the UI runspace (Get-ExchangeRemoteModule / Set-AsyncExchangeModule) before the first background job starts; before this, no job had Exchange cmdlets ("Get-Queue is not recognized"). A failed module export or import is shown in the job console, the status bar and the job error instead of being swallowed. Window title shows the full version.
+
 **0.7.3** - Output suppression cleanup: every `| Out-Null` replaced with `[void]` (method calls) or `$null =` (pipelines); Out-Null spins up a pipeline per call and is the slowest of the three.
 
 **0.7.2** - Remote mode fixed for async jobs: Connect-ExchangeRemote now exports an implicit-remoting module (Export-PSSession) that every async runspace imports, since Add-PSSnapin only works where Exchange is installed locally. Removed the Control.Invoke scriptblock marshaling in the job console (thread-safety hazard); log search uses a compiled case-insensitive regex.

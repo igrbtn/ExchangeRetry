@@ -1,5 +1,7 @@
 # ExchangeRetry
 
+Класс: A
+
 ## Overview
 Полнофункциональный GUI + CLI для мониторинга и управления транспортом Microsoft Exchange. Отслеживание сообщений на каждом этапе пайплайна: очереди, message tracking, SMTP protocol logs, transport logs, анализ заголовков, отчёты. Все операции выполняются асинхронно через runspaces — GUI никогда не зависает.
 
@@ -64,4 +66,4 @@ Invoke-Pester -Path ./tests/
 - Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`
 
 ## Versioning
-- Текущая версия: 0.7.3
+- Текущая версия: 0.7.4
