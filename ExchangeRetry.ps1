@@ -623,14 +623,15 @@ function Show-ExchangeRetryGUI {
         Start-AsyncJob -Name 'Queues' -Form $form -ScriptBlock {
             param($Server)
             return @(Get-ExchangeQueues -Server $Server)
-        } -Parameters @{ Server = $scopeVal } -State @{ Filter = $txtQueueFilter.Text } -OnComplete {
+        } -Parameters @{ Server = $scopeVal } -OnComplete {
             param($result, $state)
             try {
                 $script:LastQueueData = @($result)
                 $script:LastQueueTime = Get-Date
                 $filtered = @($script:LastQueueData)
-                if ($state.Filter) {
-                    $f = $state.Filter
+                # The filter box as it is now: it may have changed while the job ran
+                if ($txtQueueFilter.Text) {
+                    $f = $txtQueueFilter.Text
                     $filtered = @($filtered | Where-Object { ($_ | Out-String) -match [regex]::Escape($f) })
                 }
                 Set-DGVData -DGV $dgvQueues -Data $filtered

@@ -580,11 +580,16 @@ function Get-DomainStatistics {
                 if (-not $toDomains.ContainsKey($rd)) { $toDomains[$rd] = @() }
                 $toDomains[$rd] += $m.RecipientStatus[$r]
             }
+            # A defer counts only for the domains of the recipients it named
+            $deferDomains = @{}
+            foreach ($r in @($m.DeferredTo)) {
+                if ("$r" -match '@(.+)$') { $deferDomains[$Matches[1].ToLowerInvariant()] = $true }
+            }
             foreach ($rd in $toDomains.Keys) {
                 & $touch $rd
                 $domainData[$rd].Received++
                 if ($toDomains[$rd] -contains 'Failed') { $domainData[$rd].Failed++ }
-                if ($m.Deferred) { $domainData[$rd].Deferred++ }
+                if ($deferDomains.ContainsKey($rd)) { $domainData[$rd].Deferred++ }
             }
         }
 

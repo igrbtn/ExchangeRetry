@@ -98,6 +98,18 @@ Describe 'Statistics count messages, not events (N4, N5)' {
         ($rows | Where-Object Domain -eq 'modauth.lab').MessagesFrom | Should -Be 35
     }
 
+    It 'By Domain: a defer counts only for the domain of the deferred recipient' {
+        $t = Get-Date '2026-12-21 10:00'
+        $ev = @(
+            [PSCustomObject]@{ Timestamp = $t; EventId = 'RECEIVE'; MessageId = '<d>'; Sender = 's@x.test'; Recipients = 'a@y.test;b@z.test'; TotalBytes = 100 }
+            [PSCustomObject]@{ Timestamp = $t.AddSeconds(5); EventId = 'DEFER'; MessageId = '<d>'; Sender = 's@x.test'; Recipients = 'b@z.test'; TotalBytes = 100 }
+            [PSCustomObject]@{ Timestamp = $t.AddSeconds(6); EventId = 'SEND'; MessageId = '<d>'; Sender = 's@x.test'; Recipients = 'a@y.test'; TotalBytes = 100 }
+        )
+        $rows = @(Get-DomainStatistics -TrackingData $ev)
+        ($rows | Where-Object Domain -eq 'z.test').DeferredTo | Should -Be 1
+        ($rows | Where-Object Domain -eq 'y.test').DeferredTo | Should -Be 0
+    }
+
     It 'By Hour is filled and binds to a grid table (N5)' {
         $rows = @(Get-HourlyStatistics -TrackingData $script:T29)
         $rows.Count | Should -Be 1

@@ -880,6 +880,7 @@ function Get-MessageSummary {
 
         $state = [ordered]@{}
         $deferred = $false
+        $deferredTo = [ordered]@{}
         foreach ($r in $receives) {
             foreach ($addr in (Split-RecipientList $r.Recipients)) {
                 $k = $addr.ToLowerInvariant()
@@ -893,7 +894,7 @@ function Get-MessageSummary {
                 $k = $addr.ToLowerInvariant()
                 switch ($eid) {
                     'FAIL'  { $state[$k] = 'Failed' }
-                    'DEFER' { $deferred = $true; if (-not $state.Contains($k)) { $state[$k] = 'Pending' } }
+                    'DEFER' { $deferred = $true; $deferredTo[$k] = $true; if (-not $state.Contains($k)) { $state[$k] = 'Pending' } }
                     default { if ($state[$k] -ne 'Failed') { $state[$k] = 'Delivered' } }
                 }
             }
@@ -913,6 +914,7 @@ function Get-MessageSummary {
             TotalBytes      = [long]$bytes
             Status          = $status
             Deferred        = $deferred
+            DeferredTo      = @($deferredTo.Keys)
             Recipients      = @($state.Keys)
             RecipientStatus = $state
         }
