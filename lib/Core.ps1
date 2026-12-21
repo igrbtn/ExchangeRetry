@@ -80,7 +80,10 @@ function Connect-ExchangeRemote {
         # Export an implicit-remoting module for async runspaces: without Exchange
         # installed locally they cannot Add-PSSnapin, and the session imported above
         # only exists in this runspace. The exported module reconnects on demand.
+        # The GUI runs this inside an async job, so the caller must hand the result
+        # of Get-ExchangeRemoteModule back to the UI runspace (Set-AsyncExchangeModule).
         $script:ExchangeRemoteModule = $null
+        $script:ExchangeRemoteModuleError = $null
         try {
             $modPath = Join-Path ([System.IO.Path]::GetTempPath()) 'ExchangeRetryRemote'
             $cmdNames = @(
@@ -97,13 +100,28 @@ function Connect-ExchangeRemote {
             $script:ExchangeRemoteModule = $modPath
         }
         catch {
-            Write-Verbose "Export-PSSession failed, async jobs limited to local cmdlets: $_"
+            $script:ExchangeRemoteModuleError = "Export-PSSession failed, background jobs will not have Exchange cmdlets: $_"
         }
 
         return $session
     }
     catch {
         throw "Failed to connect to Exchange server '$Server': $_"
+    }
+}
+
+function Get-ExchangeRemoteModule {
+    <#
+    .SYNOPSIS
+        Result of the last Connect-ExchangeRemote in this runspace: path of the
+        exported implicit-remoting module (Path) or why it was not exported (Error).
+    #>
+    [CmdletBinding()]
+    param()
+
+    [PSCustomObject]@{
+        Path  = $script:ExchangeRemoteModule
+        Error = $script:ExchangeRemoteModuleError
     }
 }
 

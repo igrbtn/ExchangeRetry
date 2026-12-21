@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.7 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.7.4 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.7.3
+    Version: 0.7.4
 #>
 
 #Requires -Version 5.1
@@ -325,7 +325,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.7 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.7.4 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -2488,11 +2488,21 @@ function Show-ExchangeRetryGUI {
                 $session = Connect-ExchangeRemote -Server $Server
                 $transportServers = @()
                 try { $transportServers = @(Get-ExchangeTransportServers) } catch {}
-                return @{ Session = $session; TransportServers = $transportServers }
+                return @{ Session = $session; TransportServers = $transportServers; RemoteModule = (Get-ExchangeRemoteModule) }
             } -Parameters @{ Server = $server } -OnComplete {
                 param($result)
                 try {
+                    # The module was exported in the Connect job's runspace; register it
+                    # before completeConnect starts the first background jobs
+                    Set-AsyncExchangeModule -Path $result.RemoteModule.Path
                     & $completeConnect $server $result.Session $result.TransportServers
+                    if ($result.RemoteModule.Error) {
+                        $ts = (Get-Date).ToString('HH:mm:ss')
+                        if ($script:JobConsole) {
+                            $script:JobConsole.AppendText("[$ts] ERROR  $($result.RemoteModule.Error)`r`n")
+                        }
+                        Update-StatusBar "Connected, but background jobs have no Exchange cmdlets: $($result.RemoteModule.Error)"
+                    }
                 } catch {
                     $lblConnStatus.Text = 'Connection setup error'
                     $lblConnStatus.ForeColor = [System.Drawing.Color]::Red
@@ -2517,6 +2527,7 @@ function Show-ExchangeRetryGUI {
             }
             $script:Session = $null
             $script:Connected = $false
+            Set-AsyncExchangeModule -Path $null
             $lblConnStatus.Text = 'Disconnected'
             $lblConnStatus.ForeColor = [System.Drawing.Color]::Gray
             $btnDisconnect.Visible = $false

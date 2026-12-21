@@ -321,3 +321,104 @@ Describe 'Test-TransportAlerts' {
         @($alerts | Where-Object { $_.Level -eq 'Critical' }).Count | Should -Be 0
     }
 }
+
+Describe 'Remote mode: Exchange cmdlets in background jobs' {
+    # Baseline defect D2: Connect runs in its own async runspace, so the module path
+    # it exported never reached the UI runspace and no job imported the cmdlets.
+    BeforeAll {
+        . (Join-Path $script:RepoRoot 'lib/AsyncRunner.ps1')
+        $script:LibRoot = Join-Path $script:RepoRoot 'lib'
+        $script:WorkDir = [System.IO.Path]::GetTempPath()
+
+        function script:Invoke-InitInRunspace {
+            param([string]$InitScript, [string]$Probe)
+            $rs = [runspacefactory]::CreateRunspace()
+            $rs.Open()
+            $ps = [powershell]::Create()
+            $ps.Runspace = $rs
+            try {
+                $failure = Invoke-AsyncInitScript -PowerShell $ps -InitScript $InitScript
+                $out = $null
+                if ($Probe) { [void]$ps.AddScript($Probe); $out = $ps.Invoke() }
+                [PSCustomObject]@{ Failure = $failure; Output = $out }
+            } finally {
+                $ps.Dispose(); $rs.Dispose()
+            }
+        }
+    }
+
+    Context 'Connect-ExchangeRemote' {
+        BeforeAll {
+            Mock New-PSSession { [PSCustomObject]@{ Name = 'fake' } }
+            Mock Import-PSSession {} -RemoveParameterType Session
+        }
+
+        It 'reports the exported module path' {
+            Mock Export-PSSession {} -RemoveParameterType Session
+            $s = Connect-ExchangeRemote -Server 'ex01.contoso.com'
+            $s.Name | Should -Be 'fake'
+            $m = Get-ExchangeRemoteModule
+            $m.Path | Should -Match 'ExchangeRetryRemote$'
+            $m.Error | Should -BeNullOrEmpty
+            Should -Invoke Export-PSSession -Times 1 -ParameterFilter { $CommandName -contains 'Get-Queue' }
+        }
+
+        It 'reports why the module was not exported instead of hiding it' {
+            Mock Export-PSSession { throw 'access denied' } -RemoveParameterType Session
+            $null = Connect-ExchangeRemote -Server 'ex01.contoso.com'
+            $m = Get-ExchangeRemoteModule
+            $m.Path | Should -BeNullOrEmpty
+            $m.Error | Should -Match 'access denied'
+        }
+    }
+
+    Context 'Runspace init script' {
+        It 'imports the remoting module with -ErrorAction Stop' {
+            $s = New-AsyncInitScript -ScriptRoot $script:LibRoot -WorkingDirectory $script:WorkDir -RemoteModule 'C:\Temp\ExchangeRetryRemote'
+            $s | Should -Match "Import-Module 'C:\\Temp\\ExchangeRetryRemote' -DisableNameChecking -ErrorAction Stop"
+            $s | Should -Not -Match 'SilentlyContinue'
+        }
+
+        It 'does not import a module when none was registered' {
+            Set-AsyncExchangeModule -Path $null
+            $script:ExchangeRemoteModule | Should -BeNullOrEmpty
+            $s = New-AsyncInitScript -ScriptRoot $script:LibRoot -WorkingDirectory $script:WorkDir
+            $s | Should -Not -Match 'Import-Module'
+        }
+
+        It 'Set-AsyncExchangeModule registers the path for later jobs' {
+            Set-AsyncExchangeModule -Path 'C:\Temp\ExchangeRetryRemote'
+            $script:ExchangeRemoteModule | Should -Be 'C:\Temp\ExchangeRetryRemote'
+            Set-AsyncExchangeModule -Path $null
+        }
+
+        It 'makes module commands available in a fresh runspace' {
+            $dir = Join-Path ([System.IO.Path]::GetTempPath()) "ExRemoteTest-$([guid]::NewGuid())"
+            $null = New-Item -ItemType Directory -Path $dir
+            try {
+                Set-Content -Path (Join-Path $dir ((Split-Path $dir -Leaf) + '.psm1')) -Value "function Get-Queue { 'from-module' }"
+                $init = New-AsyncInitScript -ScriptRoot $script:LibRoot -WorkingDirectory $script:WorkDir -RemoteModule $dir
+                $r = Invoke-InitInRunspace -InitScript $init -Probe 'Get-Queue'
+                $r.Failure | Should -BeNullOrEmpty
+                @($r.Output)[0] | Should -Be 'from-module'
+            } finally {
+                Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        It 'returns a visible error when the module cannot be imported, and still loads lib functions' {
+            $missing = Join-Path ([System.IO.Path]::GetTempPath()) "NoSuchModule-$([guid]::NewGuid())"
+            $init = New-AsyncInitScript -ScriptRoot $script:LibRoot -WorkingDirectory $script:WorkDir -RemoteModule $missing
+            $r = Invoke-InitInRunspace -InitScript $init -Probe "[bool](Get-Command Get-ExchangeQueues -ErrorAction SilentlyContinue)"
+            $r.Failure | Should -Match 'Exchange remoting module import failed'
+            $r.Failure | Should -Match ([regex]::Escape($missing))
+            @($r.Output)[0] | Should -BeTrue
+        }
+    }
+
+    It 'GUI hands the module from the Connect job to the UI runspace before follow-up jobs' {
+        $src = Get-Content (Join-Path $script:RepoRoot 'ExchangeRetry.ps1') -Raw
+        $src | Should -Match 'RemoteModule = \(Get-ExchangeRemoteModule\)'
+        $src | Should -Match 'Set-AsyncExchangeModule -Path \$result\.RemoteModule\.Path\s+& \$completeConnect'
+    }
+}
