@@ -5,7 +5,7 @@
     Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
     builds the message route across servers, generates reports.
 .NOTES
-    Version: 0.7.4
+    Version: 0.7.5
 .EXAMPLE
     .\ExchangeTrace.ps1 -HeaderFile .\header.txt
     .\ExchangeTrace.ps1 -MessageId "<abc@domain.com>" -Server exchange01

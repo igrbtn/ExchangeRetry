@@ -62,6 +62,7 @@ function Connect-ExchangeRemote {
         [string]$ConfigurationName = 'Microsoft.Exchange'
     )
 
+    $session = $null
     try {
         $sessionParams = @{
             ConfigurationName = $ConfigurationName
@@ -84,8 +85,11 @@ function Connect-ExchangeRemote {
         # of Get-ExchangeRemoteModule back to the UI runspace (Set-AsyncExchangeModule).
         $script:ExchangeRemoteModule = $null
         $script:ExchangeRemoteModuleError = $null
+        # One folder per process and connection: a second GUI instance connected to
+        # another server must not overwrite the module the first one uses.
+        $modPath = Join-Path ([System.IO.Path]::GetTempPath()) (
+            'ExchangeRetryRemote-{0}-{1}' -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 12))
         try {
-            $modPath = Join-Path ([System.IO.Path]::GetTempPath()) 'ExchangeRetryRemote'
             $cmdNames = @(
                 'Get-ExchangeServer', 'Get-TransportService', 'Set-TransportService',
                 'Get-Queue', 'Get-Message', 'Retry-Queue', 'Suspend-Queue',
@@ -101,12 +105,69 @@ function Connect-ExchangeRemote {
         }
         catch {
             $script:ExchangeRemoteModuleError = "Export-PSSession failed, background jobs will not have Exchange cmdlets: $_"
+            try { Remove-ExchangeRemoteModule -Path $modPath } catch {}
         }
 
         return $session
     }
     catch {
+        # The caller never gets a session it could close
+        if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
         throw "Failed to connect to Exchange server '$Server': $_"
+    }
+}
+
+function Open-ExchangeRemoteModule {
+    <#
+    .SYNOPSIS
+        Remote connect for the GUI Connect job: exports the implicit-remoting module
+        for background jobs, lists transport servers, then closes its own session
+        (the job runspace is disposed right after, so a session handed to the UI
+        would be dead). Throws with the reason when the module was not exported:
+        without it no background job has Exchange cmdlets.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Server
+    )
+
+    $session = Connect-ExchangeRemote -Server $Server
+    try {
+        $module = Get-ExchangeRemoteModule
+        if (-not $module.Path) { throw $module.Error }
+        $transportServers = @()
+        try { $transportServers = @(Get-ExchangeTransportServers) } catch {}
+        [PSCustomObject]@{
+            ModulePath       = $module.Path
+            TransportServers = $transportServers
+        }
+    }
+    finally {
+        Remove-PSSession -Session $session -ErrorAction SilentlyContinue
+    }
+}
+
+function Remove-ExchangeRemoteModule {
+    <#
+    .SYNOPSIS
+        Delete a module folder made by Connect-ExchangeRemote. Refuses any path that
+        is not an ExchangeRetryRemote-* folder directly in %TEMP%.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path
+    )
+
+    $temp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\', '/')
+    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    $parent = [System.IO.Path]::GetDirectoryName($full)
+    $leaf = [System.IO.Path]::GetFileName($full)
+    if ($parent -ne $temp -or $leaf -notlike 'ExchangeRetryRemote-*') {
+        throw "Refusing to remove '$Path': not an ExchangeRetry module folder in $temp"
+    }
+    if (Test-Path -LiteralPath $full) {
+        try { Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop }
+        catch { throw "Failed to remove Exchange module folder '$full': $_" }
     }
 }
 

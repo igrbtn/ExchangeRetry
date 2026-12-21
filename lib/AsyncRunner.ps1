@@ -32,13 +32,38 @@ function Set-AsyncExchangeModule {
     $script:ExchangeRemoteModule = if ($Path) { $Path } else { $null }
 }
 
+function Get-AsyncExchangeModule {
+    [CmdletBinding()]
+    param()
+    $script:ExchangeRemoteModule
+}
+
+# Values reach the init script as parameters, never spliced into its text: a path
+# with any quote character (PowerShell also treats U+2018..U+201B as quotes) or
+# a '$' cannot break out of a string literal.
+$script:AsyncInitScriptText = @'
+param([string]$ExchangeRetryLibRoot, [string]$ExchangeRetryWorkDir, [string]$ExchangeRetrySnapin, [string]$ExchangeRetryRemoteModule)
+Set-Location -LiteralPath $ExchangeRetryWorkDir
+foreach ($ExchangeRetryLib in 'Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1') {
+    . (Join-Path $ExchangeRetryLibRoot $ExchangeRetryLib)
+}
+if ($ExchangeRetrySnapin) {
+    try { Add-PSSnapin -Name $ExchangeRetrySnapin -ErrorAction Stop }
+    catch { Write-Error ("Exchange snap-in load failed ($ExchangeRetrySnapin): $_") }
+}
+elseif ($ExchangeRetryRemoteModule) {
+    try { Import-Module -Name $ExchangeRetryRemoteModule -DisableNameChecking -ErrorAction Stop }
+    catch { Write-Error ("Exchange remoting module import failed ($ExchangeRetryRemoteModule): $_") }
+}
+'@
+
 function New-AsyncInitScript {
     <#
     .SYNOPSIS
-        Script that prepares a job runspace: lib functions plus Exchange cmdlets,
-        from the local snap-in on an Exchange server or from the implicit-remoting
-        module when connected remotely. A failed module import is written to the
-        error stream, never swallowed.
+        Init script and its parameters for a job runspace: lib functions plus
+        Exchange cmdlets, from the local snap-in on an Exchange server or from the
+        implicit-remoting module when connected remotely. A failed snap-in load or
+        module import is written to the error stream, never swallowed.
     #>
     [CmdletBinding()]
     param(
@@ -48,20 +73,15 @@ function New-AsyncInitScript {
         [string]$RemoteModule
     )
 
-    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
-    $lines = [System.Collections.Generic.List[string]]::new()
-    $lines.Add("Set-Location -LiteralPath $(& $q $WorkingDirectory)")
-    foreach ($lib in 'Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1') {
-        $lines.Add(". $(& $q (Join-Path $ScriptRoot $lib))")
+    [PSCustomObject]@{
+        Script     = $script:AsyncInitScriptText
+        Parameters = @{
+            ExchangeRetryLibRoot      = $ScriptRoot
+            ExchangeRetryWorkDir      = $WorkingDirectory
+            ExchangeRetrySnapin       = $Snapin
+            ExchangeRetryRemoteModule = $RemoteModule
+        }
     }
-    if ($Snapin) {
-        $lines.Add("try { Add-PSSnapin $(& $q $Snapin) -ErrorAction SilentlyContinue } catch {}")
-    }
-    elseif ($RemoteModule) {
-        $m = & $q $RemoteModule
-        $lines.Add("try { Import-Module $m -DisableNameChecking -ErrorAction Stop } catch { Write-Error ('Exchange remoting module import failed (' + $m + '): ' + `$_) }")
-    }
-    $lines -join "`n"
 }
 
 function Invoke-AsyncInitScript {
@@ -74,10 +94,13 @@ function Invoke-AsyncInitScript {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][powershell]$PowerShell,
-        [Parameter(Mandatory)][string]$InitScript
+        [Parameter(Mandatory)]$Init
     )
 
-    [void]$PowerShell.AddScript($InitScript)
+    [void]$PowerShell.AddScript($Init.Script)
+    foreach ($key in $Init.Parameters.Keys) {
+        [void]$PowerShell.AddParameter($key, $Init.Parameters[$key])
+    }
     $failure = $null
     try {
         [void]$PowerShell.Invoke()
@@ -106,7 +129,8 @@ function Start-AsyncJob {
         [hashtable]$Parameters = @{},
         [scriptblock]$OnComplete,
         [scriptblock]$OnError,
-        [System.Windows.Forms.Form]$Form
+        # Untyped: the WinForms type does not resolve where tests run without it
+        $Form
     )
 
     $script:AsyncJobId++
@@ -118,13 +142,13 @@ function Start-AsyncJob {
     $runspace.ThreadOptions = 'ReuseThread'
     $runspace.Open()
 
-    $initScript = New-AsyncInitScript -ScriptRoot $PSScriptRoot -WorkingDirectory $PWD.Path `
+    $init = New-AsyncInitScript -ScriptRoot $PSScriptRoot -WorkingDirectory $PWD.Path `
         -Snapin $script:ExchangeSnapin -RemoteModule $script:ExchangeRemoteModule
 
     $ps = [powershell]::Create()
     $ps.Runspace = $runspace
 
-    $initFailure = Invoke-AsyncInitScript -PowerShell $ps -InitScript $initScript
+    $initFailure = Invoke-AsyncInitScript -PowerShell $ps -Init $init
     if ($initFailure -and $script:JobConsole) {
         $tsInit = (Get-Date).ToString('HH:mm:ss')
         $script:JobConsole.AppendText("[$tsInit] ERROR  #$jobId $Name runspace init: $initFailure`r`n")
