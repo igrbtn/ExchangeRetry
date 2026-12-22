@@ -258,7 +258,7 @@ function Start-QueueAction {
     if ($null -eq $row) { Set-ShellStatus "$Verb queue: select a queue first"; return }
     $stamp = New-RequestStamp
     $identity = "$($row['Identity'])"
-    $question = Format-QueueActionPrompt -Verb $Verb -Identity $identity -NextHop "$($row['NextHopDomain'])" -Status "$($row['Status'])" -MessageCount "$($row['MessageCount'])" -ConnectedTo $stamp.Server
+    $question = Format-QueueActionPrompt -Verb $Verb -Identity $identity -NextHop "$($row['NextHopDomain'])" -Status "$($row['Status'])" -MessageCount "$($row['MessageCount'])" -ReadAt $script:App.Queues.LastRead -ConnectedTo $stamp.Server
     Invoke-QueuesAction -Request (New-QueueActionRequest -Action $Action -Identity $identity) -Stamp $stamp -What "$Verb queue '$identity'" -Question $question
 }
 
@@ -293,6 +293,8 @@ function Invoke-QueuesAction {
         Show-Message -Text "$What not done: $reason" -Title 'Connection changed' -Icon Warning
         return
     }
+    # The outcome of the action before must not be taken for this one
+    Show-ActionState -Text "${What}: running..."
     try {
         $null = Start-Request -Request $Request -Stamp $Stamp -State $Request.State -OnComplete {
             param($result, $state)
@@ -307,18 +309,27 @@ function Invoke-QueuesAction {
     }
 }
 
+function Show-ActionState {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Text, [string]$Level = '')
+    $ui = $script:App.Ui.Queues
+    $ui.LblAction.Text = ConvertTo-ShellLine "$(Get-Date -Format 'HH:mm:ss') $Text"
+    $ui.LblAction.Tag = $Level
+    $ui.BoxAction.Visibility = 'Visible'
+}
+
 function Complete-ShownAction {
     # The outcome stays on the tab: the status line is overwritten by the reads that follow
     [CmdletBinding()]
     param([Parameter(Mandatory)]$View, [Parameter(Mandatory)][hashtable]$Stamp)
     # The tab shows another server by now, or none
     if (Test-ShownServer -Stamp $Stamp) {
-        $ui = $script:App.Ui.Queues
-        $ui.LblAction.Text = ConvertTo-ShellLine "$(Get-Date -Format 'HH:mm:ss') $($View.Status)"
-        $ui.LblAction.Tag = $View.Level
-        $ui.BoxAction.Visibility = 'Visible'
+        Show-ActionState -Text $View.Status -Level $View.Level
         # Also after a failure: a part of it may have been done
         Update-QueuesTab
+    } elseif ($View.Level -ne 'Ok') {
+        # The status line is overwritten within seconds by the reads of the new server
+        Show-Message -Text "On $($Stamp.Server): $($View.Status)" -Title 'Action on the earlier server' -Icon Warning
     }
     Set-ShellStatus $View.Status
 }
@@ -352,8 +363,8 @@ function Update-RecentErrors {
                 if (-not $read) { throw 'the read returned no data' }
                 $events = @($read.Events)
                 $view = Get-ErrorSummaryView -Read $read
-                $state = [PSCustomObject]@{ Text = $view.Missing; Level = $(if ($view.Warn) { 'Error' } else { '' }) }
-                Set-RecentErrors -Events $events -Table $read.Table -Total $events.Count -State $state -Info $view.Counts
+                $state = [PSCustomObject]@{ Text = "$($view.Missing)"; Level = $(if ($view.Warn) { 'Error' } else { '' }) }
+                Set-RecentErrors -Events $events -Table $read.Table -Total $events.Count -State $state -Info "$($view.Counts) | As of $(Get-Date -Format 'HH:mm:ss')"
                 Set-ShellStatus "Errors: $($events.Count) loaded"
             } catch { Show-RecentErrorsFailure -Reason "$_" }
         } -OnError {

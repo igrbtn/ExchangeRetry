@@ -454,7 +454,7 @@ function ConvertTo-ErrorTable {
     ConvertTo-DataTable @(foreach ($e in $Events) {
         if ($null -eq $e) { continue }
         [PSCustomObject]@{
-            RowKey          = "$(if ($e.Timestamp -is [datetime]) { $e.Timestamp.Ticks } else { $e.Timestamp })|$($e.EventId)|$($e.MessageId)"
+            RowKey          = "$(if ($e.Timestamp -is [datetime]) { $e.Timestamp.Ticks } else { $e.Timestamp })|$($e.EventId)|$($e.MessageId)|$($e.ServerHostname)|$($e.Recipients)"
             Timestamp       = $e.Timestamp
             EventId         = "$($e.EventId)"
             Sender          = "$($e.Sender)"

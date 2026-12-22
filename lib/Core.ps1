@@ -915,10 +915,11 @@ function Format-MessageActionPrompt {
         $lines.Add('')
     }
     foreach ($m in ($items | Select-Object -First $MaxLines)) {
-        $subject = "$($m.Subject)"
+        # A line break in a subject must not add lines that look like those of the question
+        $subject = "$($m.Subject)" -replace '\s+', ' '
         if (-not $subject) { $subject = '(no subject)' }
         if ($subject.Length -gt 60) { $subject = $subject.Substring(0, 57) + '...' }
-        $lines.Add("$($m.Identity) | $($m.FromAddress) | $subject")
+        $lines.Add("$($m.Identity) | $("$($m.FromAddress)" -replace '\s+', ' ') | $subject")
     }
     if ($items.Count -gt $MaxLines) { $lines.Add("... and $($items.Count - $MaxLines) more") }
     $lines -join "`r`n"
@@ -945,12 +946,13 @@ function Format-QueueActionPrompt {
     param(
         [Parameter(Mandatory)][string]$Verb,
         [Parameter(Mandatory)][string]$Identity,
-        [string]$NextHop, [string]$Status, [string]$MessageCount, [string]$ConnectedTo
+        [string]$NextHop, [string]$Status, [string]$MessageCount, $ReadAt, [string]$ConnectedTo
     )
 
     $lines = @("$Verb queue '$Identity'?", '') + @(Format-QueueTarget -Identity $Identity -ConnectedTo $ConnectedTo)
     $lines += "Next hop: $NextHop"
-    $lines += "At the last read: $Status, $MessageCount message(s)"
+    $at = if ($ReadAt -is [datetime]) { " at $($ReadAt.ToString('HH:mm:ss'))" }
+    $lines += "At the last read${at}: $Status, $MessageCount message(s)"
     $lines -join "`r`n"
 }
 

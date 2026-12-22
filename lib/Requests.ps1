@@ -88,14 +88,24 @@ function Complete-QueueAction {
 
     if ($State.Ids) {
         $view = if ($Failed) { Get-MessageActionFailureView -Action $State.Action -Identity $State.Ids -Reason $Reason }
-            else { Get-MessageActionView -Action $State.Action -Results $Result }
+            else {
+                # Every message of the click has an entry, also one the job said nothing about
+                $told = @($Result | ForEach-Object { "$($_.Identity)" })
+                $silent = @($State.Ids | Where-Object { $told -notcontains $_ } | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $false; Error = 'no result returned' } })
+                Get-MessageActionView -Action $State.Action -Results (@($Result) + $silent)
+            }
         $entries = $view.LogEntries
     } else {
         $view = if ($Failed) { [PSCustomObject]@{ Outcome = 'Failed'; LogDetails = "FAILED: $Reason"; Label = ''; Status = "$($State.Action) error: $Reason"; Level = 'Error' } }
             else { Get-QueueActionView -Action $State.Action -Identity $State.Identity -Result $Result }
         $entries = @([PSCustomObject]@{ Target = $State.Identity; Details = $view.LogDetails })
     }
+    $script:OperatorLogMissed = 0
     foreach ($e in $entries) { $null = Write-OperatorLog -Action $State.Action -Target $e.Target -Details $e.Details }
+    if ($script:OperatorLogMissed) {
+        $view.Status += ". Operator log NOT written for $script:OperatorLogMissed of $(@($entries).Count), see Jobs"
+        if ($view.Level -eq 'Ok') { $view.Level = 'Warning' }
+    }
     $view
 }
 

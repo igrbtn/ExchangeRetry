@@ -158,7 +158,7 @@ Describe 'Handlers of the Queues tab' {
             & $script:Reply1 'RecentErrors' (& $script:NewErrors)
             & $script:Keys 'GridQueues' | Should -Be 'EX1\3 EX1\4 EX2\7'
             & $script:Head 'Queues' | Should -Match '^Queues \(3\)\|As of \d\d:\d\d:\d\d\|\|$'
-            & $script:Head 'Errors' | Should -Be 'Recent errors (2)|FAIL: 2 | DEFER: 0 | DSN: 0||'
+            & $script:Head 'Errors' | Should -Match '^Recent errors \(2\)\|FAIL: 2 \| DEFER: 0 \| DSN: 0 \| As of \d\d:\d\d:\d\d\|\|$'
             "$($script:Tab.LblQueuesBusy.Visibility) $($script:Tab.LblErrorsBusy.Visibility)" | Should -Be 'Collapsed Collapsed'
             (& $script:Reads 'Messages').Count | Should -Be 0
         }
@@ -168,7 +168,7 @@ Describe 'Handlers of the Queues tab' {
             & $script:Reply1 'Queues' (& $script:NewQueues -Errors @('EX2: silent'))
             & $script:Reply1 'RecentErrors' (& $script:NewErrors -Errors @('EX2: silent'))
             & $script:Head 'Queues' | Should -Match '^Queues \(3\)\|\|Error\|INCOMPLETE at .*EX2: silent'
-            & $script:Head 'Errors' | Should -Be 'Recent errors (2)|FAIL: 2 | DEFER: 0 | DSN: 0|Error|INCOMPLETE, not read: EX2: silent'
+            & $script:Head 'Errors' | Should -Match '^Recent errors \(2\)\|FAIL: 2 \| DEFER: 0 \| DSN: 0 \| As of \S+\|Error\|INCOMPLETE, not read: EX2: silent$'
         }
 
         It '<Way> reads <Slots> again' -TestCases @(
@@ -393,6 +393,7 @@ Describe 'Handlers of the Queues tab' {
             & $script:Click $Item
             $script:Asked.Count | Should -Be 1
             $script:Asked[0].Text | Should -Match "^$Verb queue 'EX2\\7'\?\n\nServer: EX2\nQueue: EX2\\7\nConnected to: EX1\nNext hop: hop7\n"
+            $script:Asked[0].Text | Should -Match 'At the last read at \d\d:\d\d:\d\d: Retry, 5 message'
             $script:Asked[0].Danger | Should -BeFalse
             (& $script:Acts).Count | Should -Be 1
             $p = (& $script:Acts)[0].Request.Parameters
@@ -526,6 +527,29 @@ Describe 'Handlers of the Queues tab' {
             $script:Tab.BoxAction.Visibility | Should -Be 'Collapsed'
             $script:Started.Count | Should -Be 0
             $script:Ui.LblStatus.Text | Should -Match "SuspendQueue 'EX1\\3': done"
+        }
+
+        It 'an outcome for the earlier server that is not good is said in a box' {
+            & $script:Open
+            & $script:Click 'BtnSuspendQueue'
+            $act = (& $script:Acts)[0]
+            $script:Ui.CmbServer.Text = 'EX7'
+            & $script:Connect
+            & $script:Finish $act $null 'denied'
+            $script:OpLog[-1] | Should -Be 'SuspendQueue|EX1\3|FAILED: denied'
+            $script:Boxes.Count | Should -Be 1
+            $script:Boxes[0] | Should -Match 'Action on the earlier server\|On EX1: SuspendQueue error: denied'
+        }
+
+        It 'while an action runs the tab says so, in place of the outcome of the one before' {
+            & $script:Open
+            & $script:Click 'BtnRetryQueue'
+            & $script:Finish (& $script:Acts)[0] @([PSCustomObject]@{ Success = $true })
+            $script:Tab.LblAction.Tag | Should -Be 'Ok'
+            & $script:Pick 'GridMessages' 'EX1\3\1', 'EX1\3\2'
+            & $script:Click 'BtnRemoveMsg'
+            $script:Tab.LblAction.Text | Should -Match '^\d\d:\d\d:\d\d Remove 2 message\(s\): running\.\.\.$'
+            "$($script:Tab.LblAction.Tag)|$($script:Tab.BoxAction.Visibility)" | Should -Be '|Visible'
         }
 
         It 'a job that cannot start is said on the tab' {

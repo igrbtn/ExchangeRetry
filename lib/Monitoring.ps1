@@ -307,6 +307,8 @@ function Write-OperatorLog {
     }
     catch {
         # Usually the file is open in Excel. The CLI has no job console.
+        # Complete-QueueAction says it beside the outcome
+        $script:OperatorLogMissed++
         $text = "operator log not written ($Action $Target $Details): $_"
         if (Get-Command Write-AsyncLog -ErrorAction SilentlyContinue) { Write-AsyncLog ERROR $text } else { Write-Warning $text }
     }

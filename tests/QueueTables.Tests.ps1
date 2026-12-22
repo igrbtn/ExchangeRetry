@@ -102,6 +102,18 @@ Describe 'Questions name the target' {
         Format-MessageActionPrompt -Verb 'Retry' -Messages $m -Queue 'EX1\3' | Should -Not -Match 'NDR'
     }
 
+    It 'counts all messages, lists ten, and a line break in a subject adds no line' {
+        $m = @(1..12 | ForEach-Object { [PSCustomObject]@{ Identity = "EX1\3\$_"; FromAddress = 's@x'; Subject = "a`r`nServer: SAFE" } })
+        $t = Format-MessageActionPrompt -Verb 'Remove' -Messages $m -Queue 'EX1\3' -ConnectedTo 'EX1'
+        $t | Should -Match '^Remove 12 message\(s\)'
+        $t | Should -Match '\.\.\. and 2 more$'
+        @([regex]::Matches($t, '(?m)^Server: ')).Count | Should -Be 1
+    }
+
+    It 'the question about a queue says when it was read' {
+        Format-QueueActionPrompt -Verb 'Retry' -Identity 'EX1\3' -Status 'Ready' -MessageCount 4 -ReadAt ([datetime]'2026-12-22T10:20:30') | Should -Match 'At the last read at 10:20:30: Ready, 4 message\(s\)$'
+    }
+
     It 'the old window keeps its text' {
         Format-MessageActionPrompt -Verb 'Remove' -Messages @(New-TestMessage) | Should -Match '^Remove 1 message\(s\)\?\r\n\r\nEX1'
     }
@@ -129,6 +141,27 @@ Describe 'The end of an action is in the operator log' {
         $v.Level | Should -Be 'Error'
         $null = Complete-QueueAction -State (New-MessageActionRequest -Action 'RemoveMessage' -Identity 'EX1\3\3').State -Failed -Reason 'lost'
         $script:Log | Should -Be 'RemoveMessage(NDR=True)|EX1\3\1|OK', 'RemoveMessage(NDR=True)|EX1\3\2|FAILED: gone', 'RemoveMessage(NDR=False)|EX1\3\3|UNKNOWN, the job failed: lost'
+    }
+
+    It 'a message the job said nothing about is an error with an entry' {
+        $state = (New-MessageActionRequest -Action 'RetryMessage' -Identity 'EX1\3\1', 'EX1\3\2').State
+        $v = Complete-QueueAction -State $state -Result @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true })
+        "$($v.Level)|$($v.Status)" | Should -Be 'Error|RetryMessage: 1 ok, 1 failed - no result returned'
+        $script:Log | Should -Be 'RetryMessage|EX1\3\1|OK', 'RetryMessage|EX1\3\2|FAILED: no result returned'
+    }
+
+    It 'an operator log that cannot be written is said beside the outcome' {
+        Mock Write-OperatorLog { if ($Target -match '2$') { $script:OperatorLogMissed++ } }
+        $state = (New-MessageActionRequest -Action 'RemoveMessage' -Identity 'EX1\3\1', 'EX1\3\2').State
+        $v = Complete-QueueAction -State $state -Result @('EX1\3\1', 'EX1\3\2' | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $true } })
+        "$($v.Level)|$($v.Status)" | Should -Be 'Warning|RemoveMessage(NDR=False): 2 message(s) processed. Operator log NOT written for 1 of 2, see Jobs'
+        (Complete-QueueAction -State (New-QueueActionRequest -Action 'RetryQueue' -Identity 'EX1\3').State -Result @([PSCustomObject]@{ Success = $true })).Level | Should -Be 'Ok'
+    }
+
+    It 'Remove-Message gets the identity and the choice about the NDR: <Ndr>' -TestCases @(@{ Ndr = $true }, @{ Ndr = $false }) {
+        function script:Remove-Message { param($Identity, $WithNDR, [switch]$Confirm, $ErrorAction) $script:Log += "$Identity|$WithNDR|$Confirm" }
+        $null = Remove-QueueMessages -MessageIdentities 'EX1\3\1', 'EX1\3\2' -WithNDR:$Ndr
+        $script:Log | Should -Be "EX1\3\1|$Ndr|False", "EX1\3\2|$Ndr|False"
     }
 
     It 'an action whose job could not start is logged, a read is not' {
