@@ -188,6 +188,12 @@ Describe 'S1: a server cannot lose the copy it has already handed on' {
         Get-Text ($script:Hop + (New-Ev 3 'DROP' -On '' -From 'EX2')) | Should -Be 'Failed: a=Failed'
     }
 
+    It 'a SEND to the delivery service of the same server does not take the message off it: <_>' -ForEach 'DROP', 'POISONMESSAGE' {
+        $e = @((New-Ev 0 'RECEIVE' 'a@x.test'), (New-Ev 1 'SEND' 'a@x.test' -On 'EX1.x.test' -From 'EX1'), (New-Ev 2 $_ -On '' -From 'EX1'))
+        Get-Text $e | Should -Be 'Failed: a=Failed'
+        Get-Text ($e + (New-Ev 3 'DELIVER' 'a@x.test')) | Should -Be 'Delivered: a=Delivered'
+    }
+
     It 'a server that got the message back can lose it' {
         $e = $script:Hop + (New-Ev 2 'SEND' 'a@x.test' -On 'EX1' -From 'EX2') + (New-Ev 3 'RECEIVE' 'a@x.test' -On 'EX1') + (New-Ev 4 'DROP' -On '' -From 'EX1')
         Get-Text $e | Should -Be 'Failed: a=Failed'
@@ -212,6 +218,28 @@ Describe 'S1: SEND logged after the next server has acted' {
     It 'EX2 sends it after its own DEFER: Delivered' {
         Get-Text ($script:Got + (New-Ev 1 'SEND' 'a@x.test' -On 'EX2' -From 'EX1') + (New-Ev 2 'DEFER' 'a@x.test' -On '' -From 'EX2') +
             (New-Ev 5 'SEND' 'a@x.test' -On 'mx.ext.test' -From 'EX2')) | Should -Be 'Delivered: a=Delivered'
+    }
+
+    It 'a DEFER that names only the next hop <_>: the retry to it is a delivery' -ForEach 'mx.ext.test', '10.0.0.9' {
+        Get-Text @((New-Ev 0 'RECEIVE' 'a@x.test'), (New-Ev 1 'DEFER' 'a@x.test' -On $_), (New-Ev 5 'SEND' 'a@x.test' -On $_ -From 'EX1')) | Should -Be 'Delivered: a=Delivered'
+    }
+
+    It 'EX1 got it back after <_> on EX2 and sent it to a smart host given by address: Delivered' -ForEach 'POISONMESSAGE', 'DEFER' {
+        $e = @(
+            New-Ev 0 'RECEIVE' 'a@x.test'
+            New-Ev 1 'SEND' 'a@x.test' -On 'EX2' -From 'EX1'
+            New-Ev 1 'RECEIVE' 'a@x.test' -On 'EX2'
+            New-Ev 2 $_ 'a@x.test' -On 'EX2' -From 'EX2'
+            New-Ev 5 'RECEIVE' 'a@x.test'
+            New-Ev 6 'SEND' 'a@x.test' -On '10.0.0.9' -From 'EX1'
+        )
+        Get-Text $e | Should -Be 'Delivered: a=Delivered'
+    }
+
+    It 'a forwarding loop on EX2 stays Pending when the SEND to EX2 is logged after it' {
+        $e = $script:Got + (New-Ev 1 'REDIRECT' 'f@x.test' -On 'EX2' -Related 'a@x.test') + (New-Ev 1 'REDIRECT' 'a@x.test' -On 'EX2' -Related 'f@x.test') +
+            (New-Ev 2 'SEND' 'a@x.test' -On 'EX2.x.test' -From 'EX1')
+        (Get-One $e).Status | Should -Be 'Pending'
     }
 
     It 'the next hop is logged as <_>: the loss on EX2 is not hidden' -ForEach '10.0.0.2', '[10.0.0.2]', 'fe80::1' {
