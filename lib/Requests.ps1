@@ -13,7 +13,7 @@
     an action: it changes something on the server, so its outcome always reaches
     the callbacks, and it runs only on the connection it was confirmed for.
 .NOTES
-    Version: 0.8.0
+    Version: 0.8.1
 #>
 
 function Start-Request {

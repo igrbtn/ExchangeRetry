@@ -119,7 +119,7 @@ When launched inside **Exchange Management Shell**, the tool:
 ```powershell
 .\ExchangeRetry.Wpf.ps1
 ```
-The GUI moves to WPF step by step (`docs/gui-wpf.md`). So far this window only connects, shows the state of the connection and the running jobs; its tabs are added one release at a time. Work in `ExchangeRetry.ps1` until then. Both windows may be open at the same time. They share the settings file, each keeps its own size.
+The GUI moves to WPF step by step (`docs/gui-wpf.md`). So far this window has the **Dashboard** tab: alerts, delivery of the last hour and of 24 hours, queues with the ones in Retry, connectors. The figures are those of the old Dashboard, both windows take them from one function. The other tabs are added one release at a time. Work in `ExchangeRetry.ps1` until then. Both windows may be open at the same time. They share the settings file, each keeps its own size.
 
 - Opens with 1680x1000, or maximized when the screen is smaller. Size and position are kept; a position on a monitor that is gone is dropped.
 - **Jobs** in the status line opens the job console.
@@ -232,12 +232,14 @@ Click any row to **highlight all events with the same MessageId** in blue bold.
 ```
 ExchangeRetry/
 +-- ExchangeRetry.ps1           # GUI (WinForms) - 9 tabs, async, job console
-+-- ExchangeRetry.Wpf.ps1       # New window (WPF), no tabs yet
++-- ExchangeRetry.Wpf.ps1       # New window (WPF), so far with the Dashboard tab
 +-- gui/                        # What only the new window needs
 |   +-- Shell.ps1               # Header, status line, Jobs, polling, keys, size and position
 |   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
 |   +-- Dialogs.ps1             # Message boxes
+|   +-- tabs/Dashboard.ps1      # A tab: its handlers, its request, drawing
 |   +-- xaml/MainWindow.xaml    # Layout of the window
+|   +-- xaml/Dashboard.xaml     # Layout of the tab, bound to a view of lib/Views.ps1
 |   +-- xaml/Theme.xaml         # Colours, fonts, heights, table styles
 +-- ExchangeTrace.ps1           # CLI - reuses lib/Core.ps1, console output
 +-- lib/
@@ -269,6 +271,8 @@ ExchangeRetry/
 |   +-- AppState.Tests.ps1      # Connect, Disconnect, failure; late answers are dropped
 |   +-- Window.Tests.ps1        # The real handlers of ExchangeRetry.ps1
 |   +-- Wpf.Tests.ps1           # The real handlers of the new window, its XAML files
+|   +-- Dashboard.Tests.ps1     # The Dashboard tab of the new window: handlers, bindings
+|   +-- WpfStandIns.ps1         # Stand-ins of the WPF controls for both
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -293,6 +297,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.8.1** - Dashboard tab of the new window (T-41): panels for alerts, delivery, queues and connectors instead of one page of text. Alerts are listed with the worst first and counted in the header; the delivery rate is red below the threshold of the alert; the last error of a queue is shown without the wrapping of Exchange, whole in the tooltip. A server that did not answer is named in the panels it is missing from. A failed refresh takes the earlier figures away and shows the alerts as UNAVAILABLE. The old window is unchanged.
 
 **0.8.0** - Frame of the new WPF window (T-40), `ExchangeRetry.Wpf.ps1`: Connect, Disconnect, Scope, state of the connection, status line, Jobs panel, auto-refresh, keys, its own size and position. It has no tabs yet; `ExchangeRetry.ps1` stays the working tool and looks and behaves as before. Connecting, disconnecting and closing are one code for both windows, `lib/Connection.ps1`.
 

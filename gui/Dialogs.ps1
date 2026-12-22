@@ -2,7 +2,7 @@
 .SYNOPSIS
     Message boxes of the window.
 .NOTES
-    Version: 0.8.0
+    Version: 0.8.1
 #>
 
 function Show-Message {

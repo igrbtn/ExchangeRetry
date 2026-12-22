@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.0 - the new WPF window, so far with the Dashboard tab.
+    ExchangeRetry v0.8.1 - the new WPF window, so far with the Dashboard tab.
 .DESCRIPTION
     The window moves from WinForms to WPF step by step (docs/gui-wpf.md, section 8).
     Until all tabs are here the working tool is ExchangeRetry.ps1. The window itself is
@@ -8,7 +8,7 @@
 .EXAMPLE
     powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.Wpf.ps1
 .NOTES
-    Version: 0.8.0
+    Version: 0.8.1
 #>
 
 #Requires -Version 5.1
