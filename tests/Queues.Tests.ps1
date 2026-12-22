@@ -695,6 +695,7 @@ Describe 'The real Queues tab' -Skip:(-not $script:OnWindows) {
         $script:Rows = {
             foreach ($g in $script:Tab.GridQueues, $script:Tab.GridMessages, $script:Tab.GridErrors) { if ($g.IsVisible) { [math]::Floor(($g.ActualHeight - 30) / 28) } }
         }
+        if ([System.Windows.SystemParameters]::PrimaryScreenHeight -lt $Height) { Set-ItResult -Skipped -Because 'Windows makes no window higher than the screen'; return }
         & $script:Run $Height {
             & $script:Fill
             $script:Seen.Open = $script:Tab.GridErrors.IsVisible
