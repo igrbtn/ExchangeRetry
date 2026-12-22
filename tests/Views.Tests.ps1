@@ -197,6 +197,14 @@ Describe 'Dashboard panels' {
         "$($q.HasStatuses) $($q.HasRetry) $($q.Statuses.Count) $($q.Summary)" | Should -Be 'False False 0 0 queue(s), 0 message(s)'
     }
 
+    It 'a suspended queue is counted, but is no retry queue' {
+        $script:Queues[1].Status = 'Suspended'
+        $q = (Get-DashboardView -Data (Get-DashboardData -Server 'EX01')).Queues
+        @($q.Retry.Rows | ForEach-Object { $_.Identity }) | Should -Be @('EX01\5')
+        $q.RetryTitle | Should -Be 'Retry queues: 1'
+        ($q.Statuses | Where-Object Status -EQ 'Suspended').Level | Should -Be 'Warning'
+    }
+
     It 'the alerts are those of the old window, the worst first, with a count' {
         $d = Get-DashboardData -Server 'EX01'
         $old = Get-AlertsView -Alerts (Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats)
