@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.5 - Exchange Transport Manager, the old window.
+    ExchangeRetry v0.9.0 - Exchange Transport Manager, the old window.
 .DESCRIPTION
     The way back from ExchangeRetry.ps1, which opens the new window (WPF).
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 #Requires -Version 5.1
@@ -321,7 +321,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.8.5 - Exchange Transport Manager (old window)'
+    $form.Text = 'ExchangeRetry v0.9.0 - Exchange Transport Manager (old window)'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)

@@ -11,7 +11,7 @@
     A change of the logging reads the state first, asks with the names of the connectors,
     and changes those and no others.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 function Initialize-LogsTab {

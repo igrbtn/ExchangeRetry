@@ -7,11 +7,11 @@
 
 ## Quick Start
 ```powershell
-# GUI (полный функционал)
+# Окно (WPF), семь вкладок
 .\ExchangeRetry.ps1
 
-# Новое окно WPF, все семь вкладок
-.\ExchangeRetry.Wpf.ps1
+# Старое окно (WinForms), девять вкладок - путь назад
+.\ExchangeRetry.WinForms.ps1
 
 # CLI — парсинг заголовков
 .\ExchangeTrace.ps1 -HeaderFile .\header.txt
@@ -42,8 +42,8 @@ Invoke-Pester -Path ./tests/
 - `Requests.ps1` - что выполняет каждое задание (`New-*Request`) и `Start-Request`; окно запускает задания только через него
 - `Connection.ps1` - Connect, Disconnect, подпись состояния, Scope, уборка при закрытии; общее для старого и нового окна
 
-### Новое окно WPF (`ExchangeRetry.Wpf.ps1`, `gui/`)
-- План и правила: `docs/gui-wpf.md`. Есть все семь вкладок; до переключения (шаг 14) рабочий инструмент - `ExchangeRetry.ps1`
+### Окно WPF (`ExchangeRetry.ps1`, `gui/`)
+- План и правила: `docs/gui-wpf.md`. С v0.9.0 (шаг 14) это основное окно. Параметров у скрипта нет; ошибку запуска показывает `Show-StartFailure` (консоль и окно с сообщением), способы запуска проверяет `tests/Start.Tests.ps1`
 - `gui/Shell.ps1` - окно, опрос заданий, автообновление, клавиши, размер; `gui/XamlLoader.ps1`, `gui/Dialogs.ps1`, `gui/Tables.ps1`; разметка и тема в `gui/xaml/`
 - Обработчики читают только `$script:App` и вызывают функции; `DispatcherTimer` не используется, опрос присылает фоновый поток
 - `gui/tabs/<Вкладка>.ps1` и `gui/xaml/<Вкладка>.xaml`: в коде только подписки, запрос и одно присваивание `DataContext`. Что показать, решает функция в `lib/Views.ps1`; образец - Dashboard
@@ -57,7 +57,8 @@ Invoke-Pester -Path ./tests/
 - Журналы - Logs: три режима со своими полями, результатом и ошибкой в `$script:App.Logs.Modes`. Таблицу строит `Get-LogTableRead` в задании; что не попало в строки (файлы, пределы, regex), говорит `Get-LogTableState`. Путь, вписанный окном, помнит `Filled`, любой другой путь - оператора, его не менять
 - Включение и выключение логирования: сначала чтение состояния, затем вопрос через `Invoke-ShellLater`, запрос с `-PerConnector` готов до вопроса; в журнале оператора запись на каждый коннектор
 
-### GUI (ExchangeRetry.ps1) — 9 вкладок:
+### Старое окно (`ExchangeRetry.WinForms.ps1`), 9 вкладок:
+Остаётся рабочим до шага 15 (решает владелец), поведение не менять. Тесты к его коду: `Window`, `AppState`, `SourceFailure`, `Requests`, `Review*`, часть `ExchangeRetry`, `Views`, `AsyncRunner` и `Wpf`.
 1. **Dashboard** — здоровье транспорта: очереди, delivery rate (1h/24h), коннекторы, алерты
 2. **Queues** — управление очередями: retry/suspend/remove с фильтрацией, auto-refresh, панель ошибок (FAIL/DEFER/DSN)
 3. **Message Tracking** — Get-MessageTrackingLog с фильтрами + Show Message Path + Cross-Server Trace
@@ -86,7 +87,7 @@ Invoke-Pester -Path ./tests/
 
 ## Testing
 - Framework: Pester v5
-- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1`, `tests/TrackingTables.Tests.ps1`, `tests/Tracking.Tests.ps1`, `tests/Logs.Tests.ps1`, `tests/WpfFunctions.Tests.ps1`, `tests/Headers.Tests.ps1`, `tests/Diagnostics.Tests.ps1`, `tests/Reports.Tests.ps1`, `tests/ResultWindow.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
+- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Start.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1`, `tests/TrackingTables.Tests.ps1`, `tests/Tracking.Tests.ps1`, `tests/Logs.Tests.ps1`, `tests/WpfFunctions.Tests.ps1`, `tests/Headers.Tests.ps1`, `tests/Diagnostics.Tests.ps1`, `tests/Reports.Tests.ps1`, `tests/ResultWindow.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
 
 ## Versioning
-- Текущая версия: 0.8.5
+- Текущая версия: 0.9.0

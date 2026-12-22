@@ -7,7 +7,7 @@
     search its rows answer. Highlight, path and trace are about the message of the first
     selected row.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 function Initialize-TrackingTab {

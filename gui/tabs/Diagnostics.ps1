@@ -7,7 +7,7 @@
     its result and the domain stay over Connect and Disconnect. Rules and certificates
     are those of the connected server.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 function Initialize-DiagnosticsTab {

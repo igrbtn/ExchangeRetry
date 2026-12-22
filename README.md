@@ -4,17 +4,17 @@ Full-featured PowerShell GUI + CLI for monitoring and managing Microsoft Exchang
 
 ## Features
 
+The window has seven tabs. The nine tabs of the window before 0.9.0 are all in them, see [Where is it now](#where-is-it-now).
+
 | Tab | Description |
 |-----|-------------|
-| **Dashboard** | Transport health at a glance: queue status, delivery rates (1h/24h), connector health, alerts. Aggregates **all transport servers** in scope |
-| **Queues** | Queue management with retry/suspend/remove (per-item success/failure reporting), filtering, auto-refresh, and **recent errors panel** (FAIL/DEFER/DSN) |
-| **Message Tracking** | Search `Get-MessageTrackingLog` with filters across **one or all servers**. **Color-coded EventId** (12 event types), **click to highlight all events with same MessageId** in blue. **Column chooser**, **CSV export**, Show Message Path, Cross-Server Trace |
-| **Protocol Logs** | Parse SMTP Send/Receive protocol logs with **auto-detected paths from Exchange config**. Reads the **active .LOG held open by the transport service**. Log type selector, recursive search, enable/disable protocol logging from the GUI |
-| **Log Search** | Full-text regex search across any transport logs (invalid regex falls back to literal). **6 log types** auto-populated from Exchange config (Send/Receive Protocol, Message Tracking, Connectivity, Routing Table, Pipeline Tracing). UNC path support for remote servers |
-| **Header Analyzer** | Parse email headers: Received hops with delay highlighting, SPF/DKIM/DMARC results, **ARC chain** (Arc-Seal/Arc-Authentication-Results), **multiple DKIM signatures**, TLS detection, X-Headers and notable headers |
-| **Diagnostics** | DNS mail health with **internal (system DNS) and external (public resolver) views** side by side: MX/SPF/DKIM/DMARC + **Autodiscover** (A/CNAME and SRV). Domain dropdown pre-filled with **accepted domains**. Transport Rules viewer, Certificate manager, Connectivity Logs |
-| **Statistics** | Mail flow analytics by Sender, Recipient, Domain, Hour, Connector across the selected scope. Counts are messages, not tracking events (By Connector also shows events). Sizes in **MB** |
-| **Reports** | 9 report types: Full, Queues, Connectors, AgentLog, RoutingTable, DSN, Summary, Pipeline, BackPressure. Per-server sections when scoped to all servers |
+| **Dashboard** | Transport health at a glance: alerts, delivery rates (1h/24h), queues, connectors. Covers **all transport servers** in scope |
+| **Queues** | Queues with retry/suspend/resume, their messages with retry/suspend/remove and an outcome per message, filtering, auto-refresh, and **recent errors** (FAIL/DEFER/DSN) |
+| **Message Tracking** | Search `Get-MessageTrackingLog` with filters across **one or all servers**. **Color-coded EventId** (12 event types), all events of the selected message highlighted, **column chooser**, **CSV export**, Show Message Path, Cross-Server Trace |
+| **Logs** | Three modes. **Protocol**: SMTP Send/Receive logs, protocol logging on and off. **Connectivity**: connectivity logs. **Text search**: regex search in any transport log. Paths come **from the Exchange configuration**, UNC paths work, and the **active .LOG held open by the transport service** is read too |
+| **Header Analyzer** | Received hops with delay highlighting, SPF/DKIM/DMARC results, **ARC chain**, **multiple DKIM signatures**, TLS detection, X-Headers and notable headers. Needs no connection |
+| **Diagnostics** | **DNS**: MX/SPF/DKIM/DMARC and **Autodiscover** with **internal (system DNS) and external (public resolver) views** side by side, needs no connection. **Transport Rules**. **Certificates** and the connectors that use them |
+| **Reports** | 9 reports: Full, Queues, Connectors, AgentLog, RoutingTable, DSN, Summary, Pipeline, BackPressure. 5 statistics tables: by sender, recipient, domain, hour, connector. Counts are messages, not tracking events (By Connector also shows events); sizes in **MB** |
 
 ### Key Capabilities
 
@@ -33,8 +33,8 @@ Internet/Internal
       |
       v
 +-----------------+     +-----------------+
-| Receive         |---->| Protocol Logs   |  Tab: Protocol Logs
-| Connector       |     | (SMTP Receive)  |
+| Receive         |---->| Protocol Logs   |  Tab: Logs
+| Connector       |     | (SMTP Receive)  |  mode Protocol
 +-----------------+     +-----------------+
       |
       v
@@ -57,8 +57,8 @@ Internet/Internal
       |
       v
 +-----------------+     +-----------------+
-| Send            |---->| Protocol Logs   |  Tab: Protocol Logs
-| Connector       |     | (SMTP Send)     |
+| Send            |---->| Protocol Logs   |  Tab: Logs
+| Connector       |     | (SMTP Send)     |  mode Protocol
 +-----------------+     +-----------------+
       |
       v
@@ -80,7 +80,7 @@ Internet/Internal
 +-----------------+
 
 +-----------------+
-| Transport Logs  |     Tab: Log Search
+| Transport Logs  |     Tab: Logs, modes Connectivity and Text search
 | (connectivity,  |     Regex search + context
 |  routing, etc)  |
 +-----------------+
@@ -89,7 +89,8 @@ Internet/Internal
 ## Quick Start
 
 ### Requirements
-- Windows PowerShell 5.1+ or PowerShell 7+
+- Windows PowerShell 5.1 (the windows are checked on it) or PowerShell 7+
+- For the window: Windows with a desktop and .NET Framework (WPF); not Server Core
 - On-prem Exchange 2013 / 2016 / 2019 / Subscription Edition
 - Exchange Management Shell (EMS) or remote access to Exchange server
 - Kerberos authentication to Exchange
@@ -115,16 +116,40 @@ When launched inside **Exchange Management Shell**, the tool:
 4. Navigate tabs to monitor and manage transport
 5. Watch the **Job Console** at the bottom for operation progress
 
-### New window (in progress)
-```powershell
-.\ExchangeRetry.Wpf.ps1
-```
-The GUI moves to WPF step by step (`docs/gui-wpf.md`). This window has all seven tabs: Dashboard, Queues, Message Tracking, Logs, Header Analyzer, Diagnostics (DNS, Transport Rules, Certificates) and Reports (nine reports and the five tables of the old Statistics tab). Figures and texts are those of the old window, both take them from the same functions. **Logs** has the old Protocol Logs, Log Search and Connectivity Logs as three modes. `ExchangeRetry.ps1` stays the working tool until the whole new window has been checked in the lab. Both windows may be open at the same time. They share the settings file, each keeps its own size.
+The script takes no parameters. Anything written after its name is ignored, and the console says so. It starts from any folder, from the Exchange Management Shell, with `powershell.exe -File`, and by a right click, **Run with PowerShell**. If it cannot start, a message says why.
 
 - Opens with 1680x1000, or maximized when the screen is smaller. Size and position are kept; a position on a monitor that is gone is dropped.
 - **Jobs** in the status line opens the job console.
 - If the display scale is changed while the window is open, the picture gets blurred: start the program again.
-- Not on Server Core, which has no WPF desktop: use the CLI there, or run the window on a workstation.
+- Not on Server Core, which has no desktop: use the CLI there, or run the window on a workstation.
+
+### Where is it now
+
+| Tab of the old window | Now |
+|-----------------------|-----|
+| Dashboard | **Dashboard** |
+| Queues | **Queues** |
+| Message Tracking | **Message Tracking**; Message Path and Cross-Server Trace open in windows of their own |
+| Protocol Logs | **Logs**, mode **Protocol**; protocol logging has a button each for Enable and Disable |
+| Log Search | **Logs**, mode **Text search** |
+| Header Analyzer | **Header Analyzer** |
+| Diagnostics: DNS, Transport Rules, Certificates | **Diagnostics**, a page each |
+| Diagnostics: Connectivity Logs | **Logs**, mode **Connectivity** |
+| Statistics | **Reports**, the lines By Sender to By Connector in the list on the left |
+| Reports | **Reports**, the same list |
+
+### Back to the old window
+
+```powershell
+.\ExchangeRetry.WinForms.ps1
+```
+The old window is complete and works as before; its title says `(old window)`. Nothing has to be undone: both windows use the same settings file and the same operator log, each keeps its own size, and both may be open at the same time. It stays until the new one has proved itself, so please report what makes you go back.
+
+Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`. When a new version is copied over the folder of an old one, that file stays there and can be deleted.
+
+### Retry of a message
+
+**Retry Selected** on messages resumes messages that were suspended. Exchange has no command that makes a single message try again: a message in status Retry waits for its queue, and **Retry Queue** makes the whole queue try now. So the outcome says how many messages were resumed and how many were not suspended and left as they were.
 
 ### CLI
 ```powershell
@@ -198,7 +223,7 @@ Click any row to **highlight all events with the same MessageId** in blue bold.
 
 ```
 +-------------------------------------------------+
-| WinForms UI Thread                               |
+| UI thread of the window                          |
 |  +----------+  +----------+  +---------+        |
 |  | Button   |  | Timer    |  | Poller  | (200ms)|
 |  | Click    |  | Auto-    |  | checks  |        |
@@ -231,8 +256,8 @@ Click any row to **highlight all events with the same MessageId** in blue bold.
 
 ```
 ExchangeRetry/
-+-- ExchangeRetry.ps1           # GUI (WinForms) - 9 tabs, async, job console
-+-- ExchangeRetry.Wpf.ps1       # New window (WPF), seven tabs
++-- ExchangeRetry.ps1           # The window (WPF), seven tabs
++-- ExchangeRetry.WinForms.ps1  # The old window (WinForms), nine tabs: the way back
 +-- gui/                        # What only the new window needs
 |   +-- Shell.ps1               # Header, status line, Jobs, polling, keys, size and position
 |   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
@@ -270,7 +295,8 @@ ExchangeRetry/
 |   +-- SourceFailure.Tests.ps1 # A failed read: error on the tab, empty table
 |   +-- Requests.Tests.ps1      # Every request against the real function signatures
 |   +-- AppState.Tests.ps1      # Connect, Disconnect, failure; late answers are dropped
-|   +-- Window.Tests.ps1        # The real handlers of ExchangeRetry.ps1
+|   +-- Window.Tests.ps1        # The real handlers of ExchangeRetry.WinForms.ps1
+|   +-- Start.Tests.ps1         # Every way to start ExchangeRetry.ps1, and what it says when it cannot
 |   +-- Wpf.Tests.ps1           # The real handlers of the new window, its XAML files
 |   +-- Dashboard.Tests.ps1     # The Dashboard tab of the new window: handlers, bindings
 |   +-- QueueTables.Tests.ps1   # Tables, texts and operator log behind the Queues tab
@@ -307,6 +333,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.9.0** - `ExchangeRetry.ps1` opens the new window (T-46). The old one stays complete as `ExchangeRetry.WinForms.ps1`; `ExchangeRetry.Wpf.ps1` is gone. A start that cannot work (no WPF, no STA, a missing file) says why in the console and in a message box, and names the old window. Both windows: Retry Selected no longer says "processed" for messages that Exchange does not resume; it says how many were resumed and how many were not suspended and left as they were, also in the operator log. On the Diagnostics pages a second click that cannot start no longer hides the mark of the job that still runs. The full run of the seven tabs in the lab is still to come.
 
 **0.8.5** - Logs tab of the new window (T-45), its last one: protocol logs, connectivity logs and the text search as three modes, each with its own fields, rows, head and failure. The head says which type, path, filter and number of files the rows answer; in red stand files that could not be read, files without a `#Fields` line, the limits of files (1 to 500, now also for the search) and of 50000 rows, an invalid regex, a folder that does not exist. The path of the server is filled in, a path entered by hand stays. Protocol logging has a button each for Enable and Disable, both lists of connectors are visible, the question names every connector and what changes, exactly those are changed, and the operator log has an entry for each. Not yet checked in the lab. The old window works as before.
 

@@ -2,6 +2,16 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.9.0 (T-46)
+
+- `ExchangeRetry.ps1` is the entry of the new window itself, not a script that calls another one, and `ExchangeRetry.Wpf.ps1` is gone without a forwarder. One window with two names would have to be explained and tested for ever, and only 0.8.x used the second name. README says to change shortcuts.
+- The old window is `ExchangeRetry.WinForms.ps1`, unchanged but for its title and the texts that name the file. All tests of its code stay and read the new name. When it goes is a decision of the owner (step 15).
+- The entry has no parameters, as before. It used to swallow whatever was written after its name; now it says that this is ignored. It names only what begins with a dash, because a value may be a password.
+- No WPF, no STA, a missing file, a window that fails: each has its own reason, and each names the old window. The text goes to the console and into a message box, because the console of "Run with PowerShell" closes at once. Without STA the script does not start itself again: only `-MTA` leads there, and a second process would lose the environment of the Exchange Management Shell.
+- Retry Selected, both windows: Exchange resumes only messages in status Suspended (Microsoft Learn, "Procedures for messages in queues"). The status is read first, only suspended messages are sent to Resume-Message, and the outcome counts the others as "not suspended and left as they were" (yellow, `SKIPPED` in the operator log). This adds one Get-Message per message and no new effect on the server. When the status cannot be read, or is PendingSuspend, Resume-Message is sent as before and the outcome says that its effect is not known.
+- Open, for the owner: the name of the button. "Retry" promises an attempt that Exchange offers only for a whole queue.
+- Diagnostics: a request that cannot start puts the mark of the page back as it was before the click, because the earlier job still runs and its answer is still shown.
+
 ## 2026-12-23, v0.8.5 (T-45)
 
 - Logs: one tab, three modes (Q1). Each mode keeps its own type, path, filter, rows, head and failure; only Max files is one field for all. A table per mode, so sorting, widths and selection stay when the mode changes.
