@@ -59,7 +59,7 @@ Describe 'Actions of the Queues tab' {
         $chkNDR = [PSCustomObject]@{ Checked = $false }
         $refreshQueues = { $script:Refreshed++ }
         $getSelectedMessages = { foreach ($i in 1, 2) { [PSCustomObject]@{ Identity = "EX1\3\$i"; Subject = "s$i"; FromAddress = 'a@x'; Recipients = 'b@x'; Status = 'Ready' } } }
-        foreach ($n in 'testSameConnection', 'runQueueAction', 'runMessageAction', 'reportMessageAction') { Set-Variable -Name $n -Value (& $script:Assigned $n) }
+        foreach ($n in 'testSameConnection', 'runQueueAction', 'runMessageAction') { Set-Variable -Name $n -Value (& $script:Assigned $n) }
     }
 
     It '<Control> runs <Calls> on the selected queue and logs it' -TestCases @(

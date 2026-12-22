@@ -26,6 +26,13 @@ function Get-DefaultSettings {
             Height    = 1000
             Maximized = $false
         }
+        # Queues tab of the WPF window: part of the queues in the height of the queues and
+        # messages, height of the errors against both, whether the errors are open
+        WpfQueues           = @{
+            QueuesShare = 0.5
+            ErrorsRatio = 0.5
+            ErrorsShown = $true
+        }
         SplitterPositions   = @{
             Main   = 300
             Detail = 400
