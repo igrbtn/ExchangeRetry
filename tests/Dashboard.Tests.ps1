@@ -57,7 +57,8 @@ Describe 'Handlers of the Dashboard tab' {
         Initialize-DashboardTab -XamlRoot 'x'
         $script:Tab = $script:App.Ui.Dashboard
         $script:View = { $script:Tab.Body.DataContext }
-        $script:Reads = { @($script:Started | Where-Object { $_.Request.Slot -eq 'Dashboard' }) }
+        # An array also when there is one: PowerShell 5.1 has no Count of a single object
+        $script:Reads = { , @($script:Started | Where-Object { $_.Request.Slot -eq 'Dashboard' }) }
         $script:Connect = { & $script:Click 'BtnConnect'; & $script:Answer }
         # Answer number $At of the tab
         $script:Reply1 = { param($Data, [int]$At = -1) $r = (& $script:Reads)[$At]; & $r.OnComplete $Data $r.State }
@@ -256,6 +257,8 @@ Describe 'The real Dashboard tab' -Skip:(-not $script:OnWindows) {
             $script:App.Window.Close()
         })
         Show-ShellWindow
+        # A tick may still be posted; a later test that pumps messages would run it
+        $script:App.Window.Dispatcher.Invoke([System.Action] {}, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
         $script:Seen.Error | Should -BeNullOrEmpty
         $script:Seen.Empty -replace '<.*' | Should -Be @('Refresh', 'Not connected')
         $script:Seen.Busy -replace '<.*' | Should -Contain 'Refreshing...'
