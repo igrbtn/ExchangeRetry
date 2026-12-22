@@ -57,7 +57,7 @@
     <Border x:Name="BoxAction" DockPanel.Dock="Bottom" Style="{DynamicResource PanelHead}" Margin="0,4,0,0" Visibility="Collapsed">
       <DockPanel>
         <TextBlock Text="Last action:" Style="{DynamicResource LabelText}"/>
-        <TextBlock x:Name="LblAction" Style="{DynamicResource ActionText}" AutomationProperties.Name="Last action"/>
+        <TextBlock x:Name="LblAction" Style="{DynamicResource ActionText}"/>
       </DockPanel>
     </Border>
 
