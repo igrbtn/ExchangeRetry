@@ -75,7 +75,8 @@ function Initialize-QueuesTab {
         if ("$($e.ChangedButton)" -ne 'Left') { return }
         # Not the selected row: a double click on a header or below the rows means none
         $container = Get-GridRowAt -Grid $s -Source $e.OriginalSource
-        if ($container) { Open-RowTracking -Row $container.Item -TimeColumn 'Timestamp' }
+        # Not yet: the click goes on to focus the cell, and that would open this tab again
+        if ($container) { Invoke-ShellLater -Argument $container.Item -Code { param($row) Open-RowTracking -Row $row -TimeColumn 'Timestamp' } }
     })
 
     $ui.BtnErrors.Add_Click({ Switch-RecentErrors })

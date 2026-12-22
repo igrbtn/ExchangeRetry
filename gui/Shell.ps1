@@ -80,6 +80,13 @@ function Show-ShellTab {
     for ($i = 0; $i -lt $tabs.Items.Count; $i++) { if ("$($tabs.Items[$i].Header)" -eq $Title) { $tabs.SelectedIndex = $i } }
 }
 
+function Invoke-ShellLater {
+    # Run the code when the event that is being handled is over
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][scriptblock]$Code, $Argument)
+    [void]$script:App.Window.Dispatcher.BeginInvoke([System.Action[object]]$Code, [object[]]@(, $Argument))
+}
+
 function Invoke-ShellTab {
     # Run one action on every tab that has it. A tab that fails must not keep the
     # others from theirs (one of them would go on showing the earlier server), so its
