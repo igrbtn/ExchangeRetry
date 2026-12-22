@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.7.11
+    Version: 0.7.12
 #>
 
 # --- Row levels --------------------------------------------------------------
