@@ -59,8 +59,6 @@ function Get-ReadFailureView {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Label, [string]$Reason, [datetime]$At = (Get-Date))
 
-    # A job that threw reports it through EndInvoke; that wrapper says nothing
-    if ($Reason -match '(?s)^Exception calling "EndInvoke" with "1" argument\(s\): "(.*)"$') { $Reason = $Matches[1] }
     $short = "$Label at $($At.ToString('HH:mm:ss'))"
     [PSCustomObject]@{ Short = $short; Text = "${short}: $Reason"; Level = 'Error' }
 }

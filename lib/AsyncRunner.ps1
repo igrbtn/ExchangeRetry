@@ -306,7 +306,11 @@ function Update-AsyncJobs {
             }
             catch {
                 $job.Status = 'Failed'
-                $job.Error = $_.ToString()
+                # A job that threw arrives wrapped as 'Exception calling "EndInvoke"...':
+                # on a tab that text pushed the reason out of sight
+                $ex = $_.Exception
+                if ($ex -is [System.Management.Automation.MethodInvocationException] -and $ex.InnerException) { $ex = $ex.InnerException }
+                $job.Error = $ex.Message
                 if ($job.InitError) { $job.Error = "$($job.InitError); $($job.Error)" }
                 $job.EndTime = Get-Date
                 $job.Duration = ($job.EndTime - $job.StartTime)

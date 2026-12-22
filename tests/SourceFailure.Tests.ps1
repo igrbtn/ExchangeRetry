@@ -262,12 +262,11 @@ Describe 'Log files that cannot be read' {
 }
 
 Describe 'Get-ReadFailureView' {
-    It 'names the time and the reason without the wrapper of the job' {
+    It 'names the time and the reason' {
         $at = [datetime]'2026-12-22T10:20:30'
-        $v = Get-ReadFailureView -Label 'LOAD FAILED' -At $at -Reason 'Exception calling "EndInvoke" with "1" argument(s): "Log path not found: "C:\x""'
+        $v = Get-ReadFailureView -Label 'LOAD FAILED' -At $at -Reason 'Log path not found: "C:\x"'
         $v.Short | Should -Be 'LOAD FAILED at 10:20:30'
         $v.Text | Should -Be 'LOAD FAILED at 10:20:30: Log path not found: "C:\x"'
-        (Get-ReadFailureView -Label 'X' -At $at -Reason 'plain').Text | Should -Be 'X at 10:20:30: plain'
     }
 }
 

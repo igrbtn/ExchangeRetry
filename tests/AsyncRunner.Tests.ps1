@@ -52,11 +52,11 @@ Describe 'Order of events' {
     }
 
     It 'a job that threw: ERROR, indicator, OnError' {
-        $null = Start-AsyncJob -Name 'A' -ScriptBlock { throw 'boom' } -OnError { param($e) $script:Events.Add("error $($e -match 'boom')") }
+        $null = Start-AsyncJob -Name 'A' -ScriptBlock { throw 'boom' } -OnError { param($e) $script:Events.Add("error $e") }
         Wait-AllJobs
         $script:Events.Count | Should -Be 5
-        $script:Events[2] | Should -Match '^ERROR  # A: .*boom'
-        @($script:Events[3], $script:Events[4]) | Should -Be @('running 0', 'error True')
+        $script:Events[2] | Should -Match '^ERROR  # A: boom$'
+        @($script:Events[3], $script:Events[4]) | Should -Be @('running 0', 'error boom')
     }
 
     It 'a job with only a written error: FAIL, indicator, OnError' {
