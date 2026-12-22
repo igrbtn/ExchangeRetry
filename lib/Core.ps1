@@ -3,7 +3,8 @@
 .SYNOPSIS
     Core Exchange transport functions library.
 .DESCRIPTION
-    Dot-sourced by ExchangeRetry.ps1 (GUI) and ExchangeTrace.ps1 (CLI).
+    Dot-sourced by ExchangeRetry.ps1 and ExchangeRetry.WinForms.ps1 (windows) and by
+    ExchangeTrace.ps1 (CLI).
     All functions return data only - no Write-Host.
 #>
 

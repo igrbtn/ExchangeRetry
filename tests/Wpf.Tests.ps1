@@ -15,7 +15,7 @@ BeforeAll {
     $script:IsEMS = $false
 
     $script:XamlFiles = @(Get-ChildItem -Path (Join-Path $script:GuiRoot 'xaml') -Filter '*.xaml')
-    $script:CodeFiles = @(Get-ChildItem -Path $script:GuiRoot -Recurse -Filter '*.ps1') + @(Get-Item (Join-Path $script:RepoRoot 'ExchangeRetry.Wpf.ps1'))
+    $script:CodeFiles = @(Get-ChildItem -Path $script:GuiRoot -Recurse -Filter '*.ps1') + @(Get-Item (Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
     $script:ReadXml = { param($File) $x = New-Object System.Xml.XmlDocument; $x.LoadXml([System.IO.File]::ReadAllText($File.FullName)); , $x }
     $script:ReadAst = { param($File) [System.Management.Automation.Language.Parser]::ParseFile($File.FullName, [ref]$null, [ref]$null) }
 
@@ -91,10 +91,12 @@ Describe 'XAML files' {
 }
 
 Describe 'Code of the window' {
-    It 'uses no timer of the window, and a message box only in Dialogs.ps1' {
+    It 'uses no timer of the window, and a message box only in Dialogs.ps1 and before there is a window' {
         foreach ($f in $script:CodeFiles) {
             $text = [System.IO.File]::ReadAllText($f.FullName)
             $text | Should -Not -Match 'DispatcherTimer|Forms\.Timer|Timers\.Timer' -Because $f.Name
+            # The start script may fail before Dialogs.ps1 is loaded
+            if ($f.Name -eq 'ExchangeRetry.ps1') { $text = $text -replace '(?s)function Show-StartFailure \{.*?\n\}' }
             if ($f.Name -ne 'Dialogs.ps1') { $text | Should -Not -Match '\]::Show\(' -Because $f.Name }
         }
     }
@@ -122,7 +124,7 @@ Describe 'Code of the window' {
     }
 
     It 'the start script loads every file of gui/ and lib/ it needs' {
-        $text = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.Wpf.ps1'))
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
         $loaded = @([regex]::Matches($text, "'((?:lib|gui)/[\w/]+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
         foreach ($rel in $loaded) { Join-Path $script:RepoRoot $rel | Should -Exist }
         $wanted = @(Get-ChildItem $script:GuiRoot -Recurse -Filter '*.ps1' | ForEach-Object { $_.FullName.Substring($script:RepoRoot.Length + 1).Replace('\', '/') }) +
