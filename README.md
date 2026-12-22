@@ -146,6 +146,8 @@ Exit code: `0` - done, also when nothing was found (`-OutputFile` then writes no
 Dashboard, Summary report, Statistics and the CLI summary read every tracking event of the period (no 1000-event cap) and count messages and recipients, not events. One rule in `lib/Core.ps1` (`Get-MessageSummary`, `Get-DeliveryStats`) serves all of them:
 - A message is a Message-ID with a RECEIVE event in the period. NDRs that Exchange generates are counted separately (NDR sent).
 - Outcome per recipient: FAIL or DROP - failed; DELIVER, SEND, DUPLICATEDELIVER or PROCESS - delivered; otherwise pending. A group expanded to its members (EXPAND) and an address resolved to another one (RESOLVE) are replaced by the members or the resolved address, so neither the group nor the alias is an extra recipient.
+- SEND only hands the message to the next server. It counts as delivered while nothing later is known; a later DEFER makes the recipient pending again, a later POISONMESSAGE or DROP failed. A delivery after that counts as delivered.
+- When nobody is known behind a replaced address (forwarding loop, group members not in the data), the address stays a recipient without an outcome, so the message is Pending. A message without recipients is Delivered only for an empty group.
 - Status of a message:
   - **Pending** - at least one recipient has no outcome yet;
   - **Delivered** - every recipient delivered;
@@ -235,6 +237,8 @@ ExchangeRetry/
 |   +-- Review077.Tests.ps1     # 0.7.7 review findings: statistics, alerts, CLI
 |   +-- Partial078.Tests.ps1    # 0.7.8 partial delivery, rate over recipients
 |   +-- Review079.Tests.ps1     # 0.7.9 review findings: forwards, partial reads, CLI session
+|   +-- Review0710.Tests.ps1    # 0.7.10: lost after SEND, loops, server list, grid selection
+|   +-- DataTable.Tests.ps1     # Table building: same result as the 0.7.9 function
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -259,6 +263,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.7.10** - Findings of the 0.7.9 review (T-34); 0.7.9 was not released. Delivery figures: a message that a second server put into the poison queue or dropped after the first one logged SEND is Failed, one deferred there is Pending (both were Delivered); a forwarding loop or a group with unknown members is Pending, or Failed with a DROP 550, instead of Delivered with 0 recipients. Protocol logging changes only the connectors that were confirmed, and nothing when the window was connected to another server meanwhile. When the transport server list cannot be read, "(All Servers)" says INCOMPLETE in the Dashboard, alerts, Queues, errors, Message Tracking, Statistics and reports. A failed tracking search clears the earlier results. Queues, messages and tracking rows are selected only by the operator, not by the grid. Statistics by sender and recipient, and Top Senders in the Summary report, take one pass (Windows PowerShell 5.1 needed minutes with many different addresses); a failure in them is shown instead of an empty table. Cross-Server Trace works again. Tables are filled in one pass (T-36): on Windows PowerShell 5.1 5000 rows take about 1 second instead of 20-25, 20000 rows about 5 seconds instead of 102.
 
 **0.7.9** - Findings of the 0.7.7 and 0.7.8 review (T-33). Statistics fold the tracking events once instead of five times. Delivery figures: a mailbox that forwards (REDIRECT) or a group is replaced by the addresses the mail went to, in any order of the events; the DROP that Exchange logs for it ("250 ... Expanded / Forwarded") is no failure; POISONMESSAGE is Failed; an NDR received by a second server is not a message. A server that did not answer is named in the Dashboard, its alerts, the Queues tab and the Queues report instead of looking healthy. CLI session: closed also on Ctrl+C while connecting, commands of the same name in the console are kept, only the needed cmdlets are loaded; the server must be a plain host name. Message Tracking: the Recipient field works, a reached limit is shown (GUI and CLI). Protocol logging toggle reads the state first, lists the connectors, and is written to the operator log. Failed reads of errors, rules, certificates and statistics are shown as unavailable instead of as empty data. Auto-refresh keeps the selected queue. Single connectors are counted, hop delays over a minute are highlighted, the queue filter looks at values only.
 

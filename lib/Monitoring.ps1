@@ -514,6 +514,7 @@ function Format-AlertText {
 # Sender, Recipient, Domain and Hour statistics count messages (Get-MessageSummary
 # in lib/Core.ps1), not tracking events: one message leaves 4-6 events (N4).
 # Each takes the events, or -Messages when the caller has already folded them (R1).
+# A failure is thrown: an empty table would read as 'no mail' (S8).
 
 function Get-StatisticsData {
     <#
@@ -526,10 +527,11 @@ function Get-StatisticsData {
     param(
         [string[]]$Server,
         [Parameter(Mandatory)][datetime]$Start,
-        [Parameter(Mandatory)][datetime]$End
+        [Parameter(Mandatory)][datetime]$End,
+        [string]$ScopeError
     )
 
-    $read = Get-TrackingEventsForPeriod -Server $Server -Start $Start -End $End
+    $read = Get-TrackingEventsForPeriod -Server $Server -Start $Start -End $End -ScopeError $ScopeError
     if (@($read.Events).Count -eq 0 -and -not $read.Complete) {
         throw "Message tracking query failed: $($read.Errors -join '; ')"
     }
@@ -581,24 +583,40 @@ function Get-SenderStatistics {
         if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
         if ($messages.Count -eq 0) { return @() }
 
-        $results = foreach ($g in ($messages | Group-Object -Property { if ($_.Sender) { $_.Sender } else { '<>' } })) {
+        # One pass, no Group-Object: on Windows PowerShell 5.1 it compares every value
+        # with all groups found so far, minutes when most addresses differ (S7)
+        $bySender = [ordered]@{}
+        foreach ($m in $messages) {
+            $name = if ($m.Sender) { "$($m.Sender)" } else { '<>' }
+            $t = $bySender[$name]
+            if (-not $t) {
+                $t = @{ Messages = 0; Delivered = 0; Partial = 0; Failed = 0; Pending = 0; Bytes = [double]0; LastSeen = $m.Received }
+                $bySender[$name] = $t
+            }
+            $t.Messages++
+            $t["$($m.Status)"]++
+            $t.Bytes += $m.TotalBytes
+            if ($m.Received -gt $t.LastSeen) { $t.LastSeen = $m.Received }
+        }
+
+        $results = foreach ($name in $bySender.Keys) {
+            $t = $bySender[$name]
             [PSCustomObject]@{
-                Sender    = $g.Name
-                Messages  = [int]$g.Count
-                Delivered = [int]@($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
-                Partial   = [int]@($g.Group | Where-Object { $_.Status -eq 'Partial' }).Count
-                Failed    = [int]@($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
-                Pending   = [int]@($g.Group | Where-Object { $_.Status -eq 'Pending' }).Count
-                TotalMB   = [math]::Round([double](($g.Group | Measure-Object -Property TotalBytes -Sum).Sum) / 1MB, 2)
-                LastSeen  = ($g.Group | Sort-Object -Property Received -Descending | Select-Object -First 1).Received
+                Sender    = $name
+                Messages  = [int]$t.Messages
+                Delivered = [int]$t.Delivered
+                Partial   = [int]$t.Partial
+                Failed    = [int]$t.Failed
+                Pending   = [int]$t.Pending
+                TotalMB   = [math]::Round($t.Bytes / 1MB, 2)
+                LastSeen  = $t.LastSeen
             }
         }
 
         return @($results | Sort-Object -Property Messages -Descending)
     }
     catch {
-        Write-Verbose "Get-SenderStatistics error: $_"
-        return @()
+        throw "Sender statistics failed: $_"
     }
 }
 
@@ -612,35 +630,40 @@ function Get-RecipientStatistics {
 
     try {
         if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
-        $pairs = foreach ($m in $messages) {
+        $byRecipient = [ordered]@{}
+        foreach ($m in $messages) {
             foreach ($r in $m.Recipients) {
-                [PSCustomObject]@{
-                    Recipient  = $r
-                    Status     = $m.RecipientStatus[$r]
-                    TotalBytes = $m.TotalBytes
-                    Received   = $m.Received
+                $name = "$r"
+                $t = $byRecipient[$name]
+                if (-not $t) {
+                    $t = @{ Messages = 0; Delivered = 0; Failed = 0; Pending = 0; Bytes = [double]0; LastSeen = $m.Received }
+                    $byRecipient[$name] = $t
                 }
+                $t.Messages++
+                $t["$($m.RecipientStatus[$r])"]++
+                $t.Bytes += $m.TotalBytes
+                if ($m.Received -gt $t.LastSeen) { $t.LastSeen = $m.Received }
             }
         }
-        if (-not $pairs) { return @() }
+        if ($byRecipient.Count -eq 0) { return @() }
 
-        $results = foreach ($g in (@($pairs) | Group-Object -Property Recipient)) {
+        $results = foreach ($name in $byRecipient.Keys) {
+            $t = $byRecipient[$name]
             [PSCustomObject]@{
-                Recipient = $g.Name
-                Messages  = [int]$g.Count
-                Delivered = [int]@($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
-                Failed    = [int]@($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
-                Pending   = [int]@($g.Group | Where-Object { $_.Status -eq 'Pending' }).Count
-                TotalMB   = [math]::Round([double](($g.Group | Measure-Object -Property TotalBytes -Sum).Sum) / 1MB, 2)
-                LastSeen  = ($g.Group | Sort-Object -Property Received -Descending | Select-Object -First 1).Received
+                Recipient = $name
+                Messages  = [int]$t.Messages
+                Delivered = [int]$t.Delivered
+                Failed    = [int]$t.Failed
+                Pending   = [int]$t.Pending
+                TotalMB   = [math]::Round($t.Bytes / 1MB, 2)
+                LastSeen  = $t.LastSeen
             }
         }
 
         return @($results | Sort-Object -Property Messages -Descending)
     }
     catch {
-        Write-Verbose "Get-RecipientStatistics error: $_"
-        return @()
+        throw "Recipient statistics failed: $_"
     }
 }
 
@@ -710,8 +733,7 @@ function Get-DomainStatistics {
         return @($results | Sort-Object -Property { $_.MessagesFrom + $_.MessagesTo } -Descending)
     }
     catch {
-        Write-Verbose "Get-DomainStatistics error: $_"
-        return @()
+        throw "Domain statistics failed: $_"
     }
 }
 
@@ -750,8 +772,7 @@ function Get-HourlyStatistics {
         return @($results)
     }
     catch {
-        Write-Verbose "Get-HourlyStatistics error: $_"
-        return @()
+        throw "Hourly statistics failed: $_"
     }
 }
 
@@ -794,8 +815,7 @@ function Get-ConnectorStatistics {
         return @($results | Sort-Object -Property EventCount -Descending)
     }
     catch {
-        Write-Verbose "Get-ConnectorStatistics error: $_"
-        return @()
+        throw "Connector statistics failed: $_"
     }
 }
 
@@ -810,48 +830,60 @@ function ConvertTo-DataTable {
         one numeric/date/bool type get that type, so sorting is not lexicographic.
         Values are unwrapped from PSObject first: a wrapped int cannot be stored
         in an Int32 column, which left By Hour empty (N5).
+        Reading .PSObject costs about 50 microseconds on Windows PowerShell 5.1, so
+        only values that are wrapped are unwrapped: doing it for every value took
+        25 s for 5000 tracking events (T-36).
     #>
     [CmdletBinding()]
     param([array]$Data)
 
     if (-not $Data -or $Data.Count -eq 0) { return $null }
 
-    $dt = New-Object System.Data.DataTable
-    $props = @($Data[0].PSObject.Properties | ForEach-Object { $_.Name })
+    $names = [string[]]@($Data[0].PSObject.Properties | ForEach-Object { $_.Name })
+    $width = $names.Count
     $sortableTypes = @([int],[long],[double],[decimal],[datetime],[bool],[int16],[byte],[uint32],[uint64],[single])
-
-    $valueOf = {
-        param($item, $name)
-        $v = $item.$name
-        if ($null -eq $v -or $v -is [System.DBNull]) { return $null }
-        $v.PSObject.BaseObject
-    }
-
-    foreach ($p in $props) {
-        $colType = $null
-        $mixed = $false
-        foreach ($item in $Data) {
-            $v = & $valueOf $item $p
-            if ($null -eq $v) { continue }
-            $t = $v.GetType()
-            if ($sortableTypes -notcontains $t) { $mixed = $true; break }
-            if ($null -eq $colType) { $colType = $t }
-            elseif ($colType -ne $t) { $mixed = $true; break }
-        }
-        if ($colType -and -not $mixed) { [void]$dt.Columns.Add($p, $colType) }
-        else { [void]$dt.Columns.Add($p) }
-    }
+    $types = New-Object 'type[]' $width
+    $asText = New-Object 'bool[]' $width
+    $rows = New-Object 'System.Collections.Generic.List[object[]]' $Data.Count
 
     foreach ($item in $Data) {
-        $row = $dt.NewRow()
-        foreach ($p in $props) {
-            $v = & $valueOf $item $p
-            if ($null -eq $v) { $row[$p] = [System.DBNull]::Value }
-            elseif ($dt.Columns[$p].DataType -eq [string]) { $row[$p] = "$v" }
-            else { $row[$p] = $v }
+        $values = New-Object 'object[]' $width
+        for ($c = 0; $c -lt $width; $c++) {
+            $v = $item.($names[$c])
+            if ($null -eq $v -or $v -is [System.DBNull]) { continue }
+            if ($v -is [psobject]) { $v = $v.PSObject.BaseObject }
+            if ($v -is [System.Collections.IEnumerable] -and $v -isnot [string]) {
+                # A list of one is its value, an empty list is no value
+                $v = foreach ($part in $v) { ,$part }
+                if ($null -eq $v) { continue }
+                # Only a number, date or flag: an object would lose its text
+                if ($v -is [psobject] -and $sortableTypes -contains $v.GetType()) { $v = $v.PSObject.BaseObject }
+            }
+            $values[$c] = $v
+            if ($asText[$c]) { continue }
+            $t = $v.GetType()
+            if ($null -eq $types[$c]) {
+                if ($sortableTypes -contains $t) { $types[$c] = $t } else { $asText[$c] = $true }
+            }
+            elseif ($types[$c] -ne $t) { $asText[$c] = $true }
         }
-        [void]$dt.Rows.Add($row)
+        $rows.Add($values)
     }
+
+    $dt = New-Object System.Data.DataTable
+    for ($c = 0; $c -lt $width; $c++) {
+        if ($null -eq $types[$c]) { $asText[$c] = $true }
+        if ($asText[$c]) { [void]$dt.Columns.Add($names[$c]) }
+        else { [void]$dt.Columns.Add($names[$c], $types[$c]) }
+    }
+    $dt.BeginLoadData()
+    foreach ($values in $rows) {
+        for ($c = 0; $c -lt $width; $c++) {
+            if ($asText[$c] -and $null -ne $values[$c]) { $values[$c] = "$($values[$c])" }
+        }
+        [void]$dt.Rows.Add($values)
+    }
+    $dt.EndLoadData()
 
     return ,$dt
 }
