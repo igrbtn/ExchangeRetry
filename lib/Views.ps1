@@ -492,15 +492,17 @@ function Get-TablePanelView {
         Text and Level of a read (Get-QueueStateView, Get-ReadFailureView and others).
     .PARAMETER Total
         Rows that were read, or nothing when there is no answer.
+    .PARAMETER Info
+        For the line of the buttons also when something is wrong (counts of the events).
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Title, $Total, $Shown, [Parameter(Mandatory)]$State)
+    param([Parameter(Mandatory)][string]$Title, $Total, $Shown, [Parameter(Mandatory)]$State, [string]$Info)
 
     $count = if ($null -eq $Total) { '' } elseif ($null -ne $Shown -and $Shown -ne $Total) { " ($Shown of $Total)" } else { " ($Total)" }
     $wrong = $State.Level -eq 'Error'
     [PSCustomObject]@{
         Title   = "$Title$count"
-        Info    = if ($wrong) { '' } else { $State.Text }
+        Info    = if ($Info) { $Info } elseif ($wrong) { '' } else { $State.Text }
         Level   = $State.Level
         Note    = if ($wrong) { $State.Text } else { '' }
         HasNote = $wrong
@@ -510,9 +512,10 @@ function Get-TablePanelView {
 function Get-MessageLimitView {
     # State of a good read of queue messages: a full page may not be all of them
     [CmdletBinding()]
-    param([int]$Count, [int]$ResultSize)
-    if ($Count -ge $ResultSize) { [PSCustomObject]@{ Text = "Limit reached: only the first $ResultSize messages are shown"; Level = 'Warning' } }
-    else { [PSCustomObject]@{ Text = ''; Level = '' } }
+    param([int]$Count, [int]$ResultSize, [datetime]$At = (Get-Date))
+    $asOf = "As of $($At.ToString('HH:mm:ss'))"
+    if ($Count -ge $ResultSize) { [PSCustomObject]@{ Text = "First $ResultSize only, limit reached. $asOf"; Level = 'Warning' } }
+    else { [PSCustomObject]@{ Text = $asOf; Level = '' } }
 }
 
 # --- Message Tracking --------------------------------------------------------

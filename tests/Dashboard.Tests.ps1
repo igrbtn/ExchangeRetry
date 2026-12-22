@@ -10,7 +10,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
-    foreach ($n in 'XamlLoader', 'Dialogs', 'Shell', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
+    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Shell', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
     . (Join-Path $PSScriptRoot 'WpfStandIns.ps1')

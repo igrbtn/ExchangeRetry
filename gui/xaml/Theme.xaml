@@ -28,6 +28,16 @@
   <Style TargetType="ToolTip">
     <Setter Property="FontFamily" Value="Segoe UI"/>
     <Setter Property="FontSize" Value="11pt"/>
+    <!-- The whole error of Exchange would be wider than the screen -->
+    <Setter Property="ContentTemplate">
+      <Setter.Value>
+        <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="800"/></DataTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="Menu" TargetType="ContextMenu">
+    <Setter Property="FontFamily" Value="Segoe UI"/>
+    <Setter Property="FontSize" Value="11pt"/>
   </Style>
 
   <!-- Texts -->
@@ -105,6 +115,25 @@
     <Setter Property="Background" Value="{DynamicResource BrushPanel}"/>
     <Setter Property="Padding" Value="10,4"/>
   </Style>
+  <!-- A head with buttons and what stands in it -->
+  <Style x:Key="PanelBar" TargetType="Border" BasedOn="{StaticResource PanelHead}">
+    <Setter Property="Padding" Value="10,0"/>
+  </Style>
+  <Style x:Key="BarTitle" TargetType="TextBlock" BasedOn="{StaticResource TitleText}">
+    <Setter Property="Margin" Value="0,0,16,0"/>
+  </Style>
+  <Style x:Key="ActionText" TargetType="TextBlock" BasedOn="{StaticResource HeadLevelText}">
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+  </Style>
+  <Style x:Key="SplitterRows" TargetType="GridSplitter">
+    <Setter Property="Height" Value="8"/>
+    <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="ResizeDirection" Value="Rows"/>
+    <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
+    <Setter Property="Background" Value="{DynamicResource BrushLine}"/>
+  </Style>
   <Style x:Key="PanelNote" TargetType="TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
@@ -139,12 +168,21 @@
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="BorderBrush" Value="{DynamicResource BrushAccent}"/>
   </Style>
+  <Style x:Key="BtnDanger" TargetType="Button" BasedOn="{StaticResource Btn}">
+    <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource BrushTextError}"/>
+  </Style>
   <Style x:Key="BtnToggle" TargetType="ToggleButton">
     <Setter Property="MinHeight" Value="32"/>
     <Setter Property="Padding" Value="12,2"/>
     <Setter Property="Margin" Value="8,2,0,2"/>
   </Style>
   <Style x:Key="Field" TargetType="ComboBox">
+    <Setter Property="Height" Value="32"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Margin" Value="0,3,8,3"/>
+  </Style>
+  <Style x:Key="TextField" TargetType="TextBox">
     <Setter Property="Height" Value="32"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
     <Setter Property="Margin" Value="0,3,8,3"/>

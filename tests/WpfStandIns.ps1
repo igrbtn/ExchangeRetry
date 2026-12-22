@@ -50,7 +50,7 @@ function Start-Request {
     param($Request, $OnComplete, $OnError, $OnStale, $State = @{}, $Stamp)
     if ($script:StartFails) { throw $script:StartFails }
     $script:Order += $Request.Name
-    $script:Started += [PSCustomObject]@{ Request = $Request; OnComplete = $OnComplete; OnError = $OnError; OnStale = $OnStale; State = $State }
+    $script:Started += [PSCustomObject]@{ Request = $Request; OnComplete = $OnComplete; OnError = $OnError; OnStale = $OnStale; State = $State; Stamp = $Stamp }
 }
 function Show-Message { param($Text, $Title, $Icon) $script:Boxes += "$Icon|$Title|$Text" }
 function Write-OperatorLog { param($Action, $Target, $Details) $script:Order += "log $Action $Target"; $script:OpLog += "$Action|$Target|$Details" }

@@ -72,12 +72,15 @@ Describe 'Head of a panel' {
         "$($v.Title)|$($v.Info)|$($v.Note)|$($v.HasNote)" | Should -Be 'Queues (2 of 5)|As of 1||False'
         $v = Get-TablePanelView -Title 'Queues' -Total $null -State ([PSCustomObject]@{ Text = 'UNAVAILABLE'; Level = 'Error' })
         "$($v.Title)|$($v.Info)|$($v.Note)|$($v.HasNote)" | Should -Be 'Queues||UNAVAILABLE|True'
+        (Get-TablePanelView -Title 'Recent errors' -Total 1 -State ([PSCustomObject]@{ Text = 'INCOMPLETE'; Level = 'Error' }) -Info 'FAIL: 1').Info | Should -Be 'FAIL: 1'
     }
 
     It 'a full page of messages is a warning' {
-        (Get-MessageLimitView -Count 499 -ResultSize 500).Level | Should -Be ''
-        $v = Get-MessageLimitView -Count 500 -ResultSize 500
-        "$($v.Level)|$($v.Text)" | Should -Be 'Warning|Limit reached: only the first 500 messages are shown'
+        $at = [datetime]'2026-12-22T10:20:30'
+        $v = Get-MessageLimitView -Count 499 -ResultSize 500 -At $at
+        "$($v.Level)|$($v.Text)" | Should -Be '|As of 10:20:30'
+        $v = Get-MessageLimitView -Count 500 -ResultSize 500 -At $at
+        "$($v.Level)|$($v.Text)" | Should -Be 'Warning|First 500 only, limit reached. As of 10:20:30'
     }
 }
 
