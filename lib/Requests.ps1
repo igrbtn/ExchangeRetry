@@ -456,12 +456,14 @@ function New-DnsHealthRequest {
             } else { $internal = Test-DomainMailHealth -Domain $Domain }
             $external = $null
             $externalError = $null
+            $externalReached = $false
             if ($ExternalDns) {
                 try {
                     if ($WithProbe) {
                         $read = Get-DomainMailRead -Domain $Domain -DnsServer $ExternalDns
                         $external = $read.Result
                         $externalError = $read.Error
+                        $externalReached = [bool]$read.Reached
                     } else { $external = Test-DomainMailHealth -Domain $Domain -DnsServer $ExternalDns }
                 } catch { $externalError = "$_" }
             }
@@ -471,6 +473,7 @@ function New-DnsHealthRequest {
                 External      = $external
                 ExternalDns   = $ExternalDns
                 ExternalError = $externalError
+                ExternalReached = $externalReached
             }
         }
         Parameters  = @{ Domain = $Domain; ExternalDns = $ExternalDns; WithProbe = [bool]$WithProbe }

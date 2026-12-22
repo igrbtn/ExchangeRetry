@@ -327,6 +327,29 @@ Describe 'Functions behind the Diagnostics tab' {
         (Get-DnsHealthView -Domain 'x.test' -Data $old).Text | Should -Not -Match 'not read'
     }
 
+    It 'DNS: a silent internal resolver is an error, the external view stays' {
+        $fake = 'function Resolve-DnsName { [CmdletBinding()] param($Name, $Type, $Server) $id = if ($Server) { "DNS_INFO_NO_RECORDS,X" } else { "ERROR_TIMEOUT,X" }; throw (New-Object System.Management.Automation.ErrorRecord ([Exception]"$Name : $id"), $id, "NotSpecified", $null) }'
+        $r = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) $fake
+        "$($null -eq $r.Internal)|$($r.InternalError)|$($r.External.Health)|$($r.ExternalError)" | Should -Be 'True|x.test : ERROR_TIMEOUT,X|Bad|'
+    }
+
+    It 'DNS: the firewall is a hint for a resolver that says nothing (<Id>), not for one that refuses' -TestCases @(
+        @{ Id = 'ERROR_TIMEOUT'; Code = 1460; Hint = $true }, @{ Id = 'DNS_ERROR_RCODE_REFUSED'; Code = 9005; Hint = $false }, @{ Id = 'DNS_ERROR_RCODE_SERVER_FAILURE'; Code = 9002; Hint = $false }
+    ) {
+        $fake = "$script:Refuse; function Resolve-DnsName { [CmdletBinding()] param(`$Name, `$Type, `$Server) if (`$Server) { Refuse '$Id' $Code } }"
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) $fake
+        $data.ExternalError | Should -Match $Id
+        (Get-DnsHealthView -Domain 'x.test' -Data $data).Text -match 'check firewall' | Should -Be $Hint
+        # The words of the old window
+        (Get-DnsHealthView -Domain 'x.test' -Data @{ Internal = $data.Internal; External = $null; ExternalDns = '9.9.9.9'; ExternalError = 'x' }).Text | Should -Match 'check firewall'
+    }
+
+    It 'the table of certificates keeps every one of three, in the order of the server' {
+        $table = (& $script:NewCerts @(400, 5, -3)).Table
+        @($table.Rows | ForEach-Object { "$($_.Subject) $($_.DaysUntilExpiry)" }) | Should -Be 'CN=c400 400', 'CN=c5 5', 'CN=c-3 -3'
+        @($table.Rows | ForEach-Object { $_.RowKey } | Select-Object -Unique).Count | Should -Be 3
+    }
+
     It 'DNS: a domain whose records are only absent is a complete check' {
         $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'none'; $script:PartDns"
         $view = Get-DnsPageView -Domain 'x.test' -Data $data

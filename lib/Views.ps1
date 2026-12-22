@@ -1009,7 +1009,7 @@ function Get-DnsHealthView {
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine("---------- EXTERNAL VIEW ($($Data.ExternalDns)) ----------")
         [void]$sb.AppendLine("  Query failed: $($Data.ExternalError)")
-        [void]$sb.AppendLine('  (check firewall: outbound DNS 53/udp+tcp to the external resolver)')
+        if (-not $Data.ExternalReached) { [void]$sb.AppendLine('  (check firewall: outbound DNS 53/udp+tcp to the external resolver)') }
     }
     $ih = if ($Data.Internal -or -not $Data.InternalError) { "$($Data.Internal.Health)".ToUpper() } else { 'N/A' }
     $eh = if ($Data.External) { "$($Data.External.Health)".ToUpper() } else { 'N/A' }

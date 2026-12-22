@@ -369,6 +369,29 @@ Describe 'Functions behind the Reports tab' {
         (Get-ReportStateView -Failures $r.Failures).Level | Should -Be 'Error'
     }
 
+    It '<Type>: every ERROR of the text is a missing part under its own section' -TestCases $script:Types {
+        $fake = (@('Get-Queue', 'Get-SendConnector', 'Get-ReceiveConnector', 'Get-TransportAgent', 'Get-AgentLog', 'Get-TransportConfig', 'Get-TransportService', 'Get-MessageTrackingLog', 'Get-ExchangeDiagnosticInfo') | ForEach-Object { "function $_ { throw 'denied' }" }) -join '; '
+        $r = Invoke-Job (New-ReportRequest -ReportType $Type -Server 'EX1', 'EX2' -WithFailures) $fake
+        $marks = @($r.Text -split "`r?`n" | Where-Object { $_ -cmatch 'ERROR|INCOMPLETE' })
+        $marks.Count | Should -BeGreaterThan 0
+        $r.Failures.Count | Should -Be $marks.Count
+        $sections = @($r.Failures | ForEach-Object { ($_ -split ': ')[0] })
+        if ($Type -eq 'DSN') { $sections | Should -Be 'DSN CONFIGURATION', 'DSN EVENTS', 'DSN EVENTS' }
+        if ($Type -eq 'AgentLog') { $sections | Should -Be 'TRANSPORT AGENTS', 'AGENT LOG' }
+        if ($Type -eq 'BackPressure') { $sections | Should -Be 'BACK PRESSURE / RESOURCE THROTTLING', 'BACK PRESSURE / RESOURCE THROTTLING', 'QUEUE DATABASE PATHS' }
+        $old = Invoke-Job (New-ReportRequest -ReportType $Type -Server 'EX1', 'EX2') $fake
+        ($r.Text -replace 'Generated: .*') | Should -Be ($old -replace 'Generated: .*')
+    }
+
+    It 'a server that never had an agent log is no missing part; the old window says what it did' {
+        $id = '[Server=EX1,RequestId=1,TimeStamp=1] [FailureCategory=Cmdlet-ArgumentException] C66732D4,Microsoft.Exchange.Management.AgentLog.GetAgentLog'
+        $fake = "function Get-TransportAgent {}; function Get-AgentLog { throw (New-Object System.Management.Automation.ErrorRecord ([Exception]'The location does not exist'), '$id', 'NotSpecified', `$null) }"
+        $r = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1' -WithFailures) $fake
+        $r.Failures.Count | Should -Be 0
+        $r.Text | Should -Match 'none: this server has no agent log'
+        Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1') $fake | Should -Match 'ERROR getting agent logs: The location does not exist'
+    }
+
     It 'the head of <Type> says what comes from the server of the session' -TestCases @(
         @{ Type = 'Pipeline'; Says = 'only the server of the session (EX1), not the scope' }, @{ Type = 'AgentLog'; Says = 'only the server of the session (EX1), not the scope' }
         @{ Type = 'Full'; Says = 'servers: EX2; agents and agent log: only the server of the session (EX1)' }, @{ Type = 'Queues'; Says = 'servers: EX2' }

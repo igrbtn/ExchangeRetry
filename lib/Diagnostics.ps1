@@ -406,8 +406,9 @@ function Get-DomainMailRead {
     <#
     .SYNOPSIS
         Test-DomainMailHealth that tells an answer from silence: Result, or Error when
-        the resolver does not answer about the domain at all. A name it does not know
-        has the health 'No such name', a check with unread parts 'Incomplete'.
+        the resolver does not answer about the domain at all; Reached says that it was
+        there but refused or failed. A name it does not know has the health
+        'No such name', a check with unread parts 'Incomplete'.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Domain, [string]$DnsServer)
@@ -419,7 +420,11 @@ function Get-DomainMailRead {
     try { $null = Resolve-DnsName -Name $Domain -Type MX -ErrorAction Stop @dns }
     catch {
         $kind = Get-DnsErrorKind -ErrorRecord $_
-        if ($kind -eq 'Unread') { return @{ Result = $null; Error = $(if ("$_") { "$_" } else { 'no answer' }) } }
+        if ($kind -eq 'Unread') {
+            # 9001 to 9018 are the reply codes of a DNS server
+            $reached = $_.FullyQualifiedErrorId -match 'DNS_ERROR_RCODE' -or $_.Exception.NativeErrorCode -in 9001..9018
+            return @{ Result = $null; Error = $(if ("$_") { "$_" } else { 'no answer' }); Reached = $reached }
+        }
     }
     $unread = New-Object System.Collections.ArrayList
     $result = Test-DomainMailHealth -Domain $Domain -DnsServer $DnsServer -Unread $unread
