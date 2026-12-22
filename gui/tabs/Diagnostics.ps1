@@ -211,7 +211,7 @@ function Update-Certificates {
     Set-ShellStatus 'Loading certificates...'
     $script:App.Ui.Diagnostics.LblCertsBusy.Visibility = 'Visible'
     try {
-        $null = Start-Request -Request (New-CertificatesRequest -WithTable) -State @{ Server = $script:AppState.Server } -OnComplete {
+        $null = Start-Request -Request (New-CertificatesRequest -WithTable -Server $script:AppState.Server) -State @{ Server = $script:AppState.Server } -OnComplete {
             param($result, $state)
             try {
                 $read = @($result) | Select-Object -First 1

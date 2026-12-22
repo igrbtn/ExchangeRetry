@@ -2947,6 +2947,7 @@ function Get-TransportReportData {
 
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Recent Agent Log Entries (last 100):')
+        $now.Section = 'AGENT LOG'
         try {
             # Get-AgentLog has no -Server parameter (Exchange 2013-2019/SE); it reads the session server's logs
             $agentLogs = Get-AgentLog -ErrorAction Stop | Select-Object -Last 100
@@ -2955,7 +2956,10 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR getting agent logs: $_"
+            # Asked without a location, so an argument error is the folder of the server that
+            # does not exist: no agent has ever logged. An ordinary mailbox server has none
+            if ($null -ne $Failures -and $_.FullyQualifiedErrorId -match 'Cmdlet-ArgumentException\].*GetAgentLog') { [void]$sb.AppendLine('  (none: this server has no agent log)') }
+            else { & $fail "  ERROR getting agent logs: $_" }
         }
     }
 
@@ -3026,6 +3030,7 @@ function Get-TransportReportData {
 
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Recent DSN Events (last 24h):')
+        $now.Section = 'DSN EVENTS'
         try {
             $dsnCount = 0
             foreach ($srv in $trackTargets) {
@@ -3147,7 +3152,14 @@ function Get-TransportReportData {
             try {
                 $diag = Get-ExchangeDiagnosticInfo -Server $srvName -Process EdgeTransport -Component ResourceThrottling -ErrorAction Stop
                 [void]$sb.AppendLine("Resource Throttling Diagnostics ($srvName):")
-                [void]$sb.AppendLine($diag)
+                # Over a remote session this is an object, not a string
+                [void]$sb.AppendLine("$diag")
+                # For a server that is not reached the cmdlet answers with an error in the text and raises none
+                if ($null -ne $Failures -and "$diag" -match '^\s*<Diagnostics>\s*<error>([^<]*)') {
+                    $why = $Matches[1].Trim()
+                    if ("$diag" -match '<message>\s*([^\r\n<]+)') { $why = "$why, $($Matches[1].Trim())" }
+                    [void]$Failures.Add("$($now.Section): ${srvName}: $why")
+                }
             }
             catch {
                 & $fail "  ERROR getting diagnostics ($srvName): $_"
@@ -3156,6 +3168,7 @@ function Get-TransportReportData {
 
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Queue Database Paths:')
+        $now.Section = 'QUEUE DATABASE PATHS'
         try {
             $tsParams = @{ ErrorAction = 'Stop' }
             if ($singleServer) { $tsParams['Identity'] = $singleServer }

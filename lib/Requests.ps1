@@ -469,7 +469,7 @@ function New-DnsHealthRequest {
         Mail records of a domain in two views: the system resolver (usually AD DNS
         with the internal zone) and a public resolver, what the rest of the world sees.
     .PARAMETER WithProbe
-        Ask first whether the resolver answers at all. One that is silent gives
+        Tell an answer from silence (Get-DomainMailRead). A silent resolver gives
         InternalError or ExternalError instead of a view without any record.
     #>
     [CmdletBinding()]
@@ -481,14 +481,23 @@ function New-DnsHealthRequest {
         AnyConnection = $true
         ScriptBlock = {
             param($Domain, $ExternalDns, $WithProbe)
-            $internalError = if ($WithProbe) { Get-DnsFailure -Domain $Domain }
-            $internal = if (-not $internalError) { Test-DomainMailHealth -Domain $Domain }
+            $internalError = $null
+            if ($WithProbe) {
+                $read = Get-DomainMailRead -Domain $Domain
+                $internal = $read.Result
+                $internalError = $read.Error
+            } else { $internal = Test-DomainMailHealth -Domain $Domain }
             $external = $null
             $externalError = $null
+            $externalReached = $false
             if ($ExternalDns) {
                 try {
-                    if ($WithProbe) { $externalError = Get-DnsFailure -Domain $Domain -DnsServer $ExternalDns }
-                    if (-not $externalError) { $external = Test-DomainMailHealth -Domain $Domain -DnsServer $ExternalDns }
+                    if ($WithProbe) {
+                        $read = Get-DomainMailRead -Domain $Domain -DnsServer $ExternalDns
+                        $external = $read.Result
+                        $externalError = $read.Error
+                        $externalReached = [bool]$read.Reached
+                    } else { $external = Test-DomainMailHealth -Domain $Domain -DnsServer $ExternalDns }
                 } catch { $externalError = "$_" }
             }
             return @{
@@ -497,6 +506,7 @@ function New-DnsHealthRequest {
                 External      = $external
                 ExternalDns   = $ExternalDns
                 ExternalError = $externalError
+                ExternalReached = $externalReached
             }
         }
         Parameters  = @{ Domain = $Domain; ExternalDns = $ExternalDns; WithProbe = [bool]$WithProbe }
@@ -523,22 +533,29 @@ function New-TransportRulesRequest {
 }
 
 function New-CertificatesRequest {
+    <#
+    .PARAMETER Server
+        Whose certificates. Without it those of the server the session runs on, which
+        in the Exchange Management Shell need not be the connected one.
+    #>
     [CmdletBinding()]
-    param([switch]$WithTable)
+    param([switch]$WithTable, [string]$Server)
 
     @{
         Name        = 'Certificates'
         Slot        = 'Certificates'
         ScriptBlock = {
-            param($WithTable)
+            param($WithTable, $Server)
             try {
-                $certs = @(Get-ExchangeCertificates)
+                $from = @{}
+                if ($Server) { $from['Server'] = $Server }
+                $certs = @(Get-ExchangeCertificates @from)
                 $failures = New-Object System.Collections.ArrayList
-                $bindings = @(Get-ConnectorCertificateBindings -Failures $failures)
+                $bindings = @(Get-ConnectorCertificateBindings -Failures $failures @from)
                 return @{ Certs = $certs; Bindings = $bindings; Failures = @($failures); Table = $(if ($WithTable) { ConvertTo-CertificateTable $certs }) }
             } catch { throw }
         }
-        Parameters  = @{ WithTable = [bool]$WithTable }
+        Parameters  = @{ WithTable = [bool]$WithTable; Server = $Server }
     }
 }
 

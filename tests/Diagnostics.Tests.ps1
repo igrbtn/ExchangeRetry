@@ -203,6 +203,7 @@ Describe 'Handlers of the Diagnostics tab' {
             & $script:Connected
             & $do
             $script:Tab.LblCertsBusy.Visibility | Should -Be 'Visible'
+            (& $script:LastJob 'Certificates').Request.Parameters.Server | Should -Be 'EX1'
             $read = & $script:NewCerts
             & $script:Bring 'Certificates' $read
             & $script:CertsHead | Should -Be 'Certificates (2)|from EX1, as of HH:mm:ss||'
@@ -277,16 +278,104 @@ Describe 'Functions behind the Diagnostics tab' {
                 @($ps.Invoke())[0]
             } finally { $ps.Dispose() }
         }
+        # Resolver by address: what it does with a query. Without a server the system DNS, that knows no such name
+        $script:Refuse = 'function Refuse($id, $code) { throw (New-Object System.Management.Automation.ErrorRecord (New-Object System.ComponentModel.Win32Exception $code, "$Name : $id"), "$id,X", "NotSpecified", $null) }'
+        $script:PartDns = $script:Refuse + '; function Resolve-DnsName { [CmdletBinding()] param($Name, $Type, $Server)
+            if ($Type -eq "MX") { return [PSCustomObject]@{ QueryType = "MX"; Preference = 10; NameExchange = "mx.x.test" } }
+            if ($Name -like $global:Silent) { Refuse "DNS_ERROR_RCODE_SERVER_FAILURE" 9002 }
+            if ($Type -eq "TXT" -and $Name -eq "x.test") { return [PSCustomObject]@{ QueryType = "TXT"; Strings = @("v=spf1 -all") } }
+            if ($Type -eq "TXT" -and $Name -eq "_dmarc.x.test") { return [PSCustomObject]@{ QueryType = "TXT"; Strings = @("v=DMARC1; p=reject") } }
+            Refuse "DNS_INFO_NO_RECORDS" 9501 }'
         # Server 9.9.9.9 is silent, every other one knows no such name
         $script:FakeDns = 'function Resolve-DnsName { [CmdletBinding()] param($Name, $Type, $Server) $id = if ($Server -eq "9.9.9.9") { "ERROR_TIMEOUT,X" } else { "DNS_ERROR_RCODE_NAME_ERROR,X" }; throw (New-Object System.Management.Automation.ErrorRecord ([Exception]"$Name : $id"), $id, "NotSpecified", $null) }'
     }
 
     It 'DNS: a silent resolver is an error, an unknown name is an answer' {
         $r = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) $script:FakeDns
-        "$($r.Internal.Health)|$($r.InternalError)|$($null -eq $r.External)" | Should -Be 'Bad||True'
+        "$($r.Internal.Health)|$($r.InternalError)|$($null -eq $r.External)" | Should -Be 'No such name||True'
         $r.ExternalError | Should -Match 'TIMEOUT'
         # The old window goes on without the question
         (Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9') $script:FakeDns).External.Health | Should -Be 'Bad'
+    }
+
+    It 'DNS: <Id> is <Kind>, by the number as well as by the name' -TestCases @(
+        @{ Id = 'DNS_ERROR_RCODE_NAME_ERROR'; Code = 9003; Kind = 'NoName' }, @{ Id = 'DNS_INFO_NO_RECORDS'; Code = 9501; Kind = 'NoRecord' }
+        @{ Id = 'DNS_ERROR_RCODE_SERVER_FAILURE'; Code = 9002; Kind = 'Unread' }, @{ Id = 'DNS_ERROR_RCODE_REFUSED'; Code = 9005; Kind = 'Unread' }, @{ Id = 'ERROR_TIMEOUT'; Code = 1460; Kind = 'Unread' }
+    ) {
+        $make = { param($e, $id) New-Object System.Management.Automation.ErrorRecord $e, $id, 'NotSpecified', $null }
+        Get-DnsErrorKind -ErrorRecord (& $make ([Exception]'x') "$Id,X") | Should -Be $Kind
+        Get-DnsErrorKind -ErrorRecord (& $make (New-Object System.ComponentModel.Win32Exception $Code) 'other') | Should -Be $Kind
+    }
+
+    It 'DNS: a resolver that fails on <Part> gives an incomplete check, not a missing record' -TestCases @(
+        @{ Part = 'SPF'; Silent = 'x.test' }, @{ Part = 'DMARC'; Silent = '_dmarc.*' }, @{ Part = 'DKIM'; Silent = 'selector2._domainkey.*' }
+        @{ Part = 'Autodiscover'; Silent = 'autodiscover.*' }, @{ Part = 'Autodiscover'; Silent = '_autodiscover.*' }, @{ Part = 'address of mx.x.test'; Silent = 'mx.*' }
+    ) {
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = '$Silent'; $script:PartDns"
+        $view = Get-DnsPageView -Domain 'x.test' -Data $data
+        "$($data.Internal.Health) $($view.State.Level)" | Should -Be 'Incomplete Error'
+        $view.State.Text | Should -Match "^INCOMPLETE, not read: internal $([regex]::Escape($Part)): .*SERVER_FAILURE$"
+        $view.Status | Should -Match 'internal=INCOMPLETE'
+        if ($Part -notlike 'address*') {
+            "$($data.Internal.Issues)" | Should -Match "$Part not read"
+            "$($data.Internal.Issues)" | Should -Not -Match "No $Part"
+            $view.Text | Should -Match 'NOT READ: .*SERVER_FAILURE'
+        }
+        # The old window reads and says what it always did
+        $old = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = '$Silent'; $script:PartDns"
+        $old.Internal.Health | Should -Not -Be 'Incomplete'
+        (Get-DnsHealthView -Domain 'x.test' -Data $old).Text | Should -Not -Match 'not read'
+    }
+
+    It 'DNS: a silent internal resolver is an error, the external view stays' {
+        $fake = 'function Resolve-DnsName { [CmdletBinding()] param($Name, $Type, $Server) $id = if ($Server) { "DNS_INFO_NO_RECORDS,X" } else { "ERROR_TIMEOUT,X" }; throw (New-Object System.Management.Automation.ErrorRecord ([Exception]"$Name : $id"), $id, "NotSpecified", $null) }'
+        $r = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) $fake
+        "$($null -eq $r.Internal)|$($r.InternalError)|$($r.External.Health)|$($r.ExternalError)" | Should -Be 'True|x.test : ERROR_TIMEOUT,X|Bad|'
+    }
+
+    It 'DNS: the firewall is a hint for a resolver that says nothing (<Id>), not for one that refuses' -TestCases @(
+        @{ Id = 'ERROR_TIMEOUT'; Code = 1460; Hint = $true }, @{ Id = 'DNS_ERROR_RCODE_REFUSED'; Code = 9005; Hint = $false }, @{ Id = 'DNS_ERROR_RCODE_SERVER_FAILURE'; Code = 9002; Hint = $false }
+    ) {
+        $fake = "$script:Refuse; function Resolve-DnsName { [CmdletBinding()] param(`$Name, `$Type, `$Server) if (`$Server) { Refuse '$Id' $Code } }"
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) $fake
+        $data.ExternalError | Should -Match $Id
+        (Get-DnsHealthView -Domain 'x.test' -Data $data).Text -match 'check firewall' | Should -Be $Hint
+        # The words of the old window
+        (Get-DnsHealthView -Domain 'x.test' -Data @{ Internal = $data.Internal; External = $null; ExternalDns = '9.9.9.9'; ExternalError = 'x' }).Text | Should -Match 'check firewall'
+    }
+
+    It 'services that a remote session does not bring are not shown as none' {
+        $row = { param($Services) (ConvertTo-CertificateTable @([PSCustomObject]@{ Subject = 'CN=a'; NotAfter = [datetime]'2027-01-02'; Status = 'Valid'; Services = $Services })).Rows[0].Services }
+        "$(& $row 'IIS, SMTP')|$(& $row 'None')|$(& $row $null)" | Should -Be 'IIS, SMTP|None|not sent by the server'
+    }
+
+    It 'the table of certificates keeps every one of three, in the order of the server' {
+        $table = (& $script:NewCerts @(400, 5, -3)).Table
+        @($table.Rows | ForEach-Object { "$($_.Subject) $($_.DaysUntilExpiry)" }) | Should -Be 'CN=c400 400', 'CN=c5 5', 'CN=c-3 -3'
+        @($table.Rows | ForEach-Object { $_.RowKey } | Select-Object -Unique).Count | Should -Be 3
+    }
+
+    It 'DNS: a domain whose records are only absent is a complete check' {
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'none'; $script:PartDns"
+        $view = Get-DnsPageView -Domain 'x.test' -Data $data
+        "$($data.Internal.Health)|$($view.State.Level)|$($data.Internal.Issues -join ', ')" | Should -Be 'Warning||No DKIM record found, No Autodiscover record (A/CNAME or SRV)'
+    }
+
+    It 'DNS: a name the resolver does not know is said in the head, beside a silent resolver too' {
+        $no = & $script:NewHealth 'x.test' 'No such name'
+        $view = Get-DnsPageView -Domain 'x.test' -Data (& $script:NewDns $no (& $script:NewHealth))
+        "$($view.State.Level)|$($view.State.Text)" | Should -Be 'Error|NO SUCH NAME: x.test is unknown to the internal DNS'
+        (Get-DnsPageView -Domain 'x.test' -Data (& $script:NewDns $no $no)).State.Text | Should -Be 'NO SUCH NAME: x.test is unknown to the internal and the external DNS'
+        (Get-DnsPageView -Domain 'x.test' -Data (& $script:NewDns $no $null -ExternalError 'timed out')).State.Text | Should -Be 'INCOMPLETE, not read: external (8.8.8.8): timed out. NO SUCH NAME: x.test is unknown to the internal DNS'
+    }
+
+    It 'certificates and bindings are asked of the named server; without a name as before' {
+        $fake = 'function Get-ExchangeCertificate { [CmdletBinding()] param($Server) [PSCustomObject]@{ Thumbprint = "T"; Subject = "CN=$Server"; Issuer = "CN=ca"; NotAfter = [datetime]"2030-01-02" } }
+            function Get-SendConnector { [PSCustomObject]@{ Name = "Out"; TlsCertificateName = "<I>CN=ca<S>CN=EX1" } }; function Get-ReceiveConnector {}'
+        $new = Invoke-Job (New-CertificatesRequest -WithTable -Server 'EX1') $fake
+        "$($new.Certs.Subject) $($new.Bindings.CertSubject)" | Should -Be 'CN=EX1 CN=EX1'
+        $old = Invoke-Job (New-CertificatesRequest) $fake
+        "$($old.Certs.Subject) $($old.Bindings.CertSubject)" | Should -Be 'CN= '
     }
 
     It 'rules and certificates come with their tables; a refused read is an error' {

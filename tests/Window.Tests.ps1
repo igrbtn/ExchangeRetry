@@ -333,6 +333,26 @@ Describe 'DNS check' {
     }
 }
 
+Describe 'Requests of the old window' {
+    It '<Button> asks without the additions of the new window' -TestCases @(
+        @{ Button = 'btnDnsCheck'; Flag = 'WithProbe' }, @{ Button = 'btnLoadRules'; Flag = 'WithTable' }, @{ Button = 'btnLoadCerts'; Flag = 'WithTable' }
+        @{ Button = 'btnLoadStats'; Flag = 'WithTable' }, @{ Button = 'btnRunReport'; Flag = 'WithFailures' }
+    ) {
+        $script:Started = @()
+        $txtDnsDomain = [PSCustomObject]@{ Text = 'x.test' }
+        $txtDnsExternal = [PSCustomObject]@{ Text = '' }
+        $cmbStatsPeriod = [PSCustomObject]@{ SelectedItem = 'Last 24h' }
+        $cmbReportType = [PSCustomObject]@{ SelectedItem = 'Queues' }
+        function Get-RequestScope { @{ Server = @('EX1'); ScopeError = '' } }
+        & (& $script:Handler $Button)
+        $script:Started.Count | Should -Be 1
+        $p = $script:Started[0].Request.Parameters
+        $p.ContainsKey($Flag) | Should -BeTrue
+        $p[$Flag] | Should -BeFalse
+        if ($Button -eq 'btnLoadCerts') { "$($p.Server)" | Should -Be '' }
+    }
+}
+
 Describe 'Running jobs' {
     BeforeAll { . (Join-Path $script:RepoRoot 'lib/Requests.ps1') }
     BeforeEach { Reset-AppState }
