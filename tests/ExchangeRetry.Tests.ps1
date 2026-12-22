@@ -402,6 +402,17 @@ Describe 'Invoke-MessageRetry' {
         $r = Invoke-MessageRetry -MessageIdentities 'EX1\3\1'
         "$($r.Success) $($r.Skipped) $($r.Unsure) $($r.Error)" | Should -Be 'False False False gone'
     }
+
+    It 'errors that do not stop, as Exchange writes them, count all the same, and nothing asks' {
+        $script:Asked = @()
+        function script:Get-Message { [CmdletBinding()] param($Identity) if ($Identity -eq 'unread') { Write-Error 'denied' } else { [PSCustomObject]@{ Status = 'Suspended' } } }
+        function script:Resume-Message { [CmdletBinding(SupportsShouldProcess)] param($Identity) $script:Asked += "$($PSBoundParameters['Confirm'])"; if ($Identity -eq 'gone') { Write-Error 'not there' } }
+        # As in a job, whatever the test run uses
+        $ErrorActionPreference = 'Continue'
+        $r = @(Invoke-MessageRetry -MessageIdentities 'gone', 'unread' 2>$null)
+        @($r | ForEach-Object { "$($_.Success) $($_.Unsure) $($_.Error)" }) | Should -Be @('False False not there', 'True True status before not read: denied')
+        $script:Asked | Should -Be @('False', 'False') -Because 'a question of the cmdlet cannot be answered in a job'
+    }
 }
 
 Describe 'Multi-server scope' {

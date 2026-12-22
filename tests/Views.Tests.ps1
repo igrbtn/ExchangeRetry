@@ -380,7 +380,7 @@ Describe 'Queue views' {
         @{ Case = 'nothing was suspended'; Ids = 'Retry', 'Ready'; Level = 'Warning'; Status = 'RetryMessage: 0 resumed, 2 not suspended and left as they were. For messages in status Retry use Retry Queue' }
         @{ Case = 'a part, none waits for a retry'; Ids = 'Suspended', 'Active'; Level = 'Warning'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were' }
         @{ Case = 'status not known'; Ids = 'Suspended', 'PendingSuspend'; Level = 'Warning'; Status = 'RetryMessage: 1 resumed, 1 sent to be resumed, not known whether suspended' }
-        @{ Case = 'and a failure'; Ids = 'Suspended', 'Retry', 'bad'; Level = 'Error'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were, 1 failed. For messages in status Retry use Retry Queue - gone' }
+        @{ Case = 'and a failure'; Ids = 'Suspended', 'Retry', 'bad'; Level = 'Error'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were, 1 failed - gone. For messages in status Retry use Retry Queue' }
     ) {
         $results = @(foreach ($s in $Ids) {
             [PSCustomObject]@{ Identity = $s; Status = $s; Success = $s -in 'Suspended', 'PendingSuspend'; Skipped = $s -in 'Retry', 'Ready', 'Active'; Unsure = $s -eq 'PendingSuspend'; Error = $(if ($s -eq 'bad') { 'gone' } else { 'why' }) }

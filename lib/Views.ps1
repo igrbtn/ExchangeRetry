@@ -376,7 +376,7 @@ function Get-MessageActionView {
                 Details = if ($item.Unsure) { "SENT: $($item.Error)" } elseif ($item.Success) { 'OK' } elseif ($item.Skipped) { "SKIPPED: $($item.Error)" } elseif ($item.Unknown) { "UNKNOWN: $($item.Error)" } else { "FAILED: $($item.Error)" }
             }
         })
-        Status     = if ($failed.Count -gt 0) { "${Action}: $counts$hint - $($failed[0].Error)" }
+        Status     = if ($failed.Count -gt 0) { "${Action}: $counts - $($failed[0].Error)$hint" }
             elseif ($isRetry) { "${Action}: $counts$hint" }
             else { "${Action}: $ok $(if ($Noun) { $Noun } else { 'message(s)' }) processed" }
         Level      = if ($failed.Count -gt 0) { 'Error' } elseif ($skipped -or $unsure) { 'Warning' } else { 'Ok' }
