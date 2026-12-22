@@ -69,7 +69,7 @@
 
 ```
   ExchangeRetry.ps1 (WinForms)          ExchangeRetry.Wpf.ps1 (WPF)
-  all tabs, the working tool            all tabs but Logs
+  all tabs, the working tool            all seven tabs   
         |                                     |
   lib/AsyncRunnerWinForms.ps1           gui/XamlLoader.ps1, gui/Dialogs.ps1,
   Jobs panel, WinForms timer            gui/Shell.ps1, gui/tabs, gui/xaml
