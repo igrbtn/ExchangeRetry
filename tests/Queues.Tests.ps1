@@ -85,7 +85,7 @@ Describe 'Handlers of the Queues tab' {
             foreach ($m in [regex]::Matches([System.IO.File]::ReadAllText((Join-Path $script:GuiRoot 'xaml/Queues.xaml')), '<(\w+) x:Name="(\w+)"')) {
                 $name = $m.Groups[2].Value
                 $ui[$name] = switch ($m.Groups[1].Value) {
-                    'DataGrid' { & $script:NewControl $name @{ Name = $name; Items = @(); SelectedItem = $null; SelectedItems = @() } 'SelectionChanged', 'PreviewMouseWheel', 'PreviewMouseRightButtonDown' }
+                    'DataGrid' { & $script:NewControl $name @{ Name = $name; Items = @(); SelectedItem = $null; SelectedItems = @() } 'SelectionChanged', 'PreviewMouseWheel', 'PreviewMouseRightButtonDown', 'MouseDoubleClick' }
                     'TextBox' { & $script:NewControl $name @{ Text = ''; Focused = $false } 'TextChanged' | Add-Member ScriptMethod Focus { $this.Focused = $true } -PassThru }
                     default { & $script:NewControl $name @{ Text = ''; Tag = ''; Visibility = 'Collapsed'; IsEnabled = $false; IsChecked = $false; DataContext = $null; Content = '' } 'Click', 'SizeChanged' }
                 }
@@ -383,6 +383,47 @@ Describe 'Handlers of the Queues tab' {
             $wheel = [PSCustomObject]@{ Delta = 120; Handled = $false }
             & $script:Handlers["$Grid.PreviewMouseWheel"] 'grid' $wheel
             "$($script:Tab.Page.VerticalOffset) $($wheel.Handled)" | Should -Be '52 True'
+        }
+    }
+
+    Context 'Jump to Message Tracking' {
+        BeforeEach {
+            # The tab itself has its own tests (Tracking.Tests.ps1)
+            $script:Tracked = @()
+            function script:Show-TrackedMessage { param($MessageId, $Time) $script:Tracked += "$MessageId $(([datetime]$Time).ToString('MM-dd HH:mm'))" }
+            $script:DoubleClick = { param($Row, $Button = 'Left') Mock Get-GridRowAt { $Source }; & $script:Handlers['GridErrors.MouseDoubleClick'] $script:Tab.GridErrors ([PSCustomObject]@{ ChangedButton = $Button; OriginalSource = $(if ($Row) { [PSCustomObject]@{ Item = $Row } }) }) }
+        }
+
+        It 'the menu tracks the one selected message from the time it was received' {
+            & $script:Open
+            $script:Tab.MnuTrackMsg.IsEnabled | Should -BeFalse
+            & $script:Click 'MnuTrackMsg'
+            $script:Tracked.Count | Should -Be 0
+            & $script:Pick 'GridMessages' 'EX1\3\2'
+            $script:Tab.MnuTrackMsg.IsEnabled | Should -BeTrue
+            & $script:Click 'MnuTrackMsg'
+            $script:Tracked | Should -Be '<m2@x> 12-22 09:00'
+            & $script:Pick 'GridMessages' 'EX1\3\2', 'EX1\3\3'
+            $script:Tab.MnuTrackMsg.IsEnabled | Should -BeFalse
+            & $script:Pick 'GridMessages' 'EX1\3\2'
+            $script:Tab.GridMessages.SelectedItem['MessageId'] = ''
+            & $script:Handlers['GridMessages.SelectionChanged']
+            $script:Tab.MnuTrackMsg.IsEnabled | Should -BeFalse
+        }
+
+        It 'a double click on an error tracks the message of the row under the mouse' {
+            & $script:Open
+            $row = $script:Tab.GridErrors.Items[1]
+            & $script:DoubleClick $row
+            $script:Tracked | Should -Be '<e2@x> 12-22 09:02'
+            & $script:DoubleClick $row 'Right'
+            # On a header or below the last row
+            & $script:DoubleClick $null
+            $script:Tracked.Count | Should -Be 1
+            $row['MessageId'] = ''
+            & $script:DoubleClick $row
+            $script:Tracked.Count | Should -Be 1
+            $script:Ui.LblStatus.Text | Should -Match 'no Message-ID'
         }
     }
 

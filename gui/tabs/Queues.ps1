@@ -66,6 +66,18 @@ function Initialize-QueuesTab {
     $ui.MnuCopyQueue.Add_Click({ Copy-GridValue -Grid $script:App.Ui.Queues.GridQueues -Column 'Identity' })
     $ui.MnuCopyMsg.Add_Click({ Copy-GridValue -Grid $script:App.Ui.Queues.GridMessages -Column 'MessageId' })
 
+    $ui.MnuTrackMsg.Add_Click({
+        $row = $script:App.Ui.Queues.GridMessages.SelectedItem
+        if ($null -ne $row) { Open-RowTracking -Row $row -TimeColumn 'DateReceived' }
+    })
+    $ui.GridErrors.Add_MouseDoubleClick({
+        param($s, $e)
+        if ("$($e.ChangedButton)" -ne 'Left') { return }
+        # Not the selected row: a double click on a header or below the rows means none
+        $container = Get-GridRowAt -Grid $s -Source $e.OriginalSource
+        if ($container) { Open-RowTracking -Row $container.Item -TimeColumn 'Timestamp' }
+    })
+
     $ui.BtnErrors.Add_Click({ Switch-RecentErrors })
     $ui.BtnRefreshErrors.Add_Click({ Update-RecentErrors })
     $ui.BtnExportErrors.Add_Click({ Export-ShownData -Data $script:App.Queues.Events -DefaultName 'errors' })
@@ -181,6 +193,8 @@ function Set-QueuesButtons {
     foreach ($item in $ui.BtnRetryQueue, $ui.BtnSuspendQueue, $ui.BtnResumeQueue, $ui.MnuRetryQueue, $ui.MnuSuspendQueue, $ui.MnuResumeQueue, $ui.MnuCopyQueue) { $item.IsEnabled = $queue }
     $count = $ui.GridMessages.SelectedItems.Count
     $message = $count -gt 0
+    # One message: the search takes one Message-ID
+    $ui.MnuTrackMsg.IsEnabled = $count -eq 1 -and [bool]"$($ui.GridMessages.SelectedItem['MessageId'])"
     $ui.LblPicked.Text = if ($message) { "$count selected" } else { '' }
     foreach ($item in $ui.BtnRetryMsg, $ui.BtnSuspendMsg, $ui.BtnRemoveMsg, $ui.MnuRetryMsg, $ui.MnuSuspendMsg, $ui.MnuRemoveMsg, $ui.MnuCopyMsg) { $item.IsEnabled = $message }
 }
@@ -246,6 +260,15 @@ function Show-MessagesFailure {
     param([string]$Reason)
     Set-QueueMessages -State (Get-ReadFailureView -Label 'MESSAGES UNAVAILABLE' -Reason $Reason)
     Set-ShellStatus "Message load error: $Reason"
+}
+
+function Open-RowTracking {
+    # The message of a row, in the Message Tracking tab
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Row, [Parameter(Mandatory)][string]$TimeColumn)
+    $id = "$($Row['MessageId'])"
+    if (-not $id) { Set-ShellStatus 'Message Tracking: this row has no Message-ID'; return }
+    Show-TrackedMessage -MessageId $id -Time $Row[$TimeColumn]
 }
 
 # --- Actions -----------------------------------------------------------------
