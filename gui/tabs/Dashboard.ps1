@@ -6,7 +6,7 @@
     from lib/Views.ps1 (Get-DashboardView, Get-DashboardEmptyView); Dashboard.xaml
     binds to its members, so drawing is one assignment.
 .NOTES
-    Version: 0.8.3
+    Version: 0.8.4
 #>
 
 function Initialize-DashboardTab {

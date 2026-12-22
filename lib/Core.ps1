@@ -2676,10 +2676,14 @@ function Get-TransportReportData {
 
         [string[]]$Server,
 
-        [string]$ScopeError
+        [string]$ScopeError,
+
+        # Gets a line for every part of the report that could not be read
+        [System.Collections.IList]$Failures
     )
 
     $sb = [System.Text.StringBuilder]::new()
+    $now = @{ Section = 'SERVERS' }
 
     # Per-server cmdlets iterate these targets; a single $null means "local"
     $serverTargets = @($Server | Where-Object { $_ })
@@ -2688,10 +2692,17 @@ function Get-TransportReportData {
 
     # -- Helper: section separator --
     $sep = { param($title)
+        $now.Section = $title
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine(('=' * 80))
         [void]$sb.AppendLine("  $title")
         [void]$sb.AppendLine(('=' * 80))
+    }
+
+    # -- Helper: a part that could not be read --
+    $fail = { param($text)
+        [void]$sb.AppendLine($text)
+        if ($null -ne $Failures) { [void]$Failures.Add("$($now.Section): $("$text".Trim())") }
     }
 
     # -- Queues --
@@ -2700,7 +2711,7 @@ function Get-TransportReportData {
         try {
             $read = Get-QueueRead -Server $Server
             $queues = @($read.Queues)
-            if ($read.Errors.Count -gt 0) { [void]$sb.AppendLine("  INCOMPLETE, servers not read: $($read.Errors -join '; ')") }
+            if ($read.Errors.Count -gt 0) { & $fail "  INCOMPLETE, servers not read: $($read.Errors -join '; ')" }
 
             # Summary by status
             $byStatus = $queues | Group-Object Status
@@ -2729,7 +2740,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2750,7 +2761,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
 
         & $sep 'RECEIVE CONNECTORS'
@@ -2772,7 +2783,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2787,11 +2798,12 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR getting agents: $_")
+            & $fail "  ERROR getting agents: $_"
         }
 
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Recent Agent Log Entries (last 100):')
+        $now.Section = 'AGENT LOG'
         try {
             # Get-AgentLog has no -Server parameter (Exchange 2013-2019/SE); it reads the session server's logs
             $agentLogs = Get-AgentLog -ErrorAction Stop | Select-Object -Last 100
@@ -2800,7 +2812,10 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR getting agent logs: $_")
+            # Asked without a location, so an argument error is the folder of the server that
+            # does not exist: no agent has ever logged. An ordinary mailbox server has none
+            if ($null -ne $Failures -and $_.FullyQualifiedErrorId -match 'Cmdlet-ArgumentException\].*GetAgentLog') { [void]$sb.AppendLine('  (none: this server has no agent log)') }
+            else { & $fail "  ERROR getting agent logs: $_" }
         }
     }
 
@@ -2819,7 +2834,7 @@ function Get-TransportReportData {
             [void]$sb.AppendLine("  TLSReceiveDomainSecureList: $(($tc.TLSReceiveDomainSecureList -join ', '))")
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
 
         & $sep 'TRANSPORT SERVICE SETTINGS'
@@ -2846,7 +2861,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2866,11 +2881,12 @@ function Get-TransportReportData {
             [void]$sb.AppendLine("  ExternalDsnSendHtml            : $($tc.ExternalDsnSendHtml)")
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
 
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Recent DSN Events (last 24h):')
+        $now.Section = 'DSN EVENTS'
         try {
             $dsnCount = 0
             foreach ($srv in $trackTargets) {
@@ -2888,7 +2904,7 @@ function Get-TransportReportData {
                     }
                 }
                 catch {
-                    [void]$sb.AppendLine("  ($srv ERROR: $_)")
+                    & $fail "  ($srv ERROR: $_)"
                 }
             }
             if ($dsnCount -eq 0) {
@@ -2896,7 +2912,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2905,7 +2921,7 @@ function Get-TransportReportData {
         & $sep 'DELIVERY SUMMARY (last 24 hours)'
         try {
             $read = Get-TrackingEventsForPeriod -Server $Server -Start (Get-Date).AddHours(-24)
-            foreach ($e in $read.Errors) { [void]$sb.AppendLine("  (INCOMPLETE, not read: $e)") }
+            foreach ($e in $read.Errors) { & $fail "  (INCOMPLETE, not read: $e)" }
             $allLogs = [System.Collections.Generic.List[PSObject]]::new()
             foreach ($entry in @($read.Events)) { $allLogs.Add($entry) }
 
@@ -2963,7 +2979,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2980,7 +2996,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2992,15 +3008,24 @@ function Get-TransportReportData {
             try {
                 $diag = Get-ExchangeDiagnosticInfo -Server $srvName -Process EdgeTransport -Component ResourceThrottling -ErrorAction Stop
                 [void]$sb.AppendLine("Resource Throttling Diagnostics ($srvName):")
-                [void]$sb.AppendLine($diag)
+                # Over a remote session this is an object, not a string
+                [void]$sb.AppendLine("$diag")
+                if ($null -ne $Failures -and -not "$diag".Trim()) { [void]$Failures.Add("$($now.Section): ${srvName}: no diagnostics came back") }
+                # For a server that is not reached the cmdlet answers with an error in the text and raises none
+                if ($null -ne $Failures -and "$diag" -match '^\s*<Diagnostics>\s*<error>([^<]*)') {
+                    $why = $Matches[1].Trim()
+                    if ("$diag" -match '<message>\s*([^\r\n<]+)') { $why = "$why, $($Matches[1].Trim())" }
+                    [void]$Failures.Add("$($now.Section): ${srvName}: $why")
+                }
             }
             catch {
-                [void]$sb.AppendLine("  ERROR getting diagnostics ($srvName): $_")
+                & $fail "  ERROR getting diagnostics ($srvName): $_"
             }
         }
 
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('Queue Database Paths:')
+        $now.Section = 'QUEUE DATABASE PATHS'
         try {
             $tsParams = @{ ErrorAction = 'Stop' }
             if ($singleServer) { $tsParams['Identity'] = $singleServer }
@@ -3012,7 +3037,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -3020,7 +3045,7 @@ function Get-TransportReportData {
     [void]$sb.AppendLine("Exchange Transport Report: $ReportType")
     [void]$sb.AppendLine("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
     if ($serverTargets.Count -gt 0) { [void]$sb.AppendLine("Servers: $($serverTargets -join ', ')") }
-    if ($ScopeError) { [void]$sb.AppendLine("INCOMPLETE, not read: $(Format-ScopeError $ScopeError)") }
+    if ($ScopeError) { & $fail "INCOMPLETE, not read: $(Format-ScopeError $ScopeError)" }
 
     switch ($ReportType) {
         'Queues'       { & $buildQueues }

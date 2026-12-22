@@ -13,7 +13,7 @@
     an action: it changes something on the server, so its outcome always reaches
     the callbacks, and it runs only on the connection it was confirmed for.
 .NOTES
-    Version: 0.8.3
+    Version: 0.8.4
 #>
 
 function Start-Request {
@@ -435,60 +435,94 @@ function New-DnsHealthRequest {
     .SYNOPSIS
         Mail records of a domain in two views: the system resolver (usually AD DNS
         with the internal zone) and a public resolver, what the rest of the world sees.
+    .PARAMETER WithProbe
+        Tell an answer from silence (Get-DomainMailRead). A silent resolver gives
+        InternalError or ExternalError instead of a view without any record.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Domain, [string]$ExternalDns)
+    param([Parameter(Mandatory)][string]$Domain, [string]$ExternalDns, [switch]$WithProbe)
 
     @{
         Name        = "DNS $Domain"
         Slot        = 'Dns'
         AnyConnection = $true
         ScriptBlock = {
-            param($Domain, $ExternalDns)
-            $internal = Test-DomainMailHealth -Domain $Domain
+            param($Domain, $ExternalDns, $WithProbe)
+            $internalError = $null
+            if ($WithProbe) {
+                $read = Get-DomainMailRead -Domain $Domain
+                $internal = $read.Result
+                $internalError = $read.Error
+            } else { $internal = Test-DomainMailHealth -Domain $Domain }
             $external = $null
             $externalError = $null
+            $externalReached = $false
             if ($ExternalDns) {
-                try { $external = Test-DomainMailHealth -Domain $Domain -DnsServer $ExternalDns }
-                catch { $externalError = "$_" }
+                try {
+                    if ($WithProbe) {
+                        $read = Get-DomainMailRead -Domain $Domain -DnsServer $ExternalDns
+                        $external = $read.Result
+                        $externalError = $read.Error
+                        $externalReached = [bool]$read.Reached
+                    } else { $external = Test-DomainMailHealth -Domain $Domain -DnsServer $ExternalDns }
+                } catch { $externalError = "$_" }
             }
             return @{
                 Internal      = $internal
+                InternalError = $internalError
                 External      = $external
                 ExternalDns   = $ExternalDns
                 ExternalError = $externalError
+                ExternalReached = $externalReached
             }
         }
-        Parameters  = @{ Domain = $Domain; ExternalDns = $ExternalDns }
+        Parameters  = @{ Domain = $Domain; ExternalDns = $ExternalDns; WithProbe = [bool]$WithProbe }
     }
 }
 
 function New-TransportRulesRequest {
     [CmdletBinding()]
-    param()
+    param([switch]$WithTable)
 
     @{
         Name        = 'TransportRules'
         Slot        = 'TransportRules'
-        ScriptBlock = { return @(Get-ExchangeTransportRules) }
-        Parameters  = @{}
+        ScriptBlock = {
+            param($WithTable)
+            if (-not $WithTable) { return @(Get-ExchangeTransportRules) }
+            try {
+                $rules = @(Get-ExchangeTransportRules)
+                return [PSCustomObject]@{ Rules = $rules; Table = ConvertTo-RuleTable $rules }
+            } catch { throw }
+        }
+        Parameters  = @{ WithTable = [bool]$WithTable }
     }
 }
 
 function New-CertificatesRequest {
+    <#
+    .PARAMETER Server
+        Whose certificates. Without it those of the server the session runs on, which
+        in the Exchange Management Shell need not be the connected one.
+    #>
     [CmdletBinding()]
-    param()
+    param([switch]$WithTable, [string]$Server)
 
     @{
         Name        = 'Certificates'
         Slot        = 'Certificates'
         ScriptBlock = {
-            $certs = @(Get-ExchangeCertificates)
-            $failures = New-Object System.Collections.ArrayList
-            $bindings = @(Get-ConnectorCertificateBindings -Failures $failures)
-            return @{ Certs = $certs; Bindings = $bindings; Failures = @($failures) }
+            param($WithTable, $Server)
+            try {
+                $from = @{}
+                if ($Server) { $from['Server'] = $Server }
+                $certs = @(Get-ExchangeCertificates @from)
+                $failures = New-Object System.Collections.ArrayList
+                $bindings = @(Get-ConnectorCertificateBindings -Failures $failures @from)
+                return @{ Certs = $certs; Bindings = $bindings; Failures = @($failures); Table = $(if ($WithTable) { ConvertTo-CertificateTable $certs }) }
+            } catch { throw }
         }
-        Parameters  = @{}
+        Parameters  = @{ WithTable = [bool]$WithTable; Server = $Server }
     }
 }
 
@@ -502,7 +536,7 @@ function New-StatisticsRequest {
         As the window names it: Last 1h, Last 6h, Last 24h, Last 7d.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Period, [string[]]$Server = @(), [string]$ScopeError, [datetime]$Now = (Get-Date))
+    param([Parameter(Mandatory)][string]$Period, [string[]]$Server = @(), [string]$ScopeError, [datetime]$Now = (Get-Date), [switch]$WithTable)
 
     $hours = switch ($Period) {
         'Last 1h' { 1 }
@@ -517,16 +551,29 @@ function New-StatisticsRequest {
         Name        = "Statistics ($Period)"
         Slot        = 'Statistics'
         ScriptBlock = {
-            param($Params)
-            return Get-StatisticsData @Params
+            param($Params, $WithTable)
+            if (-not $WithTable) { return Get-StatisticsData @Params }
+            try {
+                $data = Get-StatisticsData @Params
+                $tables = @{}
+                foreach ($name in 'Sender', 'Recipient', 'Domain', 'Hourly', 'Connector') { $tables[$name] = ConvertTo-StatisticsTable $data.$name }
+                return [PSCustomObject]@{ Data = $data; Tables = $tables }
+            } catch { throw }
         }
-        Parameters  = @{ Params = $p }
+        Parameters  = @{ Params = $p; WithTable = [bool]$WithTable }
     }
 }
 
 function New-ReportRequest {
+    <#
+    .SYNOPSIS
+        One report as text.
+    .PARAMETER WithFailures
+        Return Text and Failures, the parts that could not be read: in a long text
+        they are easily overlooked.
+    #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$ReportType, [string[]]$Server = @(), [string]$ScopeError)
+    param([Parameter(Mandatory)][string]$ReportType, [string[]]$Server = @(), [string]$ScopeError, [switch]$WithFailures)
 
     $p = @{ ReportType = $ReportType; ScopeError = $ScopeError }
     if ($Server.Count -gt 0) { $p['Server'] = $Server }
@@ -534,10 +581,15 @@ function New-ReportRequest {
         Name        = "Report: $ReportType"
         Slot        = 'Report'
         ScriptBlock = {
-            param($Params)
-            return (Get-TransportReportData @Params)
+            param($Params, $WithFailures)
+            if (-not $WithFailures) { return (Get-TransportReportData @Params) }
+            try {
+                $failures = New-Object System.Collections.ArrayList
+                $text = Get-TransportReportData @Params -Failures $failures
+                return [PSCustomObject]@{ Text = "$text"; Failures = @($failures) }
+            } catch { throw }
         }
-        Parameters  = @{ Params = $p }
+        Parameters  = @{ Params = $p; WithFailures = [bool]$WithFailures }
     }
 }
 

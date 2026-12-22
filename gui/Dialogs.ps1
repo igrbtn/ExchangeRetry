@@ -2,7 +2,7 @@
 .SYNOPSIS
     Message boxes of the window, the save dialog and the clipboard.
 .NOTES
-    Version: 0.8.3
+    Version: 0.8.4
 #>
 
 function Show-Message {
@@ -46,9 +46,9 @@ function Confirm-Action {
 function Get-SavePath {
     # File the operator chose, or nothing
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$DefaultName, [switch]$CsvOnly)
+    param([Parameter(Mandatory)][string]$DefaultName, [switch]$CsvOnly, [switch]$AsText)
     $dialog = New-Object Microsoft.Win32.SaveFileDialog
-    $dialog.Filter = if ($CsvOnly) { 'CSV Files (*.csv)|*.csv' } else { 'CSV Files (*.csv)|*.csv|JSON Files (*.json)|*.json' }
+    $dialog.Filter = if ($AsText) { 'Text Files (*.txt)|*.txt|All Files (*.*)|*.*' } elseif ($CsvOnly) { 'CSV Files (*.csv)|*.csv' } else { 'CSV Files (*.csv)|*.csv|JSON Files (*.json)|*.json' }
     $dialog.FileName = "$DefaultName-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     if ($dialog.ShowDialog($script:App.Window)) { $dialog.FileName }
 }
@@ -72,6 +72,31 @@ function Export-ShownData {
         $null = Export-ResultsToFile -Data $Data -FilePath $path -Format $(if ($path -match '\.json$' -and $Columns.Count -eq 0) { 'JSON' } else { 'CSV' }) -Columns $Columns
         Set-ShellStatus "Exported to $path"
     } catch { Set-ShellStatus "Export error: $_" }
+}
+
+function Save-ShownText {
+    # Ask for a file and write a text
+    [CmdletBinding()]
+    param([string]$Text, [Parameter(Mandatory)][string]$DefaultName)
+    if (-not $Text) {
+        Show-Message -Text 'No report to save.' -Title 'Save'
+        return
+    }
+    try {
+        $path = Get-SavePath -DefaultName $DefaultName -AsText
+        if (-not $path) { return }
+        Set-Content -LiteralPath $path -Value $Text -Encoding UTF8 -ErrorAction Stop
+        Set-ShellStatus "Report saved to $path"
+    } catch { Set-ShellStatus "Save error: $_" }
+}
+
+function Get-OpenPath {
+    # Text file the operator chose, or nothing
+    [CmdletBinding()]
+    param()
+    $dialog = New-Object Microsoft.Win32.OpenFileDialog
+    $dialog.Filter = 'Text Files (*.txt)|*.txt|All Files (*.*)|*.*'
+    if ($dialog.ShowDialog($script:App.Window)) { $dialog.FileName }
 }
 
 function Set-ClipboardText {

@@ -8,7 +8,7 @@
     the window. Its own timers fell silent while the mouse rested over a table
     (docs/gui-wpf.md, 4.3), so none is used here.
 .NOTES
-    Version: 0.8.3
+    Version: 0.8.4
 #>
 
 function Initialize-Shell {
@@ -51,6 +51,7 @@ function Add-ShellTab {
         Clear     param($text): the server has changed, drop its data and show the text
         Connected first read after a Connect
         Auto      auto-refresh
+        Domains   param($reason): the accepted domains were read, or why not
         Refresh   F5
         Export    Ctrl+E
         Find      Ctrl+F: focus the filter
@@ -217,9 +218,11 @@ function Complete-ShellConnect {
     $null = Start-Request -Request (New-AcceptedDomainsRequest) -OnComplete {
         param($result)
         $script:App.AcceptedDomains = @($result)
+        Invoke-ShellTab -Action Domains
     } -OnError {
         param($err)
         Set-ShellStatus "Accepted domains: $err"
+        Invoke-ShellTab -Action Domains -Argument "$err"
     }
 
     try { Invoke-ShellTab -Action Connected } catch { $failed += "$_" }

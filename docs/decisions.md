@@ -2,6 +2,27 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.8.4 (T-44)
+
+- Header Analyzer: any change of the text empties the result, not only the next Analyze. Rows of one message can never stand beside the text of another (B10). The old window keeps them until Analyze.
+- Header Analyzer has no Clear action: it asks no server, so Connect and Disconnect leave it alone. The same goes for the DNS result and the typed domain, as in the old window.
+- DNS, new window only: every query is judged on its own. "No such name" and "no such record" are answers; a time out, a refusal or a server failure is not, and the part is named in the head and in the text as not read, with the health "Incomplete". One MX query comes before the rest, because a silent resolver would let every query wait for its time out. A name the resolver does not know is said in the head: it looked like a domain without mail records. A silent DKIM selector does not count once another one has the record; a DMARC percentage that is no number is shown as it stands, where the old window sees no record. The old window reads and says what it did.
+- Certificates: the new window asks for those of the connected server (`-Server`). Where the Exchange snap-in is registered the cmdlet without it reads the computer it runs on, whatever server was entered. The old window does not pass it.
+- Agents and the agent log have no server parameter and come from the server the session runs on. The head of AgentLog, Pipeline and Full says so. That server is this computer where the snap-in is registered, because the jobs load it, and the connected server elsewhere; whether the window itself has the cmdlets does not matter.
+- A server on which no agent ever logged has no agent log folder, and Get-AgentLog fails (seen in the lab; an ordinary mailbox server is like that). For the new window this is an answer: AgentLog and Full are not incomplete, the text says that there is no agent log. The old window shows the error as before.
+- Back pressure, both windows: over a remote session the diagnostics are an object, and the report had an error of the program itself instead of them (seen in the lab). Now their text is in the report. For a server that is not reached the cmdlet raises no error but answers with one inside the diagnostics; the new window counts that, and an empty answer, as a part not read.
+- Certificates over a remote session have no Services. An empty cell reads as a certificate without services, so the new window says "not sent by the server". The old window leaves the cell empty.
+- Certificates whose connector bindings could not be read are INCOMPLETE in the head. The old window says so only in the text below.
+- The card of a rule is found by the place of the rule in the read list, not by its name, and says from which server and when it was read, because it stays open over the next read.
+- Reports: one list, 5 slices and 9 reports (Q2). The slices share one job and one failure. Every report keeps its own last text until the server changes, so a text is never shown or saved under the name of another report. The old window has one text field for all.
+- A second report drops the answer of the first (one slot, as in the old window). The first then shows its earlier result with the earlier time, or none.
+- `Get-TransportReportData` can also return the list of parts it could not read. The text is unchanged. Without the list a failed section far down in Full was easily overlooked.
+- What is missing is named first and explained after it, because the line may be cut. More than four servers are a number in the head.
+- The period can be chosen for the slices only. Beside a report stands the time it is about.
+- The accepted domains reach a tab by an action of its own (Domains). They come after Connected, when the tabs have been read already.
+- The new window does not change the export: values that begin like a formula are written as they are, as in the old window. Whether they should be neutralised is open (owner decision).
+- Nothing on these tabs is read by Connect or auto-refresh, as in the old window.
+
 ## 2026-12-23, v0.8.3 (T-43)
 
 - Start and End are one text field each, `yyyy-MM-dd HH:mm`, with a calendar for the day. A field that is no time, or Start after End, is not searched: the reason stands beside the fields and the rows stay.

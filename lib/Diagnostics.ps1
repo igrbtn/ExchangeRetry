@@ -6,7 +6,7 @@
     Dot-source this file to import DNS mail diagnostics (MX/SPF/DKIM/DMARC),
     transport rule inspection and certificate monitoring.
 .NOTES
-    Version: 0.8.3
+    Version: 0.8.4
 #>
 
 # ===============================================================================
@@ -28,7 +28,10 @@ function Get-DnsMxRecord {
         [ValidateNotNullOrEmpty()]
         [string]$Domain,
 
-        [string]$DnsServer
+        [string]$DnsServer,
+
+        # Gets the queries the resolver did not answer (Add-DnsUnread)
+        [System.Collections.IList]$Unread
     )
 
     $dns = @{}
@@ -51,6 +54,7 @@ function Get-DnsMxRecord {
                 $ip = $aRecord.IPAddress
             }
             catch {
+                Add-DnsUnread -Unread $Unread -Part "address of $($mx.NameExchange)" -ErrorRecord $_
                 Write-Verbose "Could not resolve A record for $($mx.NameExchange): $_"
             }
 
@@ -64,6 +68,7 @@ function Get-DnsMxRecord {
         return $results
     }
     catch {
+        Add-DnsUnread -Unread $Unread -Part 'MX' -ErrorRecord $_
         Write-Warning "Failed to resolve MX for '$Domain': $_"
         return @()
     }
@@ -82,7 +87,10 @@ function Get-DnsSpfRecord {
         [ValidateNotNullOrEmpty()]
         [string]$Domain,
 
-        [string]$DnsServer
+        [string]$DnsServer,
+
+        # Gets the queries the resolver did not answer (Add-DnsUnread)
+        [System.Collections.IList]$Unread
     )
 
     $dns = @{}
@@ -140,6 +148,7 @@ function Get-DnsSpfRecord {
         }
     }
     catch {
+        Add-DnsUnread -Unread $Unread -Part 'SPF' -ErrorRecord $_
         Write-Warning "Failed to query SPF for '$Domain': $_"
         return [PSCustomObject]@{
             Domain     = $Domain
@@ -167,7 +176,10 @@ function Get-DnsDkimRecord {
 
         [string]$Selector = 'default',
 
-        [string]$DnsServer
+        [string]$DnsServer,
+
+        # Gets the queries the resolver did not answer (Add-DnsUnread)
+        [System.Collections.IList]$Unread
     )
 
     $dns = @{}
@@ -180,6 +192,8 @@ function Get-DnsDkimRecord {
         @('default', 'selector1', 'selector2', 'google', 'k1')
     }
 
+    # Selectors without an answer; of no interest once another one has the record
+    $silent = New-Object System.Collections.ArrayList
     foreach ($sel in $selectors) {
         $dkimName = "$sel._domainkey.$Domain"
         try {
@@ -205,10 +219,12 @@ function Get-DnsDkimRecord {
             }
         }
         catch {
+            Add-DnsUnread -Unread $silent -Part 'DKIM' -ErrorRecord $_
             Write-Verbose "No DKIM record at '$dkimName': $_"
         }
     }
 
+    if ($null -ne $Unread) { foreach ($s in $silent) { [void]$Unread.Add($s) } }
     Write-Warning "No DKIM record found for '$Domain' (tried selectors: $($selectors -join ', '))."
     return [PSCustomObject]@{
         Domain   = $Domain
@@ -232,7 +248,10 @@ function Get-DnsDmarcRecord {
         [ValidateNotNullOrEmpty()]
         [string]$Domain,
 
-        [string]$DnsServer
+        [string]$DnsServer,
+
+        # Gets the queries the resolver did not answer (Add-DnsUnread)
+        [System.Collections.IList]$Unread
     )
 
     $dns = @{}
@@ -266,7 +285,9 @@ function Get-DnsDmarcRecord {
 
         $policy          = if ($raw -match '\bp=([^;]+)')    { $Matches[1].Trim() } else { $null }
         $subPolicy       = if ($raw -match '\bsp=([^;]+)')   { $Matches[1].Trim() } else { $null }
-        $pct             = if ($raw -match '\bpct=([^;]+)')  { [int]$Matches[1].Trim() } else { $null }
+        $pct             = if ($raw -match '\bpct=([^;]+)')  { $Matches[1].Trim() } else { $null }
+        # A malformed record was read all the same. Without the list the cast fails and there is no record, as ever
+        if ($null -ne $pct) { $pct = if ($null -eq $Unread -or $null -ne ($pct -as [int])) { [int]$pct } else { "$pct (not a number)" } }
         $rua             = if ($raw -match '\brua=([^;]+)')  { $Matches[1].Trim() } else { $null }
         $ruf             = if ($raw -match '\bruf=([^;]+)')  { $Matches[1].Trim() } else { $null }
         $adkim           = if ($raw -match '\badkim=([^;]+)') { $Matches[1].Trim() } else { $null }
@@ -285,6 +306,7 @@ function Get-DnsDmarcRecord {
         }
     }
     catch {
+        Add-DnsUnread -Unread $Unread -Part 'DMARC' -ErrorRecord $_
         Write-Warning "Failed to query DMARC for '$Domain': $_"
         return [PSCustomObject]@{
             Domain          = $Domain
@@ -312,7 +334,10 @@ function Get-DnsAutodiscoverRecord {
         [ValidateNotNullOrEmpty()]
         [string]$Domain,
 
-        [string]$DnsServer
+        [string]$DnsServer,
+
+        # Gets the queries the resolver did not answer (Add-DnsUnread)
+        [System.Collections.IList]$Unread
     )
 
     $dns = @{}
@@ -327,6 +352,7 @@ function Get-DnsAutodiscoverRecord {
         $ips = @($res | Where-Object { $_.QueryType -in @('A', 'AAAA') } | ForEach-Object { $_.IPAddress })
     }
     catch {
+        Add-DnsUnread -Unread $Unread -Part 'Autodiscover' -ErrorRecord $_
         Write-Verbose "No A/CNAME record for '$hostName': $_"
     }
 
@@ -343,6 +369,7 @@ function Get-DnsAutodiscoverRecord {
         }
     }
     catch {
+        Add-DnsUnread -Unread $Unread -Part 'Autodiscover' -ErrorRecord $_
         Write-Verbose "No SRV record for '_autodiscover._tcp.$Domain': $_"
     }
 
@@ -354,6 +381,61 @@ function Get-DnsAutodiscoverRecord {
         SRV         = $srv
         Found       = ([bool]$cname -or $ips.Count -gt 0 -or $null -ne $srv)
     }
+}
+
+function Get-DnsErrorKind {
+    <#
+    .SYNOPSIS
+        What a failed Resolve-DnsName means: NoName and NoRecord are answers of the
+        resolver, Unread is none (time out, refused, server failure).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$ErrorRecord)
+
+    # 9003 DNS_ERROR_RCODE_NAME_ERROR, 9501 DNS_INFO_NO_RECORDS
+    $code = $ErrorRecord.Exception.NativeErrorCode
+    if ($code -eq 9003 -or $ErrorRecord.FullyQualifiedErrorId -match 'RCODE_NAME_ERROR') { 'NoName' }
+    elseif ($code -eq 9501 -or $ErrorRecord.FullyQualifiedErrorId -match 'INFO_NO_RECORDS') { 'NoRecord' }
+    else { 'Unread' }
+}
+
+function Add-DnsUnread {
+    # Note a query without an answer: Part of the check and Reason. Without a list nothing
+    [CmdletBinding()]
+    param([AllowNull()][System.Collections.IList]$Unread, [Parameter(Mandatory)][string]$Part, [Parameter(Mandatory)]$ErrorRecord)
+    if ($null -eq $Unread -or (Get-DnsErrorKind -ErrorRecord $ErrorRecord) -ne 'Unread') { return }
+    [void]$Unread.Add([PSCustomObject]@{ Part = $Part; Reason = $(if ("$ErrorRecord") { "$ErrorRecord" } else { 'no answer' }) })
+}
+
+function Get-DomainMailRead {
+    <#
+    .SYNOPSIS
+        Test-DomainMailHealth that tells an answer from silence: Result, or Error when
+        the resolver does not answer about the domain at all; Reached says that it was
+        there but refused or failed. A name it does not know has the health
+        'No such name', a check with unread parts 'Incomplete'.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Domain, [string]$DnsServer)
+
+    $dns = @{}
+    if ($DnsServer) { $dns['Server'] = $DnsServer }
+    $kind = ''
+    # Asked once before the rest: every query to a silent resolver waits for its time out
+    try { $null = Resolve-DnsName -Name $Domain -Type MX -ErrorAction Stop @dns }
+    catch {
+        $kind = Get-DnsErrorKind -ErrorRecord $_
+        if ($kind -eq 'Unread') {
+            # 9001 to 9018 are the reply codes of a DNS server
+            $reached = $_.FullyQualifiedErrorId -match 'DNS_ERROR_RCODE' -or $_.Exception.NativeErrorCode -in 9001..9018
+            return @{ Result = $null; Error = $(if ("$_") { "$_" } else { 'no answer' }); Reached = $reached }
+        }
+    }
+    $unread = New-Object System.Collections.ArrayList
+    $result = Test-DomainMailHealth -Domain $Domain -DnsServer $DnsServer -Unread $unread
+    if ($unread.Count -gt 0) { $result.Health = 'Incomplete' }
+    elseif ($kind -eq 'NoName') { $result.Health = 'No such name' }
+    @{ Result = $result; Error = $null }
 }
 
 function Test-DomainMailHealth {
@@ -377,11 +459,15 @@ function Test-DomainMailHealth {
 
         [string]$DkimSelector = 'default',
 
-        [string]$DnsServer
+        [string]$DnsServer,
+
+        # Gets the queries the resolver did not answer; their parts are not called missing
+        [System.Collections.IList]$Unread
     )
 
-    $dns = @{}
+    $dns = @{ Unread = $Unread }
     if ($DnsServer) { $dns['DnsServer'] = $DnsServer }
+    $missing = { param($part, $text) if (@($Unread | Where-Object { $_.Part -eq $part }).Count -gt 0) { "$part not read" } else { $text } }
 
     $mx    = Get-DnsMxRecord    -Domain $Domain @dns
     $spf   = Get-DnsSpfRecord   -Domain $Domain @dns
@@ -393,29 +479,29 @@ function Test-DomainMailHealth {
     $issues = @()
 
     $hasMx = ($mx | Measure-Object).Count -gt 0
-    if (-not $hasMx) { $issues += 'No MX records' }
+    if (-not $hasMx) { $issues += & $missing 'MX' 'No MX records' }
 
     $hasSpf = [bool]$spf.Record
     if (-not $hasSpf) {
-        $issues += 'No SPF record'
+        $issues += & $missing 'SPF' 'No SPF record'
     }
     elseif ($spf.Qualifier -eq '+') {
         $issues += 'SPF too permissive (+all)'
     }
 
     $hasDkim = [bool]$dkim.Record
-    if (-not $hasDkim) { $issues += 'No DKIM record found' }
+    if (-not $hasDkim) { $issues += & $missing 'DKIM' 'No DKIM record found' }
 
     $hasDmarc = [bool]$dmarc.Record
     if (-not $hasDmarc) {
-        $issues += 'No DMARC record'
+        $issues += & $missing 'DMARC' 'No DMARC record'
     }
     elseif ($dmarc.Policy -eq 'none') {
         $issues += 'DMARC policy is none (monitor only)'
     }
 
     if (-not $autod.Found) {
-        $issues += 'No Autodiscover record (A/CNAME or SRV)'
+        $issues += & $missing 'Autodiscover' 'No Autodiscover record (A/CNAME or SRV)'
     }
 
     $health = if ($issues.Count -eq 0) {
@@ -438,6 +524,7 @@ function Test-DomainMailHealth {
         Autodiscover = $autod
         Health       = $health
         Issues       = $issues
+        Unread       = @($Unread | Where-Object { $_ })
     }
 }
 
@@ -583,14 +670,20 @@ function Get-ExchangeCertificates {
         Get Exchange certificates with expiry status.
     .PARAMETER ExpiryWarningDays
         Number of days before expiry to flag as 'Expiring' (default: 30).
+    .PARAMETER Server
+        Whose certificates. Without it those of the server the session runs on.
     #>
     [CmdletBinding()]
     param(
-        [int]$ExpiryWarningDays = 30
+        [int]$ExpiryWarningDays = 30,
+
+        [string]$Server
     )
 
+    $from = @{}
+    if ($Server) { $from['Server'] = $Server }
     try {
-        $certs = Get-ExchangeCertificate -ErrorAction Stop
+        $certs = Get-ExchangeCertificate -ErrorAction Stop @from
 
         if (-not $certs) {
             Write-Warning "No Exchange certificates found."
@@ -635,12 +728,16 @@ function Get-ConnectorCertificateBindings {
     .SYNOPSIS
         Show certificate bindings for Send and Receive connectors. What could not
         be read is a warning and, when given, added to the -Failures list.
+    .PARAMETER Server
+        Whose certificates. Without it those of the server the session runs on.
     #>
     [CmdletBinding()]
-    param([System.Collections.IList]$Failures)
+    param([System.Collections.IList]$Failures, [string]$Server)
 
+    $from = @{}
+    if ($Server) { $from['Server'] = $Server }
     try {
-        $certs = Get-ExchangeCertificate -ErrorAction Stop
+        $certs = Get-ExchangeCertificate -ErrorAction Stop @from
         $certLookup = @{}
         foreach ($cert in $certs) {
             $certLookup[$cert.Thumbprint] = $cert

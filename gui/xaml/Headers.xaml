@@ -1,0 +1,124 @@
+<!-- Header Analyzer tab: the text on the left, what was found in it beside and below.
+     Works without a connection. -->
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+
+    <!-- Columns take no DynamicResource, so their styles are here (see Queues.xaml) -->
+    <Style x:Key="CellText" TargetType="TextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      <Setter Property="ToolTipService.ShowDuration" Value="60000"/>
+    </Style>
+    <Style x:Key="CellNumber" TargetType="TextBlock">
+      <Setter Property="TextAlignment" Value="Right"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+    <Style x:Key="LevelCell" TargetType="DataGridCell">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="DataGridCell">
+            <Border Background="{TemplateBinding Background}" Padding="6,0">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <!-- A row without a level is selected like the other cells; a level stays -->
+        <Trigger Property="IsSelected" Value="True">
+          <Setter Property="Background" Value="{DynamicResource BrushSelected}"/>
+          <Setter Property="Foreground" Value="Black"/>
+        </Trigger>
+        <DataTrigger Binding="{Binding RowLevel}" Value="Error">
+          <Setter Property="Background" Value="{DynamicResource BrushBackError}"/>
+          <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding RowLevel}" Value="Warning">
+          <Setter Property="Background" Value="{DynamicResource BrushBackWarning}"/>
+          <Setter Property="Foreground" Value="{DynamicResource BrushTextWarning}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding RowLevel}" Value="Notice">
+          <Setter Property="Background" Value="{DynamicResource BrushBackNotice}"/>
+          <Setter Property="Foreground" Value="{DynamicResource BrushTextNotice}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding RowLevel}" Value="Ok">
+          <Setter Property="Background" Value="{DynamicResource BrushBackOk}"/>
+          <Setter Property="Foreground" Value="{DynamicResource BrushTextOk}"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+  </UserControl.Resources>
+
+  <DockPanel Margin="8,4,8,4">
+    <StackPanel x:Name="HeadResult" DockPanel.Dock="Top">
+      <Border Style="{DynamicResource PanelBar}">
+        <DockPanel>
+          <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+          <Button x:Name="BtnAnalyze" Content="Analyze" Style="{DynamicResource BtnPrimary}"/>
+          <Button x:Name="BtnLoad" Content="Load File..." Style="{DynamicResource Btn}"/>
+          <Button x:Name="BtnExport" Content="Export..." Style="{DynamicResource Btn}" ToolTip="The hops, with their whole Received lines"/>
+          <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
+        </DockPanel>
+      </Border>
+      <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
+                 Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
+    </StackPanel>
+    <Grid Margin="0,8,0,0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="1.6*" MinHeight="90"/><RowDefinition Height="Auto"/>
+        <RowDefinition Height="*" MinHeight="90"/><RowDefinition Height="Auto"/>
+        <RowDefinition Height="*" MinHeight="90"/>
+      </Grid.RowDefinitions>
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Border Style="{DynamicResource Panel}">
+          <DockPanel>
+            <Border DockPanel.Dock="Top" Style="{DynamicResource PanelHead}"><TextBlock Text="Message headers (paste here)" Style="{DynamicResource TitleText}"/></Border>
+            <TextBox x:Name="TxtInput" Style="{DynamicResource LogBox}" IsReadOnly="False" AcceptsReturn="True" TextWrapping="NoWrap"
+                     BorderThickness="0" Padding="8" AutomationProperties.Name="Message headers"/>
+          </DockPanel>
+        </Border>
+        <Border Grid.Column="2" Style="{DynamicResource Panel}">
+          <DockPanel>
+            <Border DockPanel.Dock="Top" Style="{DynamicResource PanelHead}"><TextBlock Text="Summary" Style="{DynamicResource TitleText}"/></Border>
+            <TextBox x:Name="TxtSummary" Style="{DynamicResource LogBox}" BorderThickness="0" Padding="8" AutomationProperties.Name="Summary"/>
+          </DockPanel>
+        </Border>
+      </Grid>
+      <GridSplitter Grid.Row="1" Style="{DynamicResource SplitterRows}"/>
+      <Border Grid.Row="2" Style="{DynamicResource Panel}">
+        <DockPanel>
+          <Border DockPanel.Dock="Top" Style="{DynamicResource PanelHead}"><TextBlock x:Name="LblHops" Text="Hops" Style="{DynamicResource TitleText}"/></Border>
+          <DataGrid x:Name="GridHops" BorderThickness="0,1,0,0"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Hops">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="#" Binding="{Binding Number}" Width="50" MinWidth="40" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="From" Binding="{Binding From}" Width="1.3*" MinWidth="140" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="By" Binding="{Binding By}" Width="1.3*" MinWidth="140" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="With" Binding="{Binding With}" Width="*" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="TLS" Binding="{Binding TLS}" Width="*" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp}" SortMemberPath="SortTime" Width="170" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Delay" Binding="{Binding Delay}" SortMemberPath="SortDelay" Width="120" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </Border>
+      <GridSplitter Grid.Row="3" Style="{DynamicResource SplitterRows}"/>
+      <Border Grid.Row="4" Style="{DynamicResource Panel}">
+        <DockPanel>
+          <Border DockPanel.Dock="Top" Style="{DynamicResource PanelHead}"><TextBlock x:Name="LblHeaders" Text="X-Headers and authentication" Style="{DynamicResource TitleText}"/></Border>
+          <DataGrid x:Name="GridHeaders" BorderThickness="0,1,0,0"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Headers">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Header" Binding="{Binding Header}" Width="340" MinWidth="120" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*" MinWidth="200" ElementStyle="{StaticResource CellText}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </Border>
+    </Grid>
+  </DockPanel>
+</UserControl>
