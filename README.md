@@ -119,7 +119,7 @@ When launched inside **Exchange Management Shell**, the tool:
 ```powershell
 .\ExchangeRetry.Wpf.ps1
 ```
-The GUI moves to WPF step by step (`docs/gui-wpf.md`). So far this window has the **Dashboard** tab: alerts, delivery of the last hour and of 24 hours, queues with the ones in Retry, connectors. The figures are those of the old Dashboard, both windows take them from one function. The other tabs are added one release at a time. Work in `ExchangeRetry.ps1` until then. Both windows may be open at the same time. They share the settings file, each keeps its own size.
+The GUI moves to WPF step by step (`docs/gui-wpf.md`). So far this window has every tab but **Logs**: Dashboard, Queues, Message Tracking, Header Analyzer, Diagnostics (DNS, Transport Rules, Certificates) and Reports (nine reports and the five tables of the old Statistics tab). Figures and texts are those of the old window, both take them from the same functions. Protocol logs, log search and connectivity logs are only in the old window, so work in `ExchangeRetry.ps1` until they are here too. Both windows may be open at the same time. They share the settings file, each keeps its own size.
 
 - Opens with 1680x1000, or maximized when the screen is smaller. Size and position are kept; a position on a monitor that is gone is dropped.
 - **Jobs** in the status line opens the job console.
@@ -232,7 +232,7 @@ Click any row to **highlight all events with the same MessageId** in blue bold.
 ```
 ExchangeRetry/
 +-- ExchangeRetry.ps1           # GUI (WinForms) - 9 tabs, async, job console
-+-- ExchangeRetry.Wpf.ps1       # New window (WPF), so far Dashboard, Queues, Message Tracking
++-- ExchangeRetry.Wpf.ps1       # New window (WPF), so far without Logs
 +-- gui/                        # What only the new window needs
 |   +-- Shell.ps1               # Header, status line, Jobs, polling, keys, size and position
 |   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
@@ -276,6 +276,9 @@ ExchangeRetry/
 |   +-- Queues.Tests.ps1        # The Queues tab: handlers, bindings, on Windows the real tab
 |   +-- TrackingTables.Tests.ps1 # What both windows share for Message Tracking
 |   +-- Tracking.Tests.ps1      # The Message Tracking tab: handlers, bindings, the real tab
+|   +-- Headers.Tests.ps1       # The Header Analyzer tab: handlers, tables, bindings
+|   +-- Diagnostics.Tests.ps1   # The Diagnostics tab: handlers, requests, bindings
+|   +-- Reports.Tests.ps1       # The Reports tab: handlers, statistics, parts not read
 |   +-- WpfStandIns.ps1         # Stand-ins of the WPF controls for these
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
@@ -301,6 +304,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.8.4** - Header Analyzer, Diagnostics and Reports tabs of the new window (T-44). Header Analyzer works without a connection, and another text empties what the message before it left. Diagnostics has a page each for DNS, transport rules and certificates, with its own failure; a DNS server that does not answer is an error there, not a domain without records. Reports has the nine reports and the five statistics tables in one list: one load brings all five tables, every report keeps its own text, and the head says period, servers and time, and in red which parts could not be read. The old window works as before.
 
 **0.8.3** - Message Tracking tab of the new window (T-43): search by Message-ID, sender, recipient, subject, event and period, the events in a table, the events of the selected message highlighted, column chooser, export. The head says which search the rows answer, and in red what is missing: servers not read, the limit of 1000 events per server. Start and End are fields to type in, with a calendar beside them; End follows the clock until it is edited. Message path and cross-server trace open in windows of their own beside the main one. From the Queues tab, "Track in Message Tracking" on a message and a double click on a recent error search for that message, without the filters entered before. Both windows use the same search, tables, path, trace and export. The old window works as before.
 

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.3 - the new WPF window, with every tab but Logs: Dashboard, Queues,
+    ExchangeRetry v0.8.4 - the new WPF window, with every tab but Logs: Dashboard, Queues,
     Message Tracking, Header Analyzer, Diagnostics and Reports.
 .DESCRIPTION
     The window moves from WinForms to WPF step by step (docs/gui-wpf.md, section 8).
@@ -9,7 +9,7 @@
 .EXAMPLE
     powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.Wpf.ps1
 .NOTES
-    Version: 0.8.3
+    Version: 0.8.4
 #>
 
 #Requires -Version 5.1
