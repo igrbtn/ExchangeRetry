@@ -1252,6 +1252,78 @@ function Get-RecipientStatusText {
     @($parts) -join ' / '
 }
 
+function Get-ShortServerName {
+    # 'EX01.contoso.com' and 'EX01' are one server: SEND logs the FQDN of the next
+    # hop, other events the short name. An IP address stays as it is.
+    param([string]$Name)
+    $n = $Name.Trim().ToLowerInvariant()
+    if ($n -match '^[0-9.]+$' -or -not $n.Contains('.')) { return $n }
+    $n.Substring(0, $n.IndexOf('.'))
+}
+
+function Get-DropReplacedFlag {
+    <#
+    .SYNOPSIS
+        For every recipient of a DROP event: $true when Exchange dropped the
+        address only because others took its place ('250 ... Expanded' or
+        '... Forwarded'), $false for any other reason.
+    #>
+    param([Parameter(Mandatory)]$TrackingEvent)
+
+    $codes = [regex]::Matches((@($TrackingEvent.RecipientStatus) -join ' '), '\{LED=([^}]*)')
+    $flags = @(foreach ($c in $codes) { $c.Groups[1].Value -match '^250 .*RESOLVER\.(GRP\.Expanded|FWD\.Forwarded)' })
+    $count = @(Split-RecipientList $TrackingEvent.Recipients).Count
+    # Without one status per recipient only a common answer can be trusted
+    if ($flags.Count -ne $count) {
+        $all = $flags.Count -gt 0 -and $flags -notcontains $false
+        $flags = @(for ($i = 0; $i -lt $count; $i++) { $all })
+    }
+    $flags
+}
+
+function Restore-LostRecipient {
+    <#
+    .SYNOPSIS
+        Replaced addresses that lead nowhere (S2): from them neither a recipient
+        nor a closed address (empty group, failed address) can be reached, for
+        example a forwarding loop, or a group whose EXPAND is not in the data.
+        One address of each such chain is taken out of -Replaced, so it is a
+        recipient without an outcome again, and returned.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Replaced,
+        [Parameter(Mandatory)][hashtable]$Targets,
+        [Parameter(Mandatory)][hashtable]$Closed,
+        # Which address of a loop to prefer, best first
+        [string[]]$Prefer = @()
+    )
+
+    $good = @{}
+    while ($true) {
+        do {
+            $grew = $false
+            foreach ($k in $Replaced.Keys) {
+                if ($good.ContainsKey($k)) { continue }
+                $ok = $Closed.ContainsKey($k)
+                if (-not $ok -and $Targets.ContainsKey($k)) {
+                    foreach ($t in $Targets[$k]) {
+                        if (-not $Replaced.ContainsKey($t) -or $good.ContainsKey($t)) { $ok = $true; break }
+                    }
+                }
+                if ($ok) { $good[$k] = $true; $grew = $true }
+            }
+        } while ($grew)
+
+        $lost = @($Replaced.Keys | Where-Object { -not $good.ContainsKey($_) } | Sort-Object)
+        if ($lost.Count -eq 0) { return }
+        # The end of a chain first: the addresses before it then lead to it
+        $pick = $lost | Where-Object { -not $Targets.ContainsKey($_) } | Select-Object -First 1
+        if (-not $pick) { $pick = @($Prefer | Where-Object { $lost -contains $_ }) + $lost | Select-Object -First 1 }
+        $Replaced.Remove($pick)
+        $pick
+    }
+}
+
 function Get-MessageSummary {
     <#
     .SYNOPSIS
@@ -1262,24 +1334,30 @@ function Get-MessageSummary {
         window are not messages here, nor are NDRs that Exchange generates: their
         MessageId has a DSN event, also when a second server logs a RECEIVE for
         it (R8). NDRs are counted by Get-DeliveryStats separately.
-        Per recipient: FAIL or DROP -> Failed (wins), DELIVER, SEND,
-        DUPLICATEDELIVER or PROCESS -> Delivered, otherwise Pending. A recipient
-        whose last word is POISONMESSAGE is Failed: the message sits in the
-        poison queue; a later delivery after a release counts as Delivered.
+        Per recipient: FAIL or DROP -> Failed (wins), DELIVER, DUPLICATEDELIVER
+        or PROCESS -> Delivered, otherwise Pending. SEND only hands the message to
+        the next server: it counts as Delivered while nothing later is known (S1).
+        A later DEFER makes it Pending again; a later POISONMESSAGE, or DROP
+        without recipients, makes it Failed, and a delivery after that (the poison
+        queue was released) Delivered.
         DROP, PROCESS and POISONMESSAGE without recipients apply to every
-        recipient still pending.
+        recipient still pending; DROP and POISONMESSAGE also to those that were
+        only sent on, except recipients the server of the event never had.
         EXPAND (group -> members), RESOLVE (address as sent -> resolved address)
         and REDIRECT (mailbox -> forwarding address) replace the address named in
         RelatedRecipientAddress with the addresses of the event. Replaced
         addresses are collected first, so the order of the events does not matter
         (R6). Exchange then logs a DROP with '250 ... Expanded' or '... Forwarded'
-        for them, which is not a failure. A mailbox that forwards and keeps a copy
-        has a REDIRECT to itself and stays a recipient (R2).
+        for them, which is not a failure; a DROP for any other reason is. A mailbox
+        that forwards and keeps a copy has a REDIRECT to itself and stays a
+        recipient (R2). When nobody is known behind a replaced address, it stays a
+        recipient without an outcome (Restore-LostRecipient, S2).
         Events with neither MessageId nor InternalMessageId are not merged.
         Message Status (owner decision A, T-32): Pending while any recipient
         has no outcome yet; otherwise Delivered when every recipient got it,
-        Failed when none did, Partial when some did and some failed. Size
-        counts once.
+        Failed when none did, Partial when some did and some failed. Without any
+        recipient it is Delivered only when an EXPAND with no members was logged
+        (empty group), otherwise Pending. Size counts once.
     #>
     [CmdletBinding()]
     param(
@@ -1288,6 +1366,9 @@ function Get-MessageSummary {
 
     $replaceEvents = @('EXPAND', 'DUPLICATEEXPAND', 'RESOLVE', 'REDIRECT', 'DUPLICATEREDIRECT')
     $outcomeEvents = @('DELIVER', 'SEND', 'DUPLICATEDELIVER', 'PROCESS', 'FAIL', 'DROP', 'DEFER', 'POISONMESSAGE')
+    # Events of one timestamp, which two servers can log: the message is lost after it
+    # was sent on, and delivered after it was lost
+    $tieOrder = @{ SEND = 1; DROP = 2; POISONMESSAGE = 2; DELIVER = 3; DUPLICATEDELIVER = 3; PROCESS = 3 }
     $groups = [ordered]@{}
     $n = 0
     foreach ($e in $TrackingData) {
@@ -1306,11 +1387,17 @@ function Get-MessageSummary {
         $isNdr = $false
         $replaced = @{}
         $kept = @{}
+        $targets = @{}     # replaced address -> addresses that took its place
+        $emptied = @{}     # groups expanded to nobody
+        $closed = @{}      # replaced addresses with an end of their own
+        $delivered = [ordered]@{}
+        $hadBy = @{}       # server -> recipients it accepted or added
         # Usually in order already: the server returns events by time
         $events = $groups[$key]
         for ($i = 1; $i -lt $events.Count; $i++) {
-            if ([datetime]$events[$i].Timestamp -lt [datetime]$events[$i - 1].Timestamp) {
-                $events = @($events | Sort-Object { [datetime]$_.Timestamp })
+            $gap = [datetime]::Compare([datetime]$events[$i].Timestamp, [datetime]$events[$i - 1].Timestamp)
+            if ($gap -lt 0 -or ($gap -eq 0 -and [int]$tieOrder["$($events[$i].EventId)"] -lt [int]$tieOrder["$($events[$i - 1].EventId)"])) {
+                $events = @($events | Sort-Object { [datetime]$_.Timestamp }, { [int]$tieOrder["$($_.EventId)"] })
                 break
             }
         }
@@ -1321,22 +1408,36 @@ function Get-MessageSummary {
             elseif ($replaceEvents -contains $eid) {
                 $related = "$($e.RelatedRecipientAddress)".Trim().ToLowerInvariant()
                 if ($related) {
-                    if (@(Split-RecipientList $e.Recipients) -contains $related) { $kept[$related] = $true } else { $replaced[$related] = $true }
+                    $new = @(foreach ($addr in (Split-RecipientList $e.Recipients)) { $addr.ToLowerInvariant() })
+                    if ($new -contains $related) { $kept[$related] = $true } else { $replaced[$related] = $true }
+                    if ($new.Count -gt 0) { $targets[$related] = @($targets[$related] | Where-Object { $_ }) + $new }
+                    elseif ($eid -eq 'EXPAND') { $emptied[$related] = $true; $closed[$related] = $true }
                 }
             }
             elseif ($eid -eq 'DROP') {
+                $names = @(Split-RecipientList $e.Recipients)
+                $flags = @(Get-DropReplacedFlag $e)
                 # Also when the EXPAND/REDIRECT itself is on a server that was not read
-                $why = @($e.RecipientStatus) -join ' '
-                $codes = [regex]::Matches($why, '\{LED=').Count
-                if ($codes -gt 0 -and [regex]::Matches($why, '\{LED=250 [^}]*RESOLVER\.(GRP\.Expanded|FWD\.Forwarded)').Count -eq $codes) {
-                    foreach ($addr in (Split-RecipientList $e.Recipients)) { $replaced[$addr.ToLowerInvariant()] = $true }
+                $allReplaced = $flags.Count -gt 0 -and $flags -notcontains $false
+                for ($i = 0; $i -lt $names.Count; $i++) {
+                    $k = $names[$i].ToLowerInvariant()
+                    if ($allReplaced) { $replaced[$k] = $true } elseif (-not $flags[$i]) { $closed[$k] = $true }
                 }
             }
+            elseif ($eid -eq 'FAIL') { foreach ($addr in (Split-RecipientList $e.Recipients)) { $closed[$addr.ToLowerInvariant()] = $true } }
+            elseif ($eid -eq 'DELIVER') { foreach ($addr in (Split-RecipientList $e.Recipients)) { $delivered[$addr.ToLowerInvariant()] = $true } }
         }
         if ($receives.Count -eq 0 -or $isNdr) { continue }
         foreach ($k in $kept.Keys) { $replaced.Remove($k) }
+        $restored = @()
+        if ($replaced.Count -gt 0) {
+            $asked = @(foreach ($r in $receives) { foreach ($addr in (Split-RecipientList $r.Recipients)) { $addr.ToLowerInvariant() } })
+            $restored = @(Restore-LostRecipient -Replaced $replaced -Targets $targets -Closed $closed -Prefer (@($delivered.Keys) + $asked))
+        }
 
         $state = [ordered]@{}
+        foreach ($k in $restored) { $state[$k] = 'Pending' }
+        $lostOn = @{}
         $deferred = $false
         $deferredTo = [ordered]@{}
         foreach ($r in $receives) {
@@ -1349,38 +1450,92 @@ function Get-MessageSummary {
             $eid = "$($e.EventId)"
             if ($outcomeEvents -notcontains $eid -and $replaceEvents -notcontains $eid) { continue }
             $named = $false
+            $flags = @()
+            if ($eid -eq 'DROP') { $flags = @(Get-DropReplacedFlag $e) }
+            $i = -1
             $addrs = @(foreach ($addr in (Split-RecipientList $e.Recipients)) {
                 $named = $true
+                $i++
                 $k = $addr.ToLowerInvariant()
+                $wasReplaced = $replaced.ContainsKey($k)
+                if ($eid -eq 'DROP') {
+                    # 250 Expanded/Forwarded is no outcome of a replaced address, any
+                    # other reason is (S2)
+                    if (-not $flags[$i] -or (-not $wasReplaced -and $restored -notcontains $k)) { $k }
+                    elseif ($state[$k] -eq 'Sent') { $state[$k] = 'Pending' }
+                }
                 # A real failure of a replaced address still counts
-                if ($eid -eq 'FAIL' -or -not $replaced.ContainsKey($k)) { $k }
+                elseif ($eid -eq 'FAIL' -or -not $wasReplaced) { $k }
             })
 
             if ($replaceEvents -contains $eid) {
                 foreach ($k in $addrs) { if (-not $state.Contains($k)) { $state[$k] = 'Pending' } }
+                # Sent on, then replaced there by nobody known: it waits again
+                $k = "$($e.RelatedRecipientAddress)".Trim().ToLowerInvariant()
+                if ($restored -contains $k -and $state[$k] -eq 'Sent') { $state[$k] = 'Pending' }
                 continue
             }
-            if (-not $named -and $eid -in @('DROP', 'PROCESS', 'POISONMESSAGE')) {
+            $server = ''
+            if ($eid -in @('DROP', 'POISONMESSAGE')) { $server = Get-ShortServerName "$($e.ServerHostname)" }
+            if (-not $named -and $eid -eq 'PROCESS') {
                 $addrs = @($state.Keys | Where-Object { $state[$_] -eq 'Pending' })
             }
-            foreach ($k in $addrs) {
-                switch ($eid) {
-                    { $_ -in @('FAIL', 'DROP') } { $state[$k] = 'Failed' }
-                    'POISONMESSAGE' { if (-not $state.Contains($k) -or $state[$k] -eq 'Pending') { $state[$k] = 'Poison' } }
-                    'DEFER' { $deferred = $true; $deferredTo[$k] = $true; if (-not $state.Contains($k)) { $state[$k] = 'Pending' } }
-                    default { if ($state[$k] -ne 'Failed') { $state[$k] = 'Delivered' } }
+            elseif (-not $named -and $server -ceq '') {
+                $addrs = @($state.Keys | Where-Object { $state[$_] -in @('Pending', 'Sent') })
+            }
+            elseif (-not $named) {
+                if ($hadBy.Count -eq 0) {
+                    foreach ($x in $events) {
+                        $isReceive = "$($x.EventId)" -eq 'RECEIVE'
+                        if (-not $isReceive -and $replaceEvents -notcontains "$($x.EventId)") { continue }
+                        $s = Get-ShortServerName "$($x.ServerHostname)"
+                        if (-not $hadBy.ContainsKey($s)) { $hadBy[$s] = @{ Accepted = $false; Names = @{} } }
+                        foreach ($addr in (Split-RecipientList $x.Recipients)) {
+                            $hadBy[$s].Names[$addr.ToLowerInvariant()] = $true
+                            if ($isReceive) { $hadBy[$s].Accepted = $true }
+                        }
+                    }
                 }
+                # r1 left for another host, r2 was lost on this server: r1 is not lost
+                $had = if ($hadBy.ContainsKey($server) -and $hadBy[$server].Accepted) { $hadBy[$server].Names } else { $null }
+                $addrs = @($state.Keys | Where-Object {
+                    $state[$_] -eq 'Pending' -or ($state[$_] -eq 'Sent' -and ($null -eq $had -or $had.ContainsKey($_)))
+                })
+            }
+            foreach ($k in $addrs) {
+                $now = "$($state[$k])"
+                if ($eid -eq 'FAIL' -or ($eid -eq 'DROP' -and $named)) { $state[$k] = 'Failed' }
+                elseif ($eid -in @('DROP', 'POISONMESSAGE')) {
+                    if ($now -in @('', 'Pending', 'Sent')) { $state[$k] = 'Lost'; $lostOn[$k] = $server }
+                }
+                elseif ($eid -eq 'DEFER') {
+                    $deferred = $true
+                    $deferredTo[$k] = $true
+                    if ($now -in @('', 'Sent')) { $state[$k] = 'Pending' }
+                }
+                elseif ($eid -eq 'SEND') {
+                    if ($now -in @('Failed', 'Delivered')) { continue }
+                    # The sender logs SEND after the next server has accepted, so that
+                    # server may have lost the message a moment before the SEND
+                    if ($now -eq 'Lost' -and $lostOn[$k] -and "$($e.ClientHostname)" -and
+                        (Get-ShortServerName "$($e.ServerHostname)") -eq $lostOn[$k] -and
+                        (Get-ShortServerName "$($e.ClientHostname)") -ne $lostOn[$k]) { continue }
+                    $state[$k] = 'Sent'
+                }
+                elseif ($now -ne 'Failed') { $state[$k] = 'Delivered' }
             }
         }
-        foreach ($k in @($state.Keys)) { if ($state[$k] -eq 'Poison') { $state[$k] = 'Failed' } }
+        foreach ($k in @($state.Keys)) {
+            if ($state[$k] -eq 'Lost') { $state[$k] = 'Failed' } elseif ($state[$k] -eq 'Sent') { $state[$k] = 'Delivered' }
+        }
 
         $rDelivered = 0; $rFailed = 0
         foreach ($v in $state.Values) {
             if ($v -eq 'Delivered') { $rDelivered++ } elseif ($v -eq 'Failed') { $rFailed++ }
         }
         $rPending = $state.Count - $rDelivered - $rFailed
-        # No recipient left after replacement: an empty group, nothing to wait for
-        $status = if ($rPending -gt 0 -or ($state.Count -eq 0 -and $replaced.Count -eq 0)) { 'Pending' }
+        # No recipient at all: finished only for an empty group
+        $status = if ($rPending -gt 0 -or ($state.Count -eq 0 -and $emptied.Count -eq 0)) { 'Pending' }
                   elseif ($rFailed -eq 0) { 'Delivered' }
                   elseif ($rDelivered -eq 0) { 'Failed' }
                   else { 'Partial' }
