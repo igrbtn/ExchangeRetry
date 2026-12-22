@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.8.0
+    Version: 0.8.1
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -81,6 +81,190 @@ function Get-AlertsView {
         Label = $view.Label
         Level = $view.Level
         Text  = Format-AlertText -Alerts $Alerts
+    }
+}
+
+function Get-DashboardEmptyView {
+    <#
+    .SYNOPSIS
+        The Dashboard tab without data: only a text, or after a failure (-Reason) the
+        alerts as unavailable. No figure and no 'All clear' of an earlier read stays.
+    .OUTPUTS
+        The view the tab draws, the same members as Get-DashboardView.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Text, [string]$Reason, [datetime]$At = (Get-Date))
+
+    $alerts = if ($Reason) { Get-DashboardAlertPanel -Reason $Reason -At $At }
+    [PSCustomObject]@{
+        # Instead of the panels
+        Note = $Text; AsOf = ''; Scope = ''; Status = $(if ($Reason) { "Dashboard error: $Reason" } else { '' })
+        HasAlerts = [bool]$alerts; Alerts = $alerts
+        HasData = $false; Delivery = $null; Queues = $null; Connectors = $null
+    }
+}
+
+function Get-DashboardView {
+    <#
+    .SYNOPSIS
+        The Dashboard tab for one answer of Get-DashboardData: alerts, delivery, queues
+        and connectors as texts, rows and levels. The figures are those of the old text.
+    .OUTPUTS
+        One object for the bindings of gui/xaml/Dashboard.xaml.
+    #>
+    [CmdletBinding()]
+    param($Data)
+
+    if (-not $Data) { throw 'the refresh returned no data' }
+
+    $status = 'Dashboard refreshed'
+    $minRate = $null
+    try {
+        $limit = [double](Get-AlertThreshold).MinDeliveryRate
+        $alerts = Get-DashboardAlertPanel -Checks (Get-DashboardCheck -Data $Data -MinRate $limit) -Alerts @(
+            Test-TransportAlerts -QueueData $Data.QueueData -DeliveryStats $Data.DeliveryStats -QueueError $Data.QueueError -QueueIncomplete $Data.QueueIncomplete)
+        # Only a limit the alerts could use marks the rates
+        $minRate = $limit
+    } catch {
+        # The figures were read all the same
+        $alerts = Get-DashboardAlertPanel -Reason "$_"
+        $status = "Dashboard refreshed, $_"
+    }
+
+    [PSCustomObject]@{
+        Note = ''; AsOf = "As of $($Data.Generated.ToString('yyyy-MM-dd HH:mm:ss'))"; Scope = "Scope: $($Data.Scope)"; Status = $status
+        HasAlerts  = $true
+        Alerts     = $alerts
+        HasData    = $true
+        Delivery   = Get-DashboardDeliveryPanel -Hour $Data.DeliveryStats1h -Day $Data.DeliveryStats -MinRate $minRate
+        Queues     = Get-DashboardQueuePanel -Data $Data
+        Connectors = [PSCustomObject]@{ Rows = [object[]]@(
+            foreach ($c in @{ Name = 'Send connectors'; Info = $Data.SendConnectors }, @{ Name = 'Receive connectors'; Info = $Data.ReceiveConnectors }) {
+                $i = $c.Info
+                [PSCustomObject]@{
+                    Name  = $c.Name
+                    Text  = if ($i.Error) { "not read: $($i.Error)" } else { "$($i.Total): $($i.Enabled) enabled, $($i.Disabled) disabled" }
+                    Level = if ($i.Error) { 'Error' } else { '' }
+                }
+            }
+        ) }
+    }
+}
+
+function Get-DashboardCheck {
+    # What the alert rules do not look at (they judge the queues and 24 hours), but the
+    # panels show in red: 'All clear' in green must not stand above it
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Data, [double]$MinRate)
+
+    $hour = $Data.DeliveryStats1h
+    if ($hour.Error) { "Delivery of the last hour was not read: $($hour.Error)" }
+    elseif ($null -ne $hour.DeliveryRate -and $hour.DeliveryRate -lt $MinRate) { "Delivery rate of the last hour ($($hour.DeliveryRate)% of recipients) is below threshold ($MinRate%)" }
+    if ($Data.SendConnectors.Error) { "Send connectors were not read: $($Data.SendConnectors.Error)" }
+    if ($Data.ReceiveConnectors.Error) { "Receive connectors were not read: $($Data.ReceiveConnectors.Error)" }
+}
+
+function Get-DashboardAlertPanel {
+    # -Reason: the alerts were not evaluated, which is not 'All clear'
+    # -Checks: texts of Get-DashboardCheck, listed after the alerts
+    [CmdletBinding()]
+    param([array]$Alerts = @(), [array]$Checks = @(), [string]$Reason, [datetime]$At = (Get-Date))
+
+    if ($Reason) {
+        $view = Get-AlertsUnavailableView -Reason $Reason -At $At
+        $rows = @([PSCustomObject]@{ Time = $At.ToString('HH:mm:ss'); Name = 'Unavailable'; Level = 'Error'; Message = "No alert was evaluated: $Reason" })
+        return [PSCustomObject]@{ Label = $view.Label; Level = 'Error'; Summary = ''; Rows = [object[]]$rows }
+    }
+    # The list scrolls when it is long: the worst come first, the header has the counts
+    $counts = @()
+    $rows = foreach ($kind in @{ Name = 'Critical'; Level = 'Error' }, @{ Name = 'Warning'; Level = 'Warning' }) {
+        $own = @($Alerts | Where-Object { $_.Level -eq $kind.Name })
+        if ($own) { $counts += "$($kind.Name): $($own.Count)" }
+        foreach ($a in $own) {
+            [PSCustomObject]@{ Time = ([datetime]$a.Timestamp).ToString('HH:mm:ss'); Name = $kind.Name; Level = $kind.Level; Message = "$($a.Message)" }
+        }
+    }
+    $view = Get-AlertsView -Alerts $Alerts
+    $Checks = @($Checks | Where-Object { $_ })
+    if ($Checks) {
+        $counts += "Check: $($Checks.Count)"
+        $rows = @($rows) + @($Checks | ForEach-Object { [PSCustomObject]@{ Time = $At.ToString('HH:mm:ss'); Name = 'Check'; Level = 'Warning'; Message = $_ } })
+        if ($view.Level -eq 'Ok') { $view.Label = 'ALERTS: none, but check'; $view.Level = 'Warning' }
+    }
+    [PSCustomObject]@{ Label = $view.Label; Level = $view.Level; Summary = $counts -join ', '; Rows = [object[]]@($rows) }
+}
+
+function Get-DashboardDeliveryPanel {
+    <#
+    .SYNOPSIS
+        Delivery figures (Get-DeliveryStats) of the last hour and of 24 hours side by side.
+    .PARAMETER MinRate
+        Threshold of the alert; a rate below it gets the level Error.
+    #>
+    [CmdletBinding()]
+    param([hashtable]$Hour = @{}, [hashtable]$Day = @{}, $MinRate)
+
+    # Kind: Part belongs to the figure above it, Rate is the result
+    $names = @(
+        @('Messages', 'Messages', ''), @('Delivered', 'Delivered', 'Part'), @('Partial', 'Partial', 'Part'), @('Failed', 'Failed', 'Part'), @('Pending', 'Pending', 'Part'),
+        @('Deferred', 'Deferred messages', ''), @('NDR', 'NDR sent', ''),
+        @('Recipients', 'Recipients', ''), @('RecipientsDelivered', 'Delivered', 'Part'), @('RecipientsFailed', 'Failed', 'Part'), @('RecipientsPending', 'Pending', 'Part')
+    )
+    $rows = foreach ($n in $names) {
+        # No number for a period that was not read: 0 would read as 'no mail'
+        [PSCustomObject]@{
+            Name = $n[1]; Kind = $n[2]
+            Hour = if ($Hour.Error) { '-' } else { "$($Hour[$n[0]])" }; HourLevel = ''; HourTip = $null
+            Day  = if ($Day.Error)  { '-' } else { "$($Day[$n[0]])" };  DayLevel  = ''; DayTip  = $null
+        }
+    }
+    $rate = [PSCustomObject]@{ Name = 'Delivery rate, recipients'; Kind = 'Rate'; Hour = '-'; HourLevel = ''; HourTip = $null; Day = '-'; DayLevel = ''; DayTip = $null }
+    foreach ($p in @{ Key = 'Hour'; Stats = $Hour }, @{ Key = 'Day'; Stats = $Day }) {
+        if ($p.Stats.Error) { continue }
+        $full = Format-DeliveryRate -Stats $p.Stats
+        $rate.($p.Key) = ($full -split ' ')[0]
+        $rate."$($p.Key)Tip" = $full
+        if ($null -ne $p.Stats.DeliveryRate -and $null -ne $MinRate -and $p.Stats.DeliveryRate -lt $MinRate) { $rate."$($p.Key)Level" = 'Error' }
+    }
+
+    # One line each: a long reason of one period must not push the other one out of sight
+    $notes = foreach ($p in @{ Label = 'Last 1 hour'; Stats = $Hour }, @{ Label = 'Last 24 hours'; Stats = $Day }) {
+        if ($p.Stats.Error) { [PSCustomObject]@{ Text = "$($p.Label): not read: $($p.Stats.Error)" } }
+        elseif ($p.Stats.Incomplete) { [PSCustomObject]@{ Text = "$($p.Label): INCOMPLETE, not read: $($p.Stats.Incomplete)" } }
+    }
+    [PSCustomObject]@{ Notes = [object[]]@($notes); Rows = [object[]](@($rows) + $rate) }
+}
+
+function Get-DashboardQueuePanel {
+    # Counts by status and the queues in Retry
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Data)
+
+    $note = if ($Data.QueueError) { "Not read: $($Data.QueueError)" } elseif ($Data.QueueIncomplete) { "INCOMPLETE, servers not read: $($Data.QueueIncomplete)" } else { '' }
+    $sum = $Data.QueueSummary
+    $statuses = foreach ($s in $sum.ByStatus) {
+        [PSCustomObject]@{ Status = $s.Status; Queues = "$($s.Queues)"; Messages = "$([int]$s.Messages)"; Level = Get-RowLevel -Kind Queue -Value $s.Status }
+    }
+    $retry = @(foreach ($q in $Data.QueueData) {
+        if ("$($q.Status)" -ne 'Retry') { continue }
+        [PSCustomObject]@{
+            Identity  = "$($q.Identity)"
+            Messages  = [int]$q.MessageCount
+            NextRetry = if ($q.NextRetryTime -is [datetime]) { $q.NextRetryTime.ToString('yyyy-MM-dd HH:mm:ss') } else { "$($q.NextRetryTime)" }
+            # Without the wrapping of Exchange (owner decision Q12), whole in the tooltip
+            LastError = Get-RecipientStatusText $q.LastError
+            FullError = "$($q.LastError)"
+        }
+    })
+    [PSCustomObject]@{
+        Note        = $note
+        HasNote     = [bool]$note
+        Summary     = if ($sum) { "$($sum.Queues) queue(s), $([int]$sum.Messages) message(s)" } else { '' }
+        HasStatuses = @($statuses).Count -gt 0
+        Statuses    = [object[]]@($statuses)
+        HasRetry    = $retry.Count -gt 0
+        RetryTitle  = "Retry queues: $($retry.Count)"
+        Retry       = ConvertTo-DataTable $retry
     }
 }
 

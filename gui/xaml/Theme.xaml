@@ -12,6 +12,10 @@
   <SolidColorBrush x:Key="BrushTextOk" Color="#1B7F2A"/>
   <SolidColorBrush x:Key="BrushTextWarning" Color="#A65300"/>
   <SolidColorBrush x:Key="BrushTextError" Color="#C00000"/>
+  <!-- Background of the alert header -->
+  <SolidColorBrush x:Key="BrushBackOk" Color="#E4F3E6"/>
+  <SolidColorBrush x:Key="BrushBackWarning" Color="#FFF1DC"/>
+  <SolidColorBrush x:Key="BrushBackError" Color="#FBDEDE"/>
   <!-- Background of a table row or cell -->
   <SolidColorBrush x:Key="BrushSelected" Color="#BBD9FA"/>
 
@@ -59,18 +63,25 @@
     <Setter Property="Margin" Value="24"/>
   </Style>
 
-  <!-- State of the connection: Tag carries the level -->
-  <Style x:Key="StateText" TargetType="TextBlock">
-    <Setter Property="Foreground" Value="{DynamicResource BrushMuted}"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-    <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+  <!-- A text in the colour of its level, which Tag carries -->
+  <Style x:Key="LevelText" TargetType="TextBlock">
     <Style.Triggers>
       <Trigger Property="Tag" Value="Busy"><Setter Property="Foreground" Value="{DynamicResource BrushTextBusy}"/></Trigger>
       <Trigger Property="Tag" Value="Ok"><Setter Property="Foreground" Value="{DynamicResource BrushTextOk}"/></Trigger>
       <Trigger Property="Tag" Value="Warning"><Setter Property="Foreground" Value="{DynamicResource BrushTextWarning}"/></Trigger>
       <Trigger Property="Tag" Value="Error"><Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/></Trigger>
     </Style.Triggers>
+  </Style>
+  <Style x:Key="HeadLevelText" TargetType="TextBlock" BasedOn="{StaticResource LevelText}">
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <!-- State of the connection -->
+  <Style x:Key="StateText" TargetType="TextBlock" BasedOn="{StaticResource LevelText}">
+    <Setter Property="Foreground" Value="{DynamicResource BrushMuted}"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
   </Style>
   <Style x:Key="StateDot" TargetType="Ellipse">
     <Setter Property="Width" Value="12"/>
@@ -82,6 +93,39 @@
       <Trigger Property="Tag" Value="Ok"><Setter Property="Fill" Value="{DynamicResource BrushTextOk}"/></Trigger>
       <Trigger Property="Tag" Value="Warning"><Setter Property="Fill" Value="{DynamicResource BrushTextWarning}"/></Trigger>
       <Trigger Property="Tag" Value="Error"><Setter Property="Fill" Value="{DynamicResource BrushTextError}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- Panels: a frame, a header, a note under it. Those of the alerts take the level from Tag -->
+  <Style x:Key="Panel" TargetType="Border">
+    <Setter Property="BorderBrush" Value="{DynamicResource BrushLine}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style x:Key="PanelHead" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource BrushPanel}"/>
+    <Setter Property="Padding" Value="10,4"/>
+  </Style>
+  <Style x:Key="PanelNote" TargetType="TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    <!-- Two lines, the whole text is in the tooltip -->
+    <Setter Property="MaxHeight" Value="42"/>
+    <Setter Property="Margin" Value="10,2"/>
+    <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+  </Style>
+  <Style x:Key="AlertPanel" TargetType="Border" BasedOn="{StaticResource Panel}">
+    <Style.Triggers>
+      <Trigger Property="Tag" Value="Ok"><Setter Property="BorderBrush" Value="{DynamicResource BrushTextOk}"/></Trigger>
+      <Trigger Property="Tag" Value="Warning"><Setter Property="BorderBrush" Value="{DynamicResource BrushTextWarning}"/></Trigger>
+      <Trigger Property="Tag" Value="Error"><Setter Property="BorderBrush" Value="{DynamicResource BrushTextError}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="AlertHead" TargetType="Border" BasedOn="{StaticResource PanelHead}">
+    <Style.Triggers>
+      <Trigger Property="Tag" Value="Ok"><Setter Property="Background" Value="{DynamicResource BrushBackOk}"/></Trigger>
+      <Trigger Property="Tag" Value="Warning"><Setter Property="Background" Value="{DynamicResource BrushBackWarning}"/></Trigger>
+      <Trigger Property="Tag" Value="Error"><Setter Property="Background" Value="{DynamicResource BrushBackError}"/></Trigger>
     </Style.Triggers>
   </Style>
 
@@ -133,7 +177,6 @@
     <Setter Property="ClipboardCopyMode" Value="IncludeHeader"/>
   </Style>
   <Style x:Key="TableCell" TargetType="DataGridCell">
-    <Setter Property="ToolTip" Value="{Binding Content.Text, RelativeSource={RelativeSource Self}}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="DataGridCell">

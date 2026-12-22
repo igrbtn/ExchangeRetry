@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.0 - the new WPF window, still without its tabs.
+    ExchangeRetry v0.8.1 - the new WPF window, so far with the Dashboard tab.
 .DESCRIPTION
     The window moves from WinForms to WPF step by step (docs/gui-wpf.md, section 8).
-    It connects, shows the state and runs jobs; until the tabs are here the working
-    tool is ExchangeRetry.ps1. The window itself is in gui/, the shared code in lib/.
+    Until all tabs are here the working tool is ExchangeRetry.ps1. The window itself is
+    in gui/, the shared code in lib/.
 .EXAMPLE
     powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.Wpf.ps1
 .NOTES
-    Version: 0.8.0
+    Version: 0.8.1
 #>
 
 #Requires -Version 5.1
@@ -30,7 +30,8 @@ try {
     }
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     foreach ($part in 'lib/Core.ps1', 'lib/Diagnostics.ps1', 'lib/Monitoring.ps1', 'lib/Views.ps1', 'lib/AsyncRunner.ps1',
-        'lib/AppState.ps1', 'lib/Requests.ps1', 'lib/Connection.ps1', 'gui/XamlLoader.ps1', 'gui/Dialogs.ps1', 'gui/Shell.ps1') {
+        'lib/AppState.ps1', 'lib/Requests.ps1', 'lib/Connection.ps1', 'gui/XamlLoader.ps1', 'gui/Dialogs.ps1', 'gui/Shell.ps1',
+        'gui/tabs/Dashboard.ps1') {
         . (Join-Path $scriptRoot $part)
     }
 } catch {
@@ -43,7 +44,9 @@ function Show-ExchangeRetryWindow {
     try { Initialize-AppData } catch {}
     Initialize-Shell -Settings $(try { Get-AppSettings } catch { @{} })
     $script:IsEMS = Test-ExchangeManagementShell
-    New-ShellWindow -XamlRoot (Join-Path $scriptRoot 'gui/xaml')
+    $xamlRoot = Join-Path $scriptRoot 'gui/xaml'
+    New-ShellWindow -XamlRoot $xamlRoot
+    Initialize-DashboardTab -XamlRoot $xamlRoot
     Show-ShellWindow
 }
 

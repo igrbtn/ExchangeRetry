@@ -2941,10 +2941,11 @@ function Get-DashboardData {
 
     $sb = [System.Text.StringBuilder]::new()
 
+    $generated = Get-Date
     $scopeLabel = if (@($Server | Where-Object { $_ }).Count -gt 0) { ($Server -join ', ') } else { 'local server' }
 
     [void]$sb.AppendLine('EXCHANGE TRANSPORT DASHBOARD')
-    [void]$sb.AppendLine("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
+    [void]$sb.AppendLine("Generated: $($generated.ToString('yyyy-MM-dd HH:mm:ss'))")
     [void]$sb.AppendLine("Scope: $scopeLabel")
     [void]$sb.AppendLine(('-' * 60))
 
@@ -2953,6 +2954,8 @@ function Get-DashboardData {
     [void]$sb.AppendLine('QUEUE OVERVIEW')
     # Returned with the text so alerts are built from this read, not from a cache
     $queueData = @()
+    # Stays empty when the queues were not read
+    $queueSummary = $null
     $queueError = $null
     $queueIncomplete = $null
     try {
@@ -2964,14 +2967,17 @@ function Get-DashboardData {
             [void]$sb.AppendLine("  INCOMPLETE, servers not read: $queueIncomplete")
         }
 
-        $totalMessages = ($queues | Measure-Object -Property MessageCount -Sum).Sum
-        [void]$sb.AppendLine("  Total Queues   : $($queues.Count)")
-        [void]$sb.AppendLine("  Total Messages : $totalMessages")
-
-        $byStatus = $queues | Group-Object Status
-        foreach ($g in $byStatus) {
-            $msgs = ($g.Group | Measure-Object -Property MessageCount -Sum).Sum
-            [void]$sb.AppendLine("  $($g.Name): $($g.Count) queue(s), $msgs msg(s)")
+        $queueSummary = [PSCustomObject]@{
+            Queues   = $queues.Count
+            Messages = ($queues | Measure-Object -Property MessageCount -Sum).Sum
+            ByStatus = @(foreach ($g in $queues | Group-Object Status) {
+                [PSCustomObject]@{ Status = "$($g.Name)"; Queues = $g.Count; Messages = ($g.Group | Measure-Object -Property MessageCount -Sum).Sum }
+            })
+        }
+        [void]$sb.AppendLine("  Total Queues   : $($queueSummary.Queues)")
+        [void]$sb.AppendLine("  Total Messages : $($queueSummary.Messages)")
+        foreach ($s in $queueSummary.ByStatus) {
+            [void]$sb.AppendLine("  $($s.Status): $($s.Queues) queue(s), $($s.Messages) msg(s)")
         }
 
         # Retry details
@@ -3071,11 +3077,14 @@ function Get-DashboardData {
 
     return [PSCustomObject]@{
         Text          = $sb.ToString()
+        Generated     = $generated
+        Scope         = $scopeLabel
         DeliveryStats = $stats24
         DeliveryStats1h = $stats1
         SendConnectors  = [PSCustomObject]$sendInfo
         ReceiveConnectors = [PSCustomObject]$receiveInfo
         QueueData     = $queueData
+        QueueSummary  = $queueSummary
         QueueError    = $queueError
         QueueIncomplete = $queueIncomplete
     }

@@ -10,7 +10,7 @@
 # GUI (полный функционал)
 .\ExchangeRetry.ps1
 
-# Новое окно WPF, пока без вкладок
+# Новое окно WPF, пока с одной вкладкой Dashboard
 .\ExchangeRetry.Wpf.ps1
 
 # CLI — парсинг заголовков
@@ -43,9 +43,11 @@ Invoke-Pester -Path ./tests/
 - `Connection.ps1` - Connect, Disconnect, подпись состояния, Scope, уборка при закрытии; общее для старого и нового окна
 
 ### Новое окно WPF (`ExchangeRetry.Wpf.ps1`, `gui/`)
-- План и правила: `docs/gui-wpf.md`. Пока только каркас без вкладок, рабочий инструмент - `ExchangeRetry.ps1`
+- План и правила: `docs/gui-wpf.md`. Из вкладок пока только Dashboard, рабочий инструмент - `ExchangeRetry.ps1`
 - `gui/Shell.ps1` - окно, опрос заданий, автообновление, клавиши, размер; `gui/XamlLoader.ps1`, `gui/Dialogs.ps1`; разметка и тема в `gui/xaml/`
 - Обработчики читают только `$script:App` и вызывают функции; `DispatcherTimer` не используется, опрос присылает фоновый поток
+- `gui/tabs/<Вкладка>.ps1` и `gui/xaml/<Вкладка>.xaml`: в коде только подписки, запрос и одно присваивание `DataContext`. Что показать, решает функция в `lib/Views.ps1`; образец - Dashboard
+- Dashboard - образец только для панелей без выбора строк. Вкладка с большой таблицей или действиями над строкой (Queues, Message Tracking, Logs) строит таблицу в задании, ставит её в строку `*`, а не в прокручиваемую страницу, и после обновления возвращает выбор по ключу с отключённым обработчиком (`docs/gui-wpf.md`, 3.2 и 3.3)
 - Вкладка подключается через `Add-ShellTab` с набором действий (Clear, Connected, Auto, Refresh, Export, Find, Reset)
 
 ### GUI (ExchangeRetry.ps1) — 9 вкладок:
@@ -77,7 +79,7 @@ Invoke-Pester -Path ./tests/
 
 ## Testing
 - Framework: Pester v5
-- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1` (данные: `tests/fixtures/`)
+- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Dashboard.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
 
 ## Versioning
-- Текущая версия: 0.8.0
+- Текущая версия: 0.8.1

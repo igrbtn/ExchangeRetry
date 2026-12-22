@@ -1,0 +1,198 @@
+<!-- Dashboard tab. The bindings read the view of Get-DashboardView (lib/Views.ps1),
+     the code sets it as DataContext of Body. Everything is as high as its content and
+     the whole tab scrolls; the two lists that can grow long scroll by themselves. -->
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+
+    <!-- One line of the delivery table -->
+    <Style x:Key="FigureLine" TargetType="Border">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushLine}"/>
+      <Setter Property="BorderThickness" Value="0,1,0,0"/>
+      <Setter Property="Padding" Value="10,1"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Kind}" Value="Part"><Setter Property="BorderThickness" Value="0"/></DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="FigureName" TargetType="TextBlock">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Kind}" Value="Part"><Setter Property="Margin" Value="18,0,0,0"/></DataTrigger>
+        <DataTrigger Binding="{Binding Kind}" Value="Rate"><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="FigureValue" TargetType="TextBlock">
+      <Setter Property="TextAlignment" Value="Right"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Kind}" Value="Rate"><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+        <Trigger Property="Tag" Value="Error"><Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/></Trigger>
+      </Style.Triggers>
+    </Style>
+
+    <!-- Columns take no DynamicResource, so their styles are here -->
+    <Style x:Key="CellText" TargetType="TextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style x:Key="CellNumber" TargetType="TextBlock">
+      <Setter Property="TextAlignment" Value="Right"/>
+    </Style>
+    <Style x:Key="CellError" TargetType="TextBlock" BasedOn="{StaticResource CellText}">
+      <Setter Property="ToolTip" Value="{Binding [FullError]}"/>
+    </Style>
+  </UserControl.Resources>
+
+  <DockPanel x:Name="Body" Margin="8,4,8,4">
+    <DockPanel DockPanel.Dock="Top">
+      <Button x:Name="BtnRefresh" Content="Refresh" Style="{DynamicResource BtnPrimary}"/>
+      <TextBlock Text="{Binding AsOf}" Style="{DynamicResource LabelText}" Margin="4,0,16,0"/>
+      <TextBlock x:Name="LblBusy" Text="Refreshing..." Visibility="Collapsed" DockPanel.Dock="Right"
+                 Style="{DynamicResource RunningText}"/>
+      <TextBlock Text="{Binding Scope}" Style="{DynamicResource StateText}"/>
+    </DockPanel>
+
+    <Border DockPanel.Dock="Top" Tag="{Binding Alerts.Level}" Style="{DynamicResource AlertPanel}" Margin="0,4,0,8"
+            Visibility="{Binding HasAlerts, Converter={StaticResource BoolToVisibility}}">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Tag="{Binding Alerts.Level}" Style="{DynamicResource AlertHead}">
+          <DockPanel>
+            <TextBlock Text="{Binding Alerts.Label}" Tag="{Binding Alerts.Level}" Style="{DynamicResource HeadLevelText}"/>
+            <TextBlock Text="{Binding Alerts.Summary}" Style="{DynamicResource MutedText}"/>
+          </DockPanel>
+        </Border>
+        <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Alerts">
+          <ItemsControl ItemsSource="{Binding Alerts.Rows}" Focusable="False">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Margin="10,3">
+                  <TextBlock Text="{Binding Time}" Width="76"/>
+                  <TextBlock Text="{Binding Name}" Tag="{Binding Level}" Style="{DynamicResource LevelText}" FontWeight="SemiBold" Width="96"/>
+                  <TextBlock Text="{Binding Message}" TextWrapping="Wrap"/>
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+
+    <Grid>
+      <TextBlock Text="{Binding Note}" Style="{DynamicResource NoteText}"/>
+      <ScrollViewer x:Name="Page" VerticalScrollBarVisibility="Auto" Visibility="{Binding HasData, Converter={StaticResource BoolToVisibility}}">
+        <Grid VerticalAlignment="Top">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="440"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+
+          <Border Style="{DynamicResource Panel}" Margin="0,0,8,0">
+            <StackPanel>
+              <Border Style="{DynamicResource PanelHead}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="110"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="Delivery" Style="{DynamicResource TitleText}"/>
+                  <TextBlock Grid.Column="1" Text="Last 1 hour" TextAlignment="Right"/>
+                  <TextBlock Grid.Column="2" Text="Last 24 hours" TextAlignment="Right"/>
+                </Grid>
+              </Border>
+              <ItemsControl ItemsSource="{Binding Delivery.Notes}" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Text}" Style="{DynamicResource PanelNote}" TextWrapping="NoWrap"/>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <ItemsControl ItemsSource="{Binding Delivery.Rows}" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Style="{StaticResource FigureLine}">
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="110"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource FigureName}"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Hour}" Tag="{Binding HourLevel}" ToolTip="{Binding HourTip}" Style="{StaticResource FigureValue}"/>
+                        <TextBlock Grid.Column="2" Text="{Binding Day}" Tag="{Binding DayLevel}" ToolTip="{Binding DayTip}" Style="{StaticResource FigureValue}"/>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <DockPanel Grid.Column="1">
+            <Border DockPanel.Dock="Bottom" Style="{DynamicResource Panel}" Margin="0,8,0,0">
+              <StackPanel>
+                <Border Style="{DynamicResource PanelHead}"><TextBlock Text="Connectors" Style="{DynamicResource TitleText}"/></Border>
+                <ItemsControl ItemsSource="{Binding Connectors.Rows}" Focusable="False">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <DockPanel Margin="10,2">
+                        <TextBlock Text="{Binding Name}" Width="170"/>
+                        <TextBlock Text="{Binding Text}" Tag="{Binding Level}" Style="{DynamicResource LevelText}" TextWrapping="Wrap"/>
+                      </DockPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{DynamicResource Panel}">
+              <StackPanel>
+                <Border Style="{DynamicResource PanelHead}">
+                  <DockPanel>
+                    <TextBlock Text="Queues" Style="{DynamicResource TitleText}"/>
+                    <TextBlock Text="{Binding Queues.Summary}" Style="{DynamicResource MutedText}"/>
+                  </DockPanel>
+                </Border>
+                <TextBlock Text="{Binding Queues.Note}" Style="{DynamicResource PanelNote}"
+                           Visibility="{Binding Queues.HasNote, Converter={StaticResource BoolToVisibility}}"/>
+                <StackPanel Visibility="{Binding Queues.HasStatuses, Converter={StaticResource BoolToVisibility}}">
+                  <Grid Margin="10,3">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="180"/><ColumnDefinition Width="90"/><ColumnDefinition Width="110"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Status" Style="{DynamicResource TitleText}"/>
+                    <TextBlock Grid.Column="1" Text="Queues" TextAlignment="Right" Style="{DynamicResource TitleText}"/>
+                    <TextBlock Grid.Column="2" Text="Messages" TextAlignment="Right" Style="{DynamicResource TitleText}"/>
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding Queues.Statuses}" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid Margin="10,1">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="180"/><ColumnDefinition Width="90"/><ColumnDefinition Width="110"/>
+                          </Grid.ColumnDefinitions>
+                          <StackPanel Orientation="Horizontal">
+                            <Ellipse Tag="{Binding Level}" Style="{DynamicResource StateDot}"/>
+                            <TextBlock Text="{Binding Status}"/>
+                          </StackPanel>
+                          <TextBlock Grid.Column="1" Text="{Binding Queues}" TextAlignment="Right"/>
+                          <TextBlock Grid.Column="2" Text="{Binding Messages}" TextAlignment="Right"/>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+                <StackPanel Visibility="{Binding Queues.HasRetry, Converter={StaticResource BoolToVisibility}}" Margin="10,6,10,10">
+                  <TextBlock Text="{Binding Queues.RetryTitle}" Style="{DynamicResource TitleText}" Margin="0,0,0,4"/>
+                  <DataGrid x:Name="GridRetry" ItemsSource="{Binding Queues.Retry.DefaultView}" MaxHeight="256"
+                            Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Retry queues">
+                    <DataGrid.Columns>
+                      <DataGridTextColumn Header="Identity" Binding="{Binding [Identity]}" Width="170" MinWidth="170" ElementStyle="{StaticResource CellText}"/>
+                      <DataGridTextColumn Header="Messages" Binding="{Binding [Messages]}" Width="84" MinWidth="84" ElementStyle="{StaticResource CellNumber}"/>
+                      <DataGridTextColumn Header="Next retry" Binding="{Binding [NextRetry]}" Width="150" MinWidth="150" ElementStyle="{StaticResource CellText}"/>
+                      <DataGridTextColumn Header="Last error" Binding="{Binding [LastError]}" Width="*" MinWidth="200" ElementStyle="{StaticResource CellError}"/>
+                    </DataGrid.Columns>
+                  </DataGrid>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </DockPanel>
+        </Grid>
+      </ScrollViewer>
+    </Grid>
+  </DockPanel>
+</UserControl>

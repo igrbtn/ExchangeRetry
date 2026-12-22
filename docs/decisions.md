@@ -2,6 +2,21 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-22, v0.8.1 (T-41)
+
+- "All clear" of the new window is not green when a panel below is red: the last hour below the threshold or not read, connectors not read. These are listed as "Check" and the header says "none, but check". The alert rules themselves are unchanged and shared with the old window (found by the independent review).
+- The Dashboard is the pattern for read-only panels only. One assignment replaces the rows, so a table with actions or many rows is built in the job and gets its selection back by key (plan 3.2, 3.3).
+- A tab of the new window is drawn by one assignment: a function of `lib/Views.ps1` returns one object with texts, rows and levels, the XAML binds to it. A typo in a binding is silent, so a test compares every binding with the object. This is the pattern for the other tabs.
+- "Not connected", "failed" and "data" are the same object with other values. Whatever is on the screen comes from the last one, so nothing of an earlier read can stay.
+- The view is built in the window from the answer of the job, not in the job: it has at most a few hundred short rows, and the old window uses the same request.
+- Connectors stand below Queues, not across the bottom as in the mockup: that saves the height 1280x720 does not have.
+- Alerts are sorted with the worst first (the old window has them in the order of the checks): the list scrolls after four lines. The header counts them.
+- While a refresh runs, the earlier figures stay with their time and "Refreshing..." beside it. After a failure they go.
+- Refresh without a connection only says so. The old window starts a read that must fail.
+- No export: the old Dashboard has none, Ctrl+E gives the same text.
+- The mouse wheel over the retry table moves the page when the table has nothing to scroll. WPF gives the wheel to the table in any case, and at 1280x720 the page stood still under the mouse (seen in the lab).
+- Table cells have no tooltip by default any more. The last error has one, because its cell shows less than the value (Q12). The rule "tooltip only on a cut cell" comes with step 9.
+
 ## 2026-12-22, v0.8.0 (T-40)
 
 - Connecting, disconnecting and closing moved from the old window to `lib/Connection.ps1`, and the old window calls them there. Two copies of the module switch and of its failures would drift apart. The old window keeps its texts, colours and order of calls.

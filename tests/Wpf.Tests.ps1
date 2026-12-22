@@ -10,7 +10,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
-    foreach ($n in 'XamlLoader', 'Dialogs', 'Shell') { . (Join-Path $script:GuiRoot "$n.ps1") }
+    foreach ($n in 'XamlLoader', 'Dialogs', 'Shell', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
 
@@ -19,84 +19,7 @@ BeforeAll {
     $script:ReadXml = { param($File) $x = New-Object System.Xml.XmlDocument; $x.LoadXml([System.IO.File]::ReadAllText($File.FullName)); , $x }
     $script:ReadAst = { param($File) [System.Management.Automation.Language.Parser]::ParseFile($File.FullName, [ref]$null, [ref]$null) }
 
-    # A stand-in of a control: its properties, and Add_* methods that keep the handler
-    $script:NewControl = {
-        param([string]$Name, [hashtable]$Properties, [string[]]$Events = @())
-        $c = [PSCustomObject]$Properties
-        foreach ($e in $Events) {
-            $c | Add-Member -MemberType ScriptMethod -Name "Add_$e" -Value ([scriptblock]::Create("param(`$h) `$script:Handlers['$Name.$e'] = `$h"))
-        }
-        $c
-    }
-    $script:NewCombo = {
-        $c = [PSCustomObject]@{ Text = ''; Items = [System.Collections.ArrayList]@(); SelectedItem = $null }
-        $c | Add-Member -MemberType ScriptProperty -Name SelectedIndex -Value { $this.Items.IndexOf($this.SelectedItem) }
-        $c
-    }
-    $script:NewShell = {
-        param([hashtable]$Settings = @{})
-        Initialize-Shell -Settings $Settings
-        $script:Handlers = @{}
-        $log = [PSCustomObject]@{ Text = '' }
-        $log | Add-Member ScriptMethod AppendText { param($t) $this.Text += $t }
-        $log | Add-Member ScriptMethod ScrollToEnd {}
-        $log | Add-Member ScriptMethod Clear { $this.Text = '' }
-        $log | Add-Member ScriptMethod UpdateLayout {}
-        $log | Add-Member ScriptMethod Add_IsVisibleChanged { param($h) $script:Handlers['TxtJobs.IsVisibleChanged'] = $h }
-        $script:App.Ui.Shell = @{
-            CmbServer = & $script:NewCombo; CmbScope = & $script:NewCombo; TxtJobs = $log
-            BtnConnect    = & $script:NewControl 'BtnConnect' @{ IsEnabled = $true } 'Click'
-            BtnDisconnect = & $script:NewControl 'BtnDisconnect' @{ Visibility = 'Collapsed' } 'Click'
-            BtnJobsClear  = & $script:NewControl 'BtnJobsClear' @{} 'Click'
-            ChkAuto       = & $script:NewControl 'ChkAuto' @{} 'Checked', 'Unchecked'
-            LblConn       = [PSCustomObject]@{ Text = 'Not connected'; Tag = 'Idle' }
-            LblStatus     = [PSCustomObject]@{ Text = 'Ready' }
-            LblStatusTime = [PSCustomObject]@{ Text = '' }
-            LblRunning    = [PSCustomObject]@{ Text = '' }
-            LblNoTabs     = [PSCustomObject]@{ Visibility = 'Visible' }
-            Tabs          = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' }
-        }
-        $script:App.Window = & $script:NewControl 'Window' @{ WindowState = 'Normal'; WindowStartupLocation = ''; Left = 10.5; Top = 20; Width = 1500; Height = 900; MinWidth = 0; MinHeight = 0; RestoreBounds = $null } 'PreviewKeyDown', 'ContentRendered', 'Closing'
-        Set-ShellScope
-        Initialize-ShellHandlers
-        $script:Ui = $script:App.Ui.Shell
-    }
-
-    # From here on instead of the real ones: nothing starts, everything is noted
-    $script:RealStartRequest = ${function:Start-Request}
-    function Start-Request {
-        param($Request, $OnComplete, $OnError, $OnStale, $State = @{}, $Stamp)
-        if ($script:StartFails) { throw $script:StartFails }
-        $script:Order += $Request.Name
-        $script:Started += [PSCustomObject]@{ Request = $Request; OnComplete = $OnComplete; OnError = $OnError; OnStale = $OnStale; State = $State }
-    }
-    function Show-Message { param($Text, $Title, $Icon) $script:Boxes += "$Icon|$Title|$Text" }
-    function Write-OperatorLog { param($Action, $Target, $Details) $script:Order += "log $Action $Target"; $script:OpLog += "$Action|$Target|$Details" }
-    function Update-RecentServers { param($Server) $script:Recent = $Server }
-    function Remove-RemoteModuleFolder { param($Path) if ($Path) { $script:Removed += $Path } }
-    function Write-AsyncLog { param($Level, $Text) $script:JobLog += "$Level $Text" }
-
-    $script:Reset = {
-        param([hashtable]$Settings = @{})
-        Reset-AppState
-        Set-AsyncExchangeModule -Path $null
-        $script:AsyncJobs.Clear()
-        $script:Started = @(); $script:Boxes = @(); $script:OpLog = @(); $script:Removed = @(); $script:JobLog = @(); $script:Order = @()
-        $script:StartFails = $null; $script:Recent = $null
-        & $script:NewShell $Settings
-        $script:Ui.CmbServer.Text = ' EX1 '
-        $script:Reply = [PSCustomObject]@{ ModulePath = 'mod1'; ModuleWarning = $null; TransportServers = @('EX1', 'EX2'); TransportServersError = $null }
-    }
-    # What the window shows of the connection, in one line
-    $script:Shown = { "$($script:Ui.LblConn.Text)|$($script:Ui.LblConn.Tag)|$($script:Ui.BtnConnect.IsEnabled)|$($script:Ui.BtnDisconnect.Visibility)" }
-    $script:Click = { param($Name) & $script:Handlers["$Name.Click"] }
-    $script:Answer = { $s = @($script:Started | Where-Object { $_.Request.Slot -eq 'Connect' })[-1]; & $s.OnComplete $script:Reply $s.State }
-    $script:Press = {
-        param([string]$Key, [string]$Modifiers = 'None', [bool]$Repeat)
-        $e = [PSCustomObject]@{ Key = $Key; IsRepeat = $Repeat; KeyboardDevice = [PSCustomObject]@{ Modifiers = $Modifiers }; Handled = $false }
-        & $script:Handlers['Window.PreviewKeyDown'] $null $e
-        $e.Handled
-    }
+    . (Join-Path $PSScriptRoot 'WpfStandIns.ps1')
 }
 
 AfterAll {
@@ -117,17 +40,23 @@ Describe 'XAML files' {
     }
 
     It 'have every element the code uses, and the code uses every named one' {
-        $xml = & $script:ReadXml ($script:XamlFiles | Where-Object Name -EQ 'MainWindow.xaml')
-        $names = @($xml.SelectNodes('//@*[local-name()="Name" and namespace-uri()="http://schemas.microsoft.com/winfx/2006/xaml"]') | ForEach-Object Value)
-        $used = foreach ($f in $script:CodeFiles) {
-            (& $script:ReadAst $f).FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] -and "$($n.Expression)" -in '$ui', '$script:App.Ui.Shell' }, $true) | ForEach-Object { "$($_.Member)" }
+        # The shell with MainWindow.xaml, each tab with the file of its name
+        $pairs = @(@{ Area = 'Shell'; Xaml = 'MainWindow.xaml'; Code = 'Shell.ps1' }) + @(
+            Get-ChildItem (Join-Path $script:GuiRoot 'tabs') -Filter '*.ps1' | ForEach-Object { @{ Area = $_.BaseName; Xaml = "$($_.BaseName).xaml"; Code = $_.Name } })
+        $pairs.Count | Should -Be ($script:XamlFiles.Count - 1) -Because 'only Theme.xaml has no code'
+        foreach ($p in $pairs) {
+            $xml = & $script:ReadXml ($script:XamlFiles | Where-Object Name -EQ $p.Xaml)
+            $names = @($xml.SelectNodes('//@*[local-name()="Name" and namespace-uri()="http://schemas.microsoft.com/winfx/2006/xaml"]') | ForEach-Object Value)
+            $used = foreach ($f in $script:CodeFiles) {
+                (& $script:ReadAst $f).FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true) |
+                    Where-Object { "$($_.Expression)" -eq "`$script:App.Ui.$($p.Area)" -or ("$($_.Expression)" -eq '$ui' -and $f.Name -eq $p.Code) } | ForEach-Object { "$($_.Member)" }
+            }
+            $used = @($used | Select-Object -Unique)
+            $used.Count | Should -BeGreaterThan 2 -Because $p.Area
+            @($used | Where-Object { $names -cnotcontains $_ }) | Should -BeNullOrEmpty -Because "$($p.Code) asks for it"
+            # BtnJobs shows and hides the panel by a binding
+            @($names | Where-Object { $used -cnotcontains $_ -and $_ -ne 'BtnJobs' }) | Should -BeNullOrEmpty -Because "nothing uses it in $($p.Xaml)"
         }
-        $used = @($used | Select-Object -Unique)
-        $used.Count | Should -BeGreaterThan 8
-        @($used | Where-Object { $names -cnotcontains $_ }) | Should -BeNullOrEmpty -Because 'the code asks for it'
-        # BtnJobs shows and hides the panel by a binding
-        @($names | Where-Object { $used -cnotcontains $_ -and $_ -ne 'BtnJobs' }) | Should -BeNullOrEmpty -Because 'nothing uses it'
-        $names | Should -Contain 'BtnJobs'
     }
 
     It 'take only keys that exist, and none by DynamicResource in a table column' {
@@ -194,11 +123,12 @@ Describe 'Code of the window' {
 
     It 'the start script loads every file of gui/ and lib/ it needs' {
         $text = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.Wpf.ps1'))
-        $loaded = @([regex]::Matches($text, "'((?:lib|gui)/\w+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
+        $loaded = @([regex]::Matches($text, "'((?:lib|gui)/[\w/]+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
         foreach ($rel in $loaded) { Join-Path $script:RepoRoot $rel | Should -Exist }
         $wanted = @(Get-ChildItem $script:GuiRoot -Recurse -Filter '*.ps1' | ForEach-Object { $_.FullName.Substring($script:RepoRoot.Length + 1).Replace('\', '/') }) +
             @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1' | Where-Object Name -NE 'AsyncRunnerWinForms.ps1' | ForEach-Object { "lib/$($_.Name)" })
         @($wanted | Where-Object { $loaded -cnotcontains $_ }) | Should -BeNullOrEmpty
+        foreach ($tab in Get-ChildItem (Join-Path $script:GuiRoot 'tabs') -Filter '*.ps1') { $text | Should -Match "\n    Initialize-$($tab.BaseName)Tab -XamlRoot" }
     }
 
     It 'both windows, the CLI and every file show the same version' {
