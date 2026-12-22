@@ -3008,7 +3008,8 @@ function Get-TransportReportData {
             try {
                 $diag = Get-ExchangeDiagnosticInfo -Server $srvName -Process EdgeTransport -Component ResourceThrottling -ErrorAction Stop
                 [void]$sb.AppendLine("Resource Throttling Diagnostics ($srvName):")
-                [void]$sb.AppendLine($diag)
+                # Over a remote session this is an object, not a string
+                [void]$sb.AppendLine("$diag")
             }
             catch {
                 & $fail "  ERROR getting diagnostics ($srvName): $_"

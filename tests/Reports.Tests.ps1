@@ -392,6 +392,12 @@ Describe 'Functions behind the Reports tab' {
         Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1') $fake | Should -Match 'ERROR getting agent logs: The location does not exist'
     }
 
+    It 'back pressure comes over a remote session as an object; its text is in the report' {
+        $fake = 'function Get-TransportService {}; function Get-ExchangeDiagnosticInfo { $o = [PSCustomObject]@{ Result = 1 }; $o | Add-Member -Force ScriptMethod ToString { "<Diagnostics>ok</Diagnostics>" }; $o }'
+        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1' -WithFailures) $fake
+        "$($r.Failures.Count) $($r.Text)" | Should -Match '^0 [\s\S]*<Diagnostics>ok</Diagnostics>'
+    }
+
     It 'the head of <Type> says what comes from the server of the session' -TestCases @(
         @{ Type = 'Pipeline'; Says = 'only the server of the session (EX1), not the scope' }, @{ Type = 'AgentLog'; Says = 'only the server of the session (EX1), not the scope' }
         @{ Type = 'Full'; Says = 'servers: EX2; agents and agent log: only the server of the session (EX1)' }, @{ Type = 'Queues'; Says = 'servers: EX2' }

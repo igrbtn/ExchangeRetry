@@ -344,6 +344,11 @@ Describe 'Functions behind the Diagnostics tab' {
         (Get-DnsHealthView -Domain 'x.test' -Data @{ Internal = $data.Internal; External = $null; ExternalDns = '9.9.9.9'; ExternalError = 'x' }).Text | Should -Match 'check firewall'
     }
 
+    It 'services that a remote session does not bring are not shown as none' {
+        $row = { param($Services) (ConvertTo-CertificateTable @([PSCustomObject]@{ Subject = 'CN=a'; NotAfter = [datetime]'2027-01-02'; Status = 'Valid'; Services = $Services })).Rows[0].Services }
+        "$(& $row 'IIS, SMTP')|$(& $row 'None')|$(& $row $null)" | Should -Be 'IIS, SMTP|None|not sent by the server'
+    }
+
     It 'the table of certificates keeps every one of three, in the order of the server' {
         $table = (& $script:NewCerts @(400, 5, -3)).Table
         @($table.Rows | ForEach-Object { "$($_.Subject) $($_.DaysUntilExpiry)" }) | Should -Be 'CN=c400 400', 'CN=c5 5', 'CN=c-3 -3'

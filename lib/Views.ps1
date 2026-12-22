@@ -1098,7 +1098,8 @@ function Get-CertificateRows {
 }
 
 function ConvertTo-CertificateTable {
-    # Table of the rows of Get-CertificateRows; NotAfter is a text there, SortNotAfter the time
+    # Table of the rows of Get-CertificateRows; NotAfter is a text there, SortNotAfter the time.
+    # A remote session brings certificates without Services: empty would read as none
     [CmdletBinding()]
     param([array]$Certificates = @())
     $known = @(foreach ($c in $Certificates) { if ($null -ne $c) { $c } })
@@ -1108,7 +1109,7 @@ function ConvertTo-CertificateTable {
         [PSCustomObject]@{
             RowKey = "$($c.Thumbprint)|$n"; Subject = "$($row.Subject)"; Issuer = "$($row.Issuer)"; NotAfter = $row.NotAfter
             SortNotAfter = if ($c.NotAfter -is [datetime]) { $c.NotAfter } else { $null }
-            DaysUntilExpiry = $row.DaysUntilExpiry; Status = "$($row.Status)"; Services = $row.Services
+            DaysUntilExpiry = $row.DaysUntilExpiry; Status = "$($row.Status)"; Services = $(if ($null -eq $c.Services) { 'not sent by the server' } else { $row.Services })
             RowLevel = Get-RowLevel -Kind Certificate -Value $row.Status
         }
     })

@@ -68,7 +68,7 @@
     </StackPanel>
     <Grid Margin="0,8,0,0">
       <Grid.RowDefinitions>
-        <RowDefinition Height="1.2*" MinHeight="90"/><RowDefinition Height="Auto"/>
+        <RowDefinition Height="1.6*" MinHeight="90"/><RowDefinition Height="Auto"/>
         <RowDefinition Height="*" MinHeight="90"/><RowDefinition Height="Auto"/>
         <RowDefinition Height="*" MinHeight="90"/>
       </Grid.RowDefinitions>

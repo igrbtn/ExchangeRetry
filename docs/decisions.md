@@ -10,6 +10,8 @@ Small reversible decisions made during development. Owner decisions are marked.
 - Certificates: the new window asks for those of the connected server (`-Server`). In the Exchange Management Shell the cmdlet without it reads the computer it runs on, whatever server was entered. The old window does not pass it.
 - Agents and the agent log have no server parameter and come from the server the session runs on. The head of AgentLog, Pipeline and Full says so.
 - A server on which no agent ever logged has no agent log folder, and Get-AgentLog fails (seen in the lab; an ordinary mailbox server is like that). For the new window this is an answer: AgentLog and Full are not incomplete, the text says that there is no agent log. The old window shows the error as before.
+- Back pressure, both windows: over a remote session the diagnostics are an object, and the report had an error of the program itself instead of them (seen in the lab). Now their text is in the report.
+- Certificates over a remote session have no Services. An empty cell reads as a certificate without services, so the new window says "not sent by the server". The old window leaves the cell empty.
 - Certificates whose connector bindings could not be read are INCOMPLETE in the head. The old window says so only in the text below.
 - The card of a rule is found by the place of the rule in the read list, not by its name, and says from which server and when it was read, because it stays open over the next read.
 - Reports: one list, 5 slices and 9 reports (Q2). The slices share one job and one failure. Every report keeps its own last text until the server changes, so a text is never shown or saved under the name of another report. The old window has one text field for all.
