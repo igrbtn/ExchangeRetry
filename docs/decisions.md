@@ -2,6 +2,16 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-22, v0.7.10 (T-34)
+
+- SEND is a hand-over, not the end: a later POISONMESSAGE, a DROP without recipients or a DEFER cancels it, a later DELIVER wins again. A DROP that names the recipient and FAIL stay final.
+- POISONMESSAGE and DROP without recipients do not cancel the SEND of a recipient that the server of the event never had (its RECEIVE, EXPAND and REDIRECT events name others): one recipient left for the internet, the other was lost on EX2, so the message is Partial.
+- A SEND logged after the loss does not hide it when it is the hand-over to the very server that lost the message: the sender logs SEND only after the next server has accepted.
+- A replaced address with nobody known behind it stays a Pending recipient, also when the group members appear only in DELIVER events: without the EXPAND it is not known whether that was all of them.
+- An unread server list makes every "(All Servers)" figure incomplete, but does not block the connection: the connected server is still read.
+- The grid may not select a row by itself. After a tab is shown or gets the focus with nothing selected, the automatic selection is undone; a click, a key or a refresh of a selected row keeps working.
+- A failure in one Statistics table fails the whole load: one empty table among full ones would read as "no mail".
+
 ## 2026-12-22, v0.7.9 (T-33)
 
 - A DROP whose every status is `250 ... RESOLVER.GRP.Expanded` or `RESOLVER.FWD.Forwarded` is not a failure: Exchange logs it for the group or the forwarding mailbox after the mail went on to the new addresses (seen in the lab). Any other DROP stays Failed.

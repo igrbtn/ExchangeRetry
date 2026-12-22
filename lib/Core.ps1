@@ -164,12 +164,12 @@ function Open-ExchangeRemoteModule {
     try {
         $module = Get-ExchangeRemoteModule
         if (-not $module.Path -and -not $AllowMissingModule) { throw $module.Error }
-        $transportServers = @()
-        try { $transportServers = @(Get-ExchangeTransportServers) } catch {}
+        $list = Get-TransportServerList
         [PSCustomObject]@{
-            ModulePath       = $module.Path
-            ModuleWarning    = if ($module.Path) { $null } else { $module.Error }
-            TransportServers = $transportServers
+            ModulePath            = $module.Path
+            ModuleWarning         = if ($module.Path) { $null } else { $module.Error }
+            TransportServers      = $list.Servers
+            TransportServersError = $list.Error
         }
     }
     finally {
@@ -422,6 +422,26 @@ function Get-ExchangeTransportServers {
     }
 }
 
+function Get-TransportServerList {
+    <#
+    .SYNOPSIS
+        Transport server names for the "(All Servers)" scope, or Error with the
+        reason when they are not known: every read of that scope then covers the
+        connected server only and must say so (S4, -ScopeError of the readers).
+    #>
+    [CmdletBinding()]
+    param()
+
+    $servers = @()
+    $reason = $null
+    try {
+        $servers = @(Get-ExchangeTransportServers | Where-Object { $_ })
+        if ($servers.Count -eq 0) { $reason = 'Get-TransportService returned no servers' }
+    }
+    catch { $reason = "$_" }
+    [PSCustomObject]@{ Servers = $servers; Error = $reason }
+}
+
 function Get-ExchangeAcceptedDomains {
     <#
     .SYNOPSIS
@@ -623,8 +643,20 @@ function Set-TransportLogging {
         [Parameter(Mandatory)][string]$Server,
         [Parameter(Mandatory)][ValidateSet('SendProtocol','ReceiveProtocol','Connectivity','MessageTracking','PipelineTracing')]
         [string]$LogType,
-        [Parameter(Mandatory)][bool]$Enabled
+        [Parameter(Mandatory)][bool]$Enabled,
+        # Names of the connectors the operator confirmed: only these are changed, and
+        # nothing is when one of them is gone (S3). Without it, all of the type.
+        [string[]]$Connector
     )
+
+    $all = -not $PSBoundParameters.ContainsKey('Connector')
+    $pick = {
+        param([array]$Found)
+        if ($all) { return $Found }
+        $gone = @($Connector | Where-Object { @($Found | ForEach-Object { "$($_.Name)" }) -notcontains $_ })
+        if ($gone.Count -gt 0) { throw "connector(s) not found any more: $($gone -join '; '); nothing was changed" }
+        $Found | Where-Object { $Connector -contains "$($_.Name)" }
+    }
 
     try {
         switch ($LogType) {
@@ -638,16 +670,14 @@ function Set-TransportLogging {
                 Set-TransportService -Identity $Server -PipelineTracingEnabled $Enabled -ErrorAction Stop
             }
             'SendProtocol' {
-                # Enable/disable on all send connectors
                 $level = if ($Enabled) { 'Verbose' } else { 'None' }
-                Get-SendConnector -ErrorAction Stop | ForEach-Object {
+                & $pick @(Get-SendConnector -ErrorAction Stop) | ForEach-Object {
                     Set-SendConnector -Identity $_.Identity -ProtocolLoggingLevel $level -ErrorAction Stop
                 }
             }
             'ReceiveProtocol' {
-                # Enable/disable on all receive connectors for this server
                 $level = if ($Enabled) { 'Verbose' } else { 'None' }
-                Get-ReceiveConnector -Server $Server -ErrorAction Stop | ForEach-Object {
+                & $pick @(Get-ReceiveConnector -Server $Server -ErrorAction Stop) | ForEach-Object {
                     Set-ReceiveConnector -Identity $_.Identity -ProtocolLoggingLevel $level -ErrorAction Stop
                 }
             }
@@ -663,6 +693,11 @@ function Set-TransportLogging {
 # Queue Operations
 # ------------------------------------------------------------------------------
 
+function Format-ScopeError {
+    param([Parameter(Mandatory)][string]$Reason)
+    "all but the connected server (the server list was not read: $Reason)"
+}
+
 function Get-QueueRead {
     <#
     .SYNOPSIS
@@ -672,13 +707,16 @@ function Get-QueueRead {
         Get-Queue without -Server only reads the local server, so an "all servers"
         scope must iterate the transport servers and aggregate.
         Throws when servers failed and nothing was read.
+        -ScopeError: why the servers of the scope are not known (S4). The read then
+        covers the connected server only, and Errors says so.
     .OUTPUTS
         Queues: the queues; Errors: 'server: reason' per server that failed.
     #>
     [CmdletBinding()]
     param(
         [string[]]$Server,
-        [string]$Filter
+        [string]$Filter,
+        [string]$ScopeError
     )
 
     $targets = @($Server | Where-Object { $_ })
@@ -706,6 +744,7 @@ function Get-QueueRead {
     if ($failures.Count -gt 0 -and $all.Count -eq 0) {
         throw "Failed to get queues: $($failures -join '; ')"
     }
+    if ($ScopeError) { $failures += Format-ScopeError $ScopeError }
 
     [PSCustomObject]@{
         Queues = $all.ToArray()
@@ -1003,7 +1042,8 @@ function Get-MessageTrackingRead {
         [datetime]$End,
         # A number or 'Unlimited'. Statistics needs every event of the period (W1)
         [ValidateScript({ "$_" -eq 'Unlimited' -or "$_" -match '^[0-9]+$' })]
-        [object]$ResultSize = 1000
+        [object]$ResultSize = 1000,
+        [string]$ScopeError
     )
 
     $baseParams = @{
@@ -1061,6 +1101,8 @@ function Get-MessageTrackingRead {
     if ($failures.Count -gt 0 -and $all.Count -eq 0) {
         throw "Message tracking query failed: $($failures -join '; ')"
     }
+
+    if ($ScopeError) { $failures += Format-ScopeError $ScopeError }
 
     $logs = @($all | Sort-Object Timestamp)
 
@@ -1155,7 +1197,8 @@ function Get-TrackingEventsForPeriod {
     param(
         [string[]]$Server,
         [Parameter(Mandatory)][datetime]$Start,
-        [datetime]$End
+        [datetime]$End,
+        [string]$ScopeError
     )
 
     $targets = @($Server | Where-Object { $_ })
@@ -1178,6 +1221,8 @@ function Get-TrackingEventsForPeriod {
             $errors += "$(if ($srv) { $srv } else { 'local' }): $_"
         }
     }
+
+    if ($ScopeError) { $errors += Format-ScopeError $ScopeError }
 
     [PSCustomObject]@{
         Events   = $events.ToArray()
@@ -1763,7 +1808,8 @@ function Get-RecentErrorRead {
     param(
         [string[]]$Server,
         [int]$HoursBack = 24,
-        [int]$ResultSize = 1000
+        [int]$ResultSize = 1000,
+        [string]$ScopeError
     )
 
     $since = (Get-Date).AddHours(-$HoursBack)
@@ -1810,6 +1856,7 @@ function Get-RecentErrorRead {
     if ($failures.Count -gt 0 -and $allResults.Count -eq 0) {
         throw "Failed to get recent errors: $($failures -join '; ')"
     }
+    if ($ScopeError) { $failures += Format-ScopeError $ScopeError }
 
     [PSCustomObject]@{
         Events         = @($allResults | Sort-Object Timestamp -Descending)
@@ -2411,7 +2458,9 @@ function Get-TransportReportData {
         [ValidateSet('Full','Queues','Connectors','AgentLog','RoutingTable','DSN','Summary','Pipeline','BackPressure')]
         [string]$ReportType,
 
-        [string[]]$Server
+        [string[]]$Server,
+
+        [string]$ScopeError
     )
 
     $sb = [System.Text.StringBuilder]::new()
@@ -2672,16 +2721,17 @@ function Get-TransportReportData {
             }
 
             # Top 20 senders
-            $topSenders = $allLogs |
-                Where-Object { $_.Sender } |
-                Group-Object Sender |
-                Sort-Object Count -Descending |
+            # No Group-Object: too slow with many different senders (S7)
+            $bySender = @{}
+            foreach ($entry in $allLogs) { if ($entry.Sender) { $bySender["$($entry.Sender)"]++ } }
+            $topSenders = $bySender.GetEnumerator() |
+                Sort-Object @{ E = { $_.Value }; Descending = $true }, @{ E = { $_.Key } } |
                 Select-Object -First 20
 
             [void]$sb.AppendLine('')
             [void]$sb.AppendLine('Top 20 Senders:')
             foreach ($ts in $topSenders) {
-                [void]$sb.AppendLine("  $($ts.Count) msg  $($ts.Name)")
+                [void]$sb.AppendLine("  $($ts.Value) msg  $($ts.Key)")
             }
 
             # Recent failures
@@ -2754,6 +2804,7 @@ function Get-TransportReportData {
     [void]$sb.AppendLine("Exchange Transport Report: $ReportType")
     [void]$sb.AppendLine("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
     if ($serverTargets.Count -gt 0) { [void]$sb.AppendLine("Servers: $($serverTargets -join ', ')") }
+    if ($ScopeError) { [void]$sb.AppendLine("INCOMPLETE, not read: $(Format-ScopeError $ScopeError)") }
 
     switch ($ReportType) {
         'Queues'       { & $buildQueues }
@@ -2782,7 +2833,9 @@ function Get-TransportReportData {
 function Get-DashboardData {
     [CmdletBinding()]
     param(
-        [string[]]$Server
+        [string[]]$Server,
+
+        [string]$ScopeError
     )
 
     $sb = [System.Text.StringBuilder]::new()
@@ -2802,7 +2855,7 @@ function Get-DashboardData {
     $queueError = $null
     $queueIncomplete = $null
     try {
-        $read = Get-QueueRead -Server $Server
+        $read = Get-QueueRead -Server $Server -ScopeError $ScopeError
         $queues = @($read.Queues)
         $queueData = $queues
         if ($read.Errors.Count -gt 0) {
@@ -2841,7 +2894,7 @@ function Get-DashboardData {
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine("DELIVERY STATS (last $label)")
         try {
-            $read = Get-TrackingEventsForPeriod -Server $Server -Start (Get-Date).AddHours(-$hours)
+            $read = Get-TrackingEventsForPeriod -Server $Server -Start (Get-Date).AddHours(-$hours) -ScopeError $ScopeError
             foreach ($e in $read.Errors) { [void]$sb.AppendLine("  ($e)") }
             if (@($read.Events).Count -eq 0 -and -not $read.Complete) {
                 # No figures at all: say so, so alerts are not built from an empty read (W2)

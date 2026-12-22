@@ -207,3 +207,227 @@ Describe 'S2: replaced addresses with nobody behind them' {
         Get-Text ($ev + $joined) | Should -Be 'Partial: m=Delivered r=Failed'
     }
 }
+
+Describe 'S3: protocol logging changes only what was confirmed' {
+    BeforeAll {
+        function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) 'A', 'B', 'New' | ForEach-Object { [PSCustomObject]@{ Name = $_; Identity = "EX1\$_" } } }
+        function script:Get-SendConnector { [CmdletBinding()] param() 'Out', 'Out2' | ForEach-Object { [PSCustomObject]@{ Name = $_; Identity = $_ } } }
+        function script:Set-ReceiveConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) $script:Changed += "$Identity=$ProtocolLoggingLevel" }
+        function script:Set-SendConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) $script:Changed += "$Identity=$ProtocolLoggingLevel" }
+    }
+    BeforeEach { $script:Changed = @() }
+
+    It 'a connector added after the question is not touched' {
+        Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'B' | Should -Be 'OK'
+        $script:Changed | Should -Be @('EX1\A=Verbose', 'EX1\B=Verbose')
+        $script:Changed = @()
+        Set-TransportLogging -Server 'EX1' -LogType SendProtocol -Enabled $false -Connector 'Out' | Should -Be 'OK'
+        $script:Changed | Should -Be @('Out=None')
+    }
+
+    It 'nothing is changed when a confirmed connector is gone, or none was confirmed' {
+        { Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'Old' } | Should -Throw '*Old*nothing was changed*'
+        $null = Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector @()
+        $script:Changed.Count | Should -Be 0
+    }
+
+    It 'the GUI passes the confirmed connectors and checks the connection after the answer' {
+        $c = & $script:Assigned 'confirmLoggingChange'
+        $c | Should -Match '-Connector \$Connector'
+        $c | Should -Match 'Connector = \$view\.Connectors'
+        $c.IndexOf("'YesNo'") | Should -BeLessThan $c.IndexOf('Test-ConnectedTo $server')
+        $c.IndexOf('Test-ConnectedTo $server') | Should -BeLessThan $c.IndexOf('Start-AsyncJob')
+        $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnToggleLogging' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
+        $click.IndexOf('Test-ConnectedTo') | Should -BeLessThan $click.IndexOf('confirmLoggingChange')
+    }
+
+    It 'Test-ConnectedTo is true only for the server the window is connected to' {
+        . (& $script:GuiFunction 'Test-ConnectedTo')
+        $script:Connected = $true; $script:ConnectedServer = 'ex1.x.test'
+        Test-ConnectedTo 'EX1.x.test' | Should -BeTrue
+        Test-ConnectedTo 'ex2.x.test' | Should -BeFalse
+        $script:Connected = $false
+        Test-ConnectedTo 'ex1.x.test' | Should -BeFalse
+    }
+}
+
+Describe 'S4: an unread server list is incomplete data' {
+    BeforeAll {
+        function script:Get-Queue { [CmdletBinding()] param($Server, $Filter) [PSCustomObject]@{ Identity = 'EX1\Submission'; DeliveryType = 'Undefined'; Status = 'Ready'; MessageCount = 0; NextHopDomain = ''; LastError = ''; NextRetryTime = $null } }
+        function script:Get-SendConnector { [CmdletBinding()] param() }
+        function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) }
+        function script:Get-MessageTrackingLog {
+            [CmdletBinding()] param($Server, $Start, $End, $ResultSize, $EventId)
+            if (-not $EventId) { New-Ev 0 'RECEIVE' 'r@x.test'; New-Ev 1 'DELIVER' 'r@x.test' }
+        }
+        $script:Gap = 'all but the connected server \(the server list was not read: access denied\)'
+    }
+
+    It 'Get-TransportServerList gives the names, or the reason' {
+        Mock Get-ExchangeTransportServers { 'EX1', 'EX2' }
+        $l = Get-TransportServerList
+        $l.Servers | Should -Be @('EX1', 'EX2')
+        $l.Error | Should -BeNullOrEmpty
+        Mock Get-ExchangeTransportServers { throw 'access denied' }
+        (Get-TransportServerList).Error | Should -Match 'access denied'
+        Mock Get-ExchangeTransportServers { }
+        $l = Get-TransportServerList
+        @($l.Servers).Count | Should -Be 0
+        $l.Error | Should -Match 'no servers'
+    }
+
+    It 'the remote connect hands the reason over' {
+        Mock Connect-ExchangeRemote { [System.Runtime.Serialization.FormatterServices]::GetUninitializedObject([System.Management.Automation.Runspaces.PSSession]) }
+        Mock Remove-PSSession { }
+        Mock Get-ExchangeRemoteModule { [PSCustomObject]@{ Path = 'm'; Error = $null } }
+        Mock Get-ExchangeTransportServers { throw 'access denied' }
+        (Open-ExchangeRemoteModule -Server 'ex1').TransportServersError | Should -Match 'access denied'
+    }
+
+    It 'the Dashboard and its alerts say so, no "All clear"' {
+        $d = Get-DashboardData -ScopeError 'access denied'
+        $d.Text | Should -Match "INCOMPLETE, servers not read: $script:Gap"
+        $a = @(Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats -QueueError $d.QueueError -QueueIncomplete $d.QueueIncomplete)
+        @($a | Where-Object { $_.Level -eq 'Warning' }).Count | Should -Be 2
+        $d = Get-DashboardData
+        $d.QueueIncomplete | Should -BeNullOrEmpty
+        @(Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats -QueueError $d.QueueError -QueueIncomplete $d.QueueIncomplete).Count | Should -Be 0
+    }
+
+    It 'queues, tracking, errors, statistics and reports say so' {
+        (Get-QueueRead -ScopeError 'access denied').Errors | Should -Match $script:Gap
+        (Get-MessageTrackingRead -ScopeError 'access denied').Errors | Should -Match $script:Gap
+        (Get-ErrorSummaryView -Read (Get-RecentErrorRead -ScopeError 'access denied')).Text | Should -Match "INCOMPLETE, not read: $script:Gap"
+        $s = Get-StatisticsData -Start $script:T0 -End $script:T0.AddHours(1) -ScopeError 'access denied'
+        $s.Complete | Should -BeFalse
+        Format-StatisticsStatus -Data $s -Period 'Last 24h' | Should -Match "INCOMPLETE, not read: $script:Gap"
+        Get-TransportReportData -ReportType Queues -ScopeError 'access denied' | Should -Match "INCOMPLETE, not read: $script:Gap"
+    }
+
+    It 'every job of the "(All Servers)" scope gets the reason' {
+        foreach ($p in 'Get-DashboardData', 'Get-QueueRead', 'Get-RecentErrorRead', 'Get-TransportReportData') {
+            $j = & $script:JobWith $p
+            $j.Count | Should -Be 1 -Because $p
+            $j[0].Extent.Text | Should -Match 'ScopeError = \(Get-ScopeError\)' -Because $p
+        }
+        & $script:Assigned 'doTrackSearch' | Should -Match "\['ScopeError'\] = Get-ScopeError"
+        $script:Ast.Extent.Text | Should -Match "statsParams\['ScopeError'\] = Get-ScopeError"
+    }
+
+    It 'Get-ScopeError is silent for one server or a known list only' {
+        foreach ($n in 'Get-ScopeServers', 'Get-ScopeError') { . (& $script:GuiFunction $n) }
+        function Get-SelectedScope { $script:Scope }
+        $script:TransportServersError = 'access denied'
+        $script:TransportServers = @(); $script:Scope = $null
+        Get-ScopeError | Should -Be 'access denied'
+        $script:Scope = 'EX1'
+        Get-ScopeError | Should -BeNullOrEmpty
+        $script:Scope = $null; $script:TransportServers = @('EX1', 'EX2'); $script:TransportServersError = ''
+        Get-ScopeError | Should -BeNullOrEmpty
+        $script:TransportServers = @()
+        Get-ScopeError | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'S5: a failed tracking search' {
+    It 'clears the grid and the data for export, and says so' {
+        $f = & $script:Assigned 'showTrackFailure'
+        $f | Should -Match '\$script:LastTrackingResults = @\(\)'
+        $f | Should -Match 'Set-DGVData -DGV \$dgvTracking -Data @\(\)'
+        $f | Should -Match 'lblTrackCount\.Text = "SEARCH FAILED'
+        $job = (& $script:JobWith 'Get-MessageTrackingRead')[0].Extent.Text
+        $job.Substring($job.IndexOf('-OnError')) | Should -Match '\$showTrackFailure'
+    }
+}
+
+Describe 'S6: only the operator selects a row' {
+    It 'the queue, message and tracking grids are protected' {
+        foreach ($g in 'dgvQueues', 'dgvMessages', 'dgvTracking') { $script:Ast.Extent.Text | Should -Match "Protect-GridChoice \`$$g\b" }
+    }
+
+    It 'nothing is selected after the first show, on focus and on return to the tab; a choice stays' -Skip:(-not $HasWinForms) {
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        foreach ($n in 'Set-DGVData', 'Clear-GridChoice', 'Protect-GridChoice') { . (& $script:GuiFunction $n) }
+        function Update-StatusBar { param($m) throw $m }
+        $pump = { for ($i = 0; $i -lt 5; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 } }
+        $form = New-Object System.Windows.Forms.Form
+        $tabs = New-Object System.Windows.Forms.TabControl
+        $one = New-Object System.Windows.Forms.TabPage; $two = New-Object System.Windows.Forms.TabPage
+        $button = New-Object System.Windows.Forms.Button
+        $grid = New-Object System.Windows.Forms.DataGridView
+        $rows = 1..3 | ForEach-Object { [PSCustomObject]@{ Identity = "q$_"; Status = 'Retry' } }
+        try {
+            $grid.SelectionMode = 'FullRowSelect'; $grid.AllowUserToAddRows = $false
+            Protect-GridChoice $grid
+            $two.Controls.AddRange(@($grid, $button)); $tabs.TabPages.AddRange(@($one, $two)); $form.Controls.Add($tabs)
+            $form.Show(); & $pump
+            # The first load after Connect ends while another tab is open
+            Set-DGVData -DGV $grid -Data $rows -KeyColumns 'Identity'
+            $tabs.SelectedTab = $two; & $pump
+            $grid.Rows.Count | Should -Be 3
+            $grid.SelectedRows.Count | Should -Be 0
+            [void]$button.Focus(); & $pump; [void]$grid.Focus(); & $pump
+            $grid.SelectedRows.Count | Should -Be 0
+            $grid.CurrentCell = $grid.Rows[1].Cells[0]; & $pump
+            $tabs.SelectedTab = $one; & $pump; $tabs.SelectedTab = $two; & $pump
+            @($grid.SelectedRows | ForEach-Object { $_.Cells['Identity'].Value }) | Should -Be @('q2')
+        } finally { $form.Dispose() }
+    }
+}
+
+Describe 'S7, S8: statistics by sender and recipient' {
+    It 'S7: one pass gives the figures, without regard to case' {
+        $m = @(
+            [PSCustomObject]@{ Sender = 'A@x.test'; Status = 'Partial'; TotalBytes = 1MB; Received = $script:T0; Recipients = @('r1@x.test', 'r2@x.test'); RecipientStatus = @{ 'r1@x.test' = 'Delivered'; 'r2@x.test' = 'Failed' } }
+            [PSCustomObject]@{ Sender = 'a@X.test'; Status = 'Delivered'; TotalBytes = 1MB; Received = $script:T0.AddHours(1); Recipients = @('R1@x.test'); RecipientStatus = @{ 'R1@x.test' = 'Delivered' } }
+            [PSCustomObject]@{ Sender = ''; Status = 'Pending'; TotalBytes = 0; Received = $script:T0; Recipients = @('r3@x.test'); RecipientStatus = @{ 'r3@x.test' = 'Pending' } }
+        )
+        $s = @(Get-SenderStatistics -Messages $m)
+        $s.Count | Should -Be 2
+        "$($s[0].Sender) $($s[0].Messages) $($s[0].Delivered) $($s[0].Partial) $($s[0].Failed) $($s[0].Pending) $($s[0].TotalMB)" | Should -Be 'A@x.test 2 1 1 0 0 2'
+        $s[0].LastSeen | Should -Be $script:T0.AddHours(1)
+        $s[1].Sender | Should -Be '<>'
+        $r = @(Get-RecipientStatistics -Messages $m)
+        $r.Count | Should -Be 3
+        "$($r[0].Recipient) $($r[0].Messages) $($r[0].Delivered)" | Should -Be 'r1@x.test 2 2'
+        ($r | Where-Object Recipient -eq 'r2@x.test').Failed | Should -Be 1
+        ($r | Where-Object Recipient -eq 'r3@x.test').Pending | Should -Be 1
+    }
+
+    It 'S7: no Group-Object over addresses' {
+        foreach ($n in 'Get-SenderStatistics', 'Get-RecipientStatistics') { (Get-Command $n).ScriptBlock.Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Group-Object' }, $true).Count | Should -Be 0 }
+    }
+
+    It 'S8: <_> throws instead of returning an empty table' -ForEach 'Sender', 'Recipient', 'Domain', 'Hourly' {
+        Mock Get-MessageSummary { throw 'bad event data' }
+        $f = "Get-${_}Statistics"
+        { & $f -TrackingData @(New-Ev 0 'RECEIVE' 'r@x.test') } | Should -Throw "*$_ statistics failed*bad event data*"
+    }
+
+    It 'S8: the connector table throws too, and so does the whole load' {
+        Mock Sort-Object { throw 'sort failed' }
+        { Get-ConnectorStatistics -TrackingData @([PSCustomObject]@{ ConnectorId = 'c'; MessageId = 'm' }) } | Should -Throw '*Connector statistics failed*sort failed*'
+        Mock Get-TrackingEventsForPeriod { [PSCustomObject]@{ Events = @(New-Ev 0 'RECEIVE' 'r@x.test'); Errors = @(); Complete = $true } }
+        Mock Get-RecipientStatistics { throw 'Recipient statistics failed: x' }
+        { Get-StatisticsData -Start $script:T0 -End $script:T0 } | Should -Throw '*statistics failed*'
+    }
+}
+
+Describe 'S9: Cross-Server Trace' {
+    It 'takes the servers of the scope' {
+        $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnCrossTrace' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
+        $click | Should -Match '\$serverList = Get-ScopeServers'
+        $click | Should -Not -Match '\.Name\b'
+    }
+
+    It 'returns the events of both servers and names one that failed' {
+        function script:Get-MessageTrackingLog {
+            [CmdletBinding()] param($MessageId, $Server, $ResultSize, $Start, $End)
+            if ($Server -eq 'EX3') { throw 'RPC server is unavailable' }
+            New-Ev $(if ($Server -eq 'EX1') { 0 } else { 1 }) 'RECEIVE' 'r@x.test' -On $Server
+        }
+        $r = @(Trace-CrossServerMessage -MessageId '<a>' -Servers 'EX1', 'EX2', 'EX3')
+        @($r | Where-Object EventId -eq 'RECEIVE' | ForEach-Object ServerHostname) | Should -Be @('EX1', 'EX2')
+        @($r | Where-Object EventId -eq 'QUERY_ERROR').ServerHostname | Should -Be 'EX3'
+    }
+}
