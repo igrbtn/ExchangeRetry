@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.1 - the new WPF window, so far with the Dashboard tab.
+    ExchangeRetry v0.8.2 - the new WPF window, so far with the tabs Dashboard and Queues.
 .DESCRIPTION
     The window moves from WinForms to WPF step by step (docs/gui-wpf.md, section 8).
     Until all tabs are here the working tool is ExchangeRetry.ps1. The window itself is
@@ -8,7 +8,7 @@
 .EXAMPLE
     powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.Wpf.ps1
 .NOTES
-    Version: 0.8.1
+    Version: 0.8.2
 #>
 
 #Requires -Version 5.1
@@ -30,8 +30,8 @@ try {
     }
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     foreach ($part in 'lib/Core.ps1', 'lib/Diagnostics.ps1', 'lib/Monitoring.ps1', 'lib/Views.ps1', 'lib/AsyncRunner.ps1',
-        'lib/AppState.ps1', 'lib/Requests.ps1', 'lib/Connection.ps1', 'gui/XamlLoader.ps1', 'gui/Dialogs.ps1', 'gui/Shell.ps1',
-        'gui/tabs/Dashboard.ps1') {
+        'lib/AppState.ps1', 'lib/Requests.ps1', 'lib/Connection.ps1', 'gui/XamlLoader.ps1', 'gui/Dialogs.ps1', 'gui/Tables.ps1', 'gui/Shell.ps1',
+        'gui/tabs/Dashboard.ps1', 'gui/tabs/Queues.ps1') {
         . (Join-Path $scriptRoot $part)
     }
 } catch {
@@ -47,6 +47,7 @@ function Show-ExchangeRetryWindow {
     $xamlRoot = Join-Path $scriptRoot 'gui/xaml'
     New-ShellWindow -XamlRoot $xamlRoot
     Initialize-DashboardTab -XamlRoot $xamlRoot
+    Initialize-QueuesTab -XamlRoot $xamlRoot
     Show-ShellWindow
 }
 

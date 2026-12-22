@@ -145,7 +145,6 @@ Describe 'R5: a message action whose job failed is in the operator log' {
     BeforeEach {
         $script:Log = @()
         Mock Write-OperatorLog { $script:Log += "$Action|$Target|$Details" }
-        $reportMessageAction = & $script:Block 'reportMessageAction'
     }
 
     It 'one entry per selected message, with the reason' {

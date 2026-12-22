@@ -10,7 +10,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
-    foreach ($n in 'XamlLoader', 'Dialogs', 'Shell', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
+    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Shell', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
     . (Join-Path $PSScriptRoot 'WpfStandIns.ps1')
@@ -222,7 +222,10 @@ Describe 'Bindings of Dashboard.xaml' {
             $inRow = $a.OwnerElement.SelectSingleNode('ancestor-or-self::*[local-name()="DataTemplate" or local-name()="DataGridTextColumn"]')
             $keys = if ($inRow) {
                 $from = $list.GetAttribute('ItemsSource') -replace '^\{Binding |\}$' -replace '\.DefaultView$'
-                if ($path.StartsWith('[')) { "$from$path" } else { "$from/$path" }
+                # A column is bound by its plain name: a click on its header sorts by the
+                # path of the binding, and there is no column called '[Identity]'
+                if ($a.OwnerElement.LocalName -eq 'DataGridTextColumn') { "$from[$path]" }
+                elseif ($path.StartsWith('[')) { "$from$path" } else { "$from/$path" }
             } elseif ($a.OwnerElement.SelectSingleNode('ancestor::*[local-name()="Style"]')) {
                 # A style of a row, used below: Kind of the figures, FullError of the retry queues
                 if ($path.StartsWith('[')) { "Queues.Retry$path" } else { "Delivery.Rows/$path" }

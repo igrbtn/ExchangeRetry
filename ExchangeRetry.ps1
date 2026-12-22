@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.1 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.8.2 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.8.1
+    Version: 0.8.2
 #>
 
 #Requires -Version 5.1
@@ -320,7 +320,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.8.1 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.8.2 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -706,10 +706,10 @@ function Show-ExchangeRetryGUI {
         $confirm = [System.Windows.Forms.MessageBox]::Show("$Verb queue '$identity'?", 'Confirm', 'YesNo', 'Question')
         if ($confirm -ne 'Yes') { return }
         if (-not (& $testSameConnection $stamp "$Verb queue '$identity'")) { return }
-        Start-Request -Request (New-QueueActionRequest -Action $Action -Identity $identity) -Stamp $stamp -State @{ Action = $Action; Identity = $identity } -OnComplete {
+        $request = New-QueueActionRequest -Action $Action -Identity $identity
+        Start-Request -Request $request -Stamp $stamp -State $request.State -OnComplete {
             param($r, $state)
-            $view = Get-QueueActionView -Action $state.Action -Identity $state.Identity -Result @($r)
-            Write-OperatorLog -Action $state.Action -Target $state.Identity -Details $view.LogDetails
+            $view = Complete-QueueAction -State $state -Result @($r)
             Update-StatusBar $view.Status
             # The tab shows another server by now, or none
             if (-not (Test-ShownServer -Stamp $state.Stamp)) { return }
@@ -720,8 +720,7 @@ function Show-ExchangeRetryGUI {
             }
         } -OnError {
             param($err, $state)
-            Write-OperatorLog -Action $state.Action -Target $state.Identity -Details "FAILED: $err"
-            Update-StatusBar "$($state.Action) error: $err"
+            Update-StatusBar (Complete-QueueAction -State $state -Failed -Reason "$err").Status
         }
     }
 
@@ -799,13 +798,6 @@ function Show-ExchangeRetryGUI {
     # Retry / Suspend / Remove share one flow: take the selected messages, confirm,
     # run the lib function in a job, write one operator log entry per message. That
     # also covers a job that failed as a whole, for example without Exchange cmdlets (R5).
-    $reportMessageAction = {
-        param([string]$action, $view)
-        foreach ($entry in $view.LogEntries) {
-            try { Write-OperatorLog -Action $action -Target $entry.Target -Details $entry.Details } catch {}
-        }
-        Update-StatusBar $view.Status
-    }
     $runMessageAction = {
         param([string]$Action, [string]$Verb, [bool]$WithNDR)
         $sel = @(& $getSelectedMessages)
@@ -816,14 +808,13 @@ function Show-ExchangeRetryGUI {
         $msg = Format-MessageActionPrompt -Verb $Verb -Messages $sel -WithNDR:$WithNDR
         if ([System.Windows.Forms.MessageBox]::Show($msg, 'Confirm', 'YesNo', $icon) -ne 'Yes') { return }
         if (-not (& $testSameConnection $stamp "$Verb $($ids.Count) message(s)")) { return }
-        $logAction = if ($Action -eq 'RemoveMessage') { "RemoveMessage(NDR=$WithNDR)" } else { $Action }
         $request = New-MessageActionRequest -Action $Action -Identity $ids -WithNDR $WithNDR
-        Start-Request -Request $request -Stamp $stamp -State @{ Action = $logAction; Ids = $ids } -OnComplete {
+        Start-Request -Request $request -Stamp $stamp -State $request.State -OnComplete {
             param($r, $state)
-            & $reportMessageAction $state.Action (Get-MessageActionView -Action $state.Action -Results @($r))
+            Update-StatusBar (Complete-QueueAction -State $state -Result @($r)).Status
         } -OnError {
             param($err, $state)
-            & $reportMessageAction $state.Action (Get-MessageActionFailureView -Action $state.Action -Identity $state.Ids -Reason "$err")
+            Update-StatusBar (Complete-QueueAction -State $state -Failed -Reason "$err").Status
         }
     }
 

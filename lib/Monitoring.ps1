@@ -26,6 +26,13 @@ function Get-DefaultSettings {
             Height    = 1000
             Maximized = $false
         }
+        # Queues tab of the WPF window: part of the queues in the height of the queues and
+        # messages, height of the errors against both, whether the errors are open
+        WpfQueues           = @{
+            QueuesShare = 0.5
+            ErrorsRatio = 0.5
+            ErrorsShown = $true
+        }
         SplitterPositions   = @{
             Main   = 300
             Detail = 400
@@ -300,6 +307,8 @@ function Write-OperatorLog {
     }
     catch {
         # Usually the file is open in Excel. The CLI has no job console.
+        # Complete-QueueAction says it beside the outcome
+        $script:OperatorLogMissed++
         $text = "operator log not written ($Action $Target $Details): $_"
         if (Get-Command Write-AsyncLog -ErrorAction SilentlyContinue) { Write-AsyncLog ERROR $text } else { Write-Warning $text }
     }

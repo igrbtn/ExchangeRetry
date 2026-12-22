@@ -8,7 +8,7 @@
     the window. Its own timers fell silent while the mouse rested over a table
     (docs/gui-wpf.md, 4.3), so none is used here.
 .NOTES
-    Version: 0.8.1
+    Version: 0.8.2
 #>
 
 function Initialize-Shell {
@@ -32,6 +32,9 @@ function Initialize-Shell {
         # Read after Connect for the tabs that need them
         LogPaths        = $null
         AcceptedDomains = @()
+        # Set-GridTable is at work; last sorting by the name of the table
+        FillingGrid     = $false
+        GridSort        = @{}
     }
 }
 
@@ -50,6 +53,8 @@ function Add-ShellTab {
         Export    Ctrl+E
         Find      Ctrl+F: focus the filter
         Reset     Escape: empty the filter
+        Tick      every 200 ms: work that waits for a moment
+        Save      param($settings): add what is to be kept of the tab
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)]$Root, [hashtable]$Actions = @{})
@@ -233,6 +238,8 @@ function Invoke-ShellTick {
     Invoke-AsyncPoll
     try { Update-ShellAutoRefresh }
     catch { Write-AsyncLog ERROR "auto-refresh: $_" }
+    try { Invoke-ShellTab -Action Tick }
+    catch { Write-AsyncLog ERROR "tab: $_" }
 }
 
 function Set-ShellAutoRefresh {
@@ -419,6 +426,7 @@ function Save-ShellSettings {
     # Disconnected, the box has no servers: keep the scope saved before
     $scope = $script:App.Ui.Shell.CmbScope.SelectedItem
     if ($script:AppState.Connected -and $scope) { $settings.LastScope = "$scope" }
+    try { Invoke-ShellTab -Action Save -Argument $settings } catch {}
     Save-AppSettings -Settings $settings
 }
 

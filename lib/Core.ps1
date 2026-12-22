@@ -887,28 +887,72 @@ function Format-MessageActionPrompt {
         Confirmation text for an action on queue messages that names them (W3):
         one line per message with identity, sender and subject, the first
         MaxLines of them, then how many more.
+    .PARAMETER Queue
+        Identity of the queue the messages are in. With it the text also names the
+        server, the queue, the connection and, for Remove, in words whether the
+        senders get an NDR.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Verb,
         [array]$Messages = @(),
         [switch]$WithNDR,
-        [int]$MaxLines = 10
+        [int]$MaxLines = 10,
+        [string]$Queue,
+        [string]$ConnectedTo
     )
 
     $items = @($Messages | Where-Object { $_ })
     $head = "$Verb $($items.Count) message(s)"
     if ($WithNDR) { $head += ' (with NDR)' }
+    elseif ($Queue -and $Verb -eq 'Remove') { $head += ' (without NDR)' }
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add("${head}?")
     $lines.Add('')
+    if ($Queue) {
+        foreach ($line in Format-QueueTarget -Identity $Queue -ConnectedTo $ConnectedTo) { $lines.Add($line) }
+        if ($Verb -eq 'Remove') { $lines.Add($(if ($WithNDR) { 'NDR: yes, the senders are told' } else { 'NDR: no, the senders are not told' })) }
+        $lines.Add('')
+    }
     foreach ($m in ($items | Select-Object -First $MaxLines)) {
-        $subject = "$($m.Subject)"
+        # A line break in a subject must not add lines that look like those of the question
+        $subject = "$($m.Subject)" -replace '\s+', ' '
         if (-not $subject) { $subject = '(no subject)' }
         if ($subject.Length -gt 60) { $subject = $subject.Substring(0, 57) + '...' }
-        $lines.Add("$($m.Identity) | $($m.FromAddress) | $subject")
+        $lines.Add("$($m.Identity) | $("$($m.FromAddress)" -replace '\s+', ' ') | $subject")
     }
     if ($items.Count -gt $MaxLines) { $lines.Add("... and $($items.Count - $MaxLines) more") }
+    $lines -join "`r`n"
+}
+
+function Format-QueueTarget {
+    # Lines of a question that say where the action goes. The server is the one the queue
+    # is on; the window may be connected to another one of the organization.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Identity, [string]$ConnectedTo)
+
+    "Server: $(($Identity -split '\\')[0])"
+    "Queue: $Identity"
+    if ($ConnectedTo) { "Connected to: $ConnectedTo" }
+}
+
+function Format-QueueActionPrompt {
+    <#
+    .SYNOPSIS
+        Confirmation text for Retry, Suspend or Resume of a queue: server, queue, where
+        it delivers to and what the last read said about it.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Verb,
+        [Parameter(Mandatory)][string]$Identity,
+        [string]$NextHop, [string]$Status, [string]$MessageCount, $ReadAt, [string]$ConnectedTo
+    )
+
+    $lines = @("$Verb queue '$Identity'?", '') + @(Format-QueueTarget -Identity $Identity -ConnectedTo $ConnectedTo)
+    $lines += "Next hop: $NextHop"
+    $at = if ($ReadAt -is [datetime]) { " at $($ReadAt.ToString('HH:mm:ss'))" }
+    $lines += "At the last read${at}: $Status, $MessageCount message(s)"
     $lines -join "`r`n"
 }
 
@@ -1309,13 +1353,15 @@ function Get-RecipientStatusText {
     .SYNOPSIS
         Readable text of a RecipientStatus value (array per recipient, or text).
         The status itself contains ';', so it is never split. From the
-        '[{LED=550 5.1.10 ...};{MSG=};...]' form only the LED part is kept.
+        '[{LED=550 5.1.10 ...};{MSG=};...]' form only the LED part is kept, of every
+        recipient when several are joined in one text (equal ones once).
     #>
     param($Value)
     $parts = foreach ($v in @($Value)) {
         $s = "$v".Trim()
         if (-not $s) { continue }
-        if ($s -match '\{LED=([^}]*)\}' -and $Matches[1]) { $Matches[1].Trim() } else { $s }
+        $led = @([regex]::Matches($s, '\{LED=([^}]+)\}') | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique)
+        if ($led.Count -gt 0) { $led -join ' / ' } else { $s }
     }
     @($parts) -join ' / '
 }
@@ -1957,12 +2003,12 @@ function Get-ErrorSummaryView {
     param([Parameter(Mandatory)]$Read)
 
     $count = { param($id) @($Read.Events | Where-Object { "$($_.EventId)" -eq $id }).Count }
-    $text = "FAIL: $(& $count 'FAIL') | DEFER: $(& $count 'DEFER') | DSN: $(& $count 'DSN')"
-    $warn = $false
-    if (@($Read.Errors).Count -gt 0) { $text += " | INCOMPLETE, not read: $(@($Read.Errors) -join '; ')"; $warn = $true }
+    $counts = "FAIL: $(& $count 'FAIL') | DEFER: $(& $count 'DEFER') | DSN: $(& $count 'DSN')"
+    $missing = @()
+    if (@($Read.Errors).Count -gt 0) { $missing += "INCOMPLETE, not read: $(@($Read.Errors) -join '; ')" }
     $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
-    if ($note) { $text += " | $note"; $warn = $true }
-    [PSCustomObject]@{ Text = $text; Warn = $warn }
+    if ($note) { $missing += $note }
+    [PSCustomObject]@{ Text = (@($counts) + $missing) -join ' | '; Warn = $missing.Count -gt 0; Counts = $counts; Missing = $missing -join ' | ' }
 }
 
 # ------------------------------------------------------------------------------

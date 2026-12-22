@@ -10,7 +10,7 @@
 # GUI (полный функционал)
 .\ExchangeRetry.ps1
 
-# Новое окно WPF, пока с одной вкладкой Dashboard
+# Новое окно WPF, пока с вкладками Dashboard и Queues
 .\ExchangeRetry.Wpf.ps1
 
 # CLI — парсинг заголовков
@@ -43,12 +43,14 @@ Invoke-Pester -Path ./tests/
 - `Connection.ps1` - Connect, Disconnect, подпись состояния, Scope, уборка при закрытии; общее для старого и нового окна
 
 ### Новое окно WPF (`ExchangeRetry.Wpf.ps1`, `gui/`)
-- План и правила: `docs/gui-wpf.md`. Из вкладок пока только Dashboard, рабочий инструмент - `ExchangeRetry.ps1`
-- `gui/Shell.ps1` - окно, опрос заданий, автообновление, клавиши, размер; `gui/XamlLoader.ps1`, `gui/Dialogs.ps1`; разметка и тема в `gui/xaml/`
+- План и правила: `docs/gui-wpf.md`. Из вкладок пока Dashboard и Queues, рабочий инструмент - `ExchangeRetry.ps1`
+- `gui/Shell.ps1` - окно, опрос заданий, автообновление, клавиши, размер; `gui/XamlLoader.ps1`, `gui/Dialogs.ps1`, `gui/Tables.ps1`; разметка и тема в `gui/xaml/`
 - Обработчики читают только `$script:App` и вызывают функции; `DispatcherTimer` не используется, опрос присылает фоновый поток
 - `gui/tabs/<Вкладка>.ps1` и `gui/xaml/<Вкладка>.xaml`: в коде только подписки, запрос и одно присваивание `DataContext`. Что показать, решает функция в `lib/Views.ps1`; образец - Dashboard
 - Dashboard - образец только для панелей без выбора строк. Вкладка с большой таблицей или действиями над строкой (Queues, Message Tracking, Logs) строит таблицу в задании, ставит её в строку `*`, а не в прокручиваемую страницу, и после обновления возвращает выбор по ключу с отключённым обработчиком (`docs/gui-wpf.md`, 3.2 и 3.3)
-- Вкладка подключается через `Add-ShellTab` с набором действий (Clear, Connected, Auto, Refresh, Export, Find, Reset)
+- Образец вкладки с таблицами и действиями - Queues. Таблицу меняет только `Set-GridTable` (`gui/Tables.ps1`): она сохраняет выбор по `RowKey`, сортировку и прокрутку; обработчик `SelectionChanged` в это время выходит по `$script:App.FillingGrid`. Колонки привязаны по имени (`{Binding Identity}`), не `[Identity]`: иначе не работает сортировка
+- Действие берёт цель один раз, при нажатии: `New-RequestStamp`, значения строк, запрос; затем `Confirm-Action`, `Get-StaleReason`, `Start-Request -State $request.State` и `Complete-QueueAction` (журнал оператора). После ответа экран не читать
+- Вкладка подключается через `Add-ShellTab` с набором действий (Clear, Connected, Auto, Refresh, Export, Find, Reset, Tick, Save)
 
 ### GUI (ExchangeRetry.ps1) — 9 вкладок:
 1. **Dashboard** — здоровье транспорта: очереди, delivery rate (1h/24h), коннекторы, алерты
@@ -79,7 +81,7 @@ Invoke-Pester -Path ./tests/
 
 ## Testing
 - Framework: Pester v5
-- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Dashboard.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
+- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
 
 ## Versioning
-- Текущая версия: 0.8.1
+- Текущая версия: 0.8.2

@@ -13,7 +13,7 @@
     an action: it changes something on the server, so its outcome always reaches
     the callbacks, and it runs only on the connection it was confirmed for.
 .NOTES
-    Version: 0.8.1
+    Version: 0.8.2
 #>
 
 function Start-Request {
@@ -55,8 +55,65 @@ function Start-Request {
     catch {
         # No job, no answer: the earlier request of the slot is still the current one
         if ($Request.Slot) { Undo-RequestStamp -Stamp $Stamp }
+        else {
+            # Confirmed by the operator all the same
+            $more = if ($job.State.Connectors) { " (connectors: $($job.State.Connectors))" }
+            foreach ($t in Get-ActionTarget -State $job.State) { Write-OperatorLog -Action $job.State.Action -Target $t -Details "FAILED, not started: $_$more" }
+        }
         throw
     }
+}
+
+function Get-ActionTarget {
+    # What the action of a job goes to: messages, a queue, or the server of a logging change
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$State)
+    if (-not $State.Action) { return }
+    foreach ($key in 'Ids', 'Identity', 'Target') { foreach ($t in $State[$key]) { if ($t) { "$t" } } }
+}
+
+function Complete-QueueAction {
+    <#
+    .SYNOPSIS
+        The job of a queue or message action has ended: write the operator log, one
+        entry per queue or message, and return the view of the outcome.
+    .PARAMETER State
+        State of the job, with the values of the click: Action and Identity (a queue)
+        or Ids (messages).
+    .PARAMETER Failed
+        The job failed as a whole, Reason says why. How many messages it reached is
+        not known then (R5).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$State, [array]$Result = @(), [switch]$Failed, [string]$Reason)
+
+    if ($State.Ids) {
+        $view = if ($Failed) { Get-MessageActionFailureView -Action $State.Action -Identity $State.Ids -Reason $Reason }
+            else {
+                # Every message of the click has an entry, also one the job said nothing about.
+                # What names no message is not a result
+                $known = @($Result | Where-Object { "$($_.Identity)" })
+                $told = @($known | ForEach-Object { "$($_.Identity)" })
+                $silent = @($State.Ids | Where-Object { $told -notcontains $_ } | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $false; Unknown = $true; Error = 'no result returned' } })
+                Get-MessageActionView -Action $State.Action -Results ($known + $silent)
+            }
+        $entries = $view.LogEntries
+    } else {
+        $view = if ($Failed) { [PSCustomObject]@{ Outcome = 'Failed'; LogDetails = "FAILED: $Reason"; Label = ''; Status = "$($State.Action) error: $Reason"; Level = 'Error' } }
+            else { Get-QueueActionView -Action $State.Action -Identity $State.Identity -Result $Result }
+        $entries = @([PSCustomObject]@{ Target = $State.Identity; Details = $view.LogDetails })
+    }
+    $script:OperatorLogMissed = 0
+    foreach ($e in $entries) {
+        # One entry that cannot be written must not cost the others
+        try { $null = Write-OperatorLog -Action $State.Action -Target $e.Target -Details $e.Details }
+        catch { $script:OperatorLogMissed++; Write-AsyncLog ERROR "operator log not written ($($State.Action) $($e.Target) $($e.Details)): $_" }
+    }
+    if ($script:OperatorLogMissed) {
+        $view.Status += ". Operator log NOT written for $script:OperatorLogMissed of $(@($entries).Count), see Jobs"
+        if ($view.Level -eq 'Ok') { $view.Level = 'Warning' }
+    }
+    $view
 }
 
 function Get-UnfinishedActionEntry {
@@ -70,10 +127,8 @@ function Get-UnfinishedActionEntry {
 
     foreach ($job in $Jobs) {
         if ($job.Status -ne 'Running' -or -not $job.State.Stamp -or $job.State.Stamp.Slot) { continue }
-        # Messages, a queue, or the server of a logging change
-        $targets = foreach ($key in 'Ids', 'Identity', 'Target') { $job.State[$key] }
-        foreach ($t in @($targets | Where-Object { $_ })) {
-            [PSCustomObject]@{ Action = $job.State.Action; Target = "$t"; Details = 'UNKNOWN: the window was closed while the action ran' }
+        foreach ($t in Get-ActionTarget -State $job.State) {
+            [PSCustomObject]@{ Action = $job.State.Action; Target = $t; Details = 'UNKNOWN: the window was closed while the action ran' }
         }
     }
 }
@@ -95,48 +150,67 @@ function New-DashboardRequest {
     }
 }
 
+# -WithTable: the job also builds the table of the new window (Table), 500 rows would
+# hold up its thread. The rethrow: without it a missing command ends only its own
+# statement, and an empty table would read as 'no queues'.
+
 function New-QueuesRequest {
     [CmdletBinding()]
-    param([string[]]$Server = @(), [string]$ScopeError)
+    param([string[]]$Server = @(), [string]$ScopeError, [switch]$WithTable)
 
     @{
         Name        = 'Queues'
         Slot        = 'Queues'
         ScriptBlock = {
-            param($Server, $ScopeError)
-            return Get-QueueRead -Server $Server -ScopeError $ScopeError
+            param($Server, $ScopeError, $WithTable)
+            if (-not $WithTable) { return Get-QueueRead -Server $Server -ScopeError $ScopeError }
+            try {
+                $read = Get-QueueRead -Server $Server -ScopeError $ScopeError
+                return [PSCustomObject]@{ Queues = $read.Queues; Errors = $read.Errors; Table = ConvertTo-QueueTable $read.Queues }
+            } catch { throw }
         }
-        Parameters  = @{ Server = $Server; ScopeError = $ScopeError }
+        Parameters  = @{ Server = $Server; ScopeError = $ScopeError; WithTable = [bool]$WithTable }
     }
 }
 
 function New-RecentErrorsRequest {
     [CmdletBinding()]
-    param([string[]]$Server = @(), [string]$ScopeError)
+    param([string[]]$Server = @(), [string]$ScopeError, [switch]$WithTable)
 
     @{
         Name        = 'RecentErrors'
         Slot        = 'RecentErrors'
         ScriptBlock = {
-            param($Server, $ScopeError)
-            return Get-RecentErrorRead -Server $Server -ScopeError $ScopeError
+            param($Server, $ScopeError, $WithTable)
+            if (-not $WithTable) { return Get-RecentErrorRead -Server $Server -ScopeError $ScopeError }
+            try {
+                $read = Get-RecentErrorRead -Server $Server -ScopeError $ScopeError
+                return [PSCustomObject]@{
+                    Events = $read.Events; Errors = $read.Errors; LimitedServers = $read.LimitedServers; ResultSize = $read.ResultSize
+                    Table = ConvertTo-ErrorTable $read.Events
+                }
+            } catch { throw }
         }
-        Parameters  = @{ Server = $Server; ScopeError = $ScopeError }
+        Parameters  = @{ Server = $Server; ScopeError = $ScopeError; WithTable = [bool]$WithTable }
     }
 }
 
 function New-QueueMessagesRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Identity)
+    param([Parameter(Mandatory)][string]$Identity, [switch]$WithTable)
 
     @{
         Name        = "Messages $Identity"
         Slot        = 'Messages'
         ScriptBlock = {
-            param($Identity)
-            return @(Get-QueueMessages -QueueIdentity $Identity)
+            param($Identity, $WithTable, $ResultSize)
+            if (-not $WithTable) { return @(Get-QueueMessages -QueueIdentity $Identity) }
+            try {
+                $messages = @(Get-QueueMessages -QueueIdentity $Identity -ResultSize $ResultSize)
+                return [PSCustomObject]@{ Count = $messages.Count; ResultSize = $ResultSize; Table = ConvertTo-MessageTable $messages }
+            } catch { throw }
         }
-        Parameters  = @{ Identity = $Identity }
+        Parameters  = @{ Identity = $Identity; WithTable = [bool]$WithTable; ResultSize = 500 }
     }
 }
 
@@ -158,6 +232,8 @@ function New-QueueActionRequest {
             }
         }
         Parameters  = @{ Action = $Action; Identity = $Identity }
+        # For Complete-QueueAction
+        State       = @{ Action = $Action; Identity = $Identity }
     }
 }
 
@@ -189,6 +265,8 @@ function New-MessageActionRequest {
             }
         }
         Parameters  = @{ Action = $Action; MessageIds = $Identity; WithNDR = $WithNDR }
+        # For Complete-QueueAction; the operator log keeps the choice about the NDR
+        State       = @{ Action = $(if ($Action -eq 'RemoveMessage') { "RemoveMessage(NDR=$WithNDR)" } else { $Action }); Ids = $Identity }
     }
 }
 

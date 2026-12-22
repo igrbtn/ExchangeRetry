@@ -181,10 +181,10 @@
                   <DataGrid x:Name="GridRetry" ItemsSource="{Binding Queues.Retry.DefaultView}" MaxHeight="256"
                             Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Retry queues">
                     <DataGrid.Columns>
-                      <DataGridTextColumn Header="Identity" Binding="{Binding [Identity]}" Width="170" MinWidth="170" ElementStyle="{StaticResource CellText}"/>
-                      <DataGridTextColumn Header="Messages" Binding="{Binding [Messages]}" Width="84" MinWidth="84" ElementStyle="{StaticResource CellNumber}"/>
-                      <DataGridTextColumn Header="Next retry" Binding="{Binding [NextRetry]}" Width="150" MinWidth="150" ElementStyle="{StaticResource CellText}"/>
-                      <DataGridTextColumn Header="Last error" Binding="{Binding [LastError]}" Width="*" MinWidth="200" ElementStyle="{StaticResource CellError}"/>
+                      <DataGridTextColumn Header="Identity" Binding="{Binding Identity}" Width="170" MinWidth="170" ElementStyle="{StaticResource CellText}"/>
+                      <DataGridTextColumn Header="Messages" Binding="{Binding Messages}" Width="84" MinWidth="84" ElementStyle="{StaticResource CellNumber}"/>
+                      <DataGridTextColumn Header="Next retry" Binding="{Binding NextRetry}" Width="150" MinWidth="150" ElementStyle="{StaticResource CellText}"/>
+                      <DataGridTextColumn Header="Last error" Binding="{Binding LastError}" Width="*" MinWidth="200" ElementStyle="{StaticResource CellError}"/>
                     </DataGrid.Columns>
                   </DataGrid>
                 </StackPanel>

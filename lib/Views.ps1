@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.8.1
+    Version: 0.8.2
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -327,16 +327,17 @@ function Get-QueueActionView {
     $res = @($Result) | Select-Object -First 1
     if (-not $res) { $res = [PSCustomObject]@{ Success = $false; Skipped = $false; Error = 'no result returned' } }
     if ($res.Success) {
-        [PSCustomObject]@{ Outcome = 'Done'; LogDetails = 'OK'; Label = ''; Status = "$Action '$Identity': done" }
+        [PSCustomObject]@{ Outcome = 'Done'; LogDetails = 'OK'; Label = ''; Status = "$Action '$Identity': done"; Level = 'Ok' }
     } elseif ($res.Skipped) {
         [PSCustomObject]@{
             Outcome    = 'Skipped'
             LogDetails = "SKIPPED: $($res.Error)"
             Label      = "$Action not done: $($res.Error)"
             Status     = "$Action '$Identity' not done: $($res.Error)"
+            Level      = 'Warning'
         }
     } else {
-        [PSCustomObject]@{ Outcome = 'Failed'; LogDetails = "FAILED: $($res.Error)"; Label = ''; Status = "$Action '$Identity' failed: $($res.Error)" }
+        [PSCustomObject]@{ Outcome = 'Failed'; LogDetails = "FAILED: $($res.Error)"; Label = ''; Status = "$Action '$Identity' failed: $($res.Error)"; Level = 'Error' }
     }
 }
 
@@ -350,16 +351,19 @@ function Get-MessageActionView {
     param([string]$Action, [array]$Results = @())
 
     $failed = @($Results | Where-Object { -not $_.Success })
+    $unknown = @($failed | Where-Object { $_.Unknown }).Count
     $ok = $Results.Count - $failed.Count
+    $counts = "$ok ok, $($failed.Count - $unknown) failed$(if ($unknown) { ", $unknown unknown" })"
     [PSCustomObject]@{
         LogEntries = @(foreach ($item in $Results) {
             [PSCustomObject]@{
                 Target  = "$($item.Identity)"
-                Details = if ($item.Success) { 'OK' } else { "FAILED: $($item.Error)" }
+                Details = if ($item.Success) { 'OK' } elseif ($item.Unknown) { "UNKNOWN: $($item.Error)" } else { "FAILED: $($item.Error)" }
             }
         })
-        Status     = if ($failed.Count -gt 0) { "${Action}: $ok ok, $($failed.Count) failed - $($failed[0].Error)" }
+        Status     = if ($failed.Count -gt 0) { "${Action}: $counts - $($failed[0].Error)" }
             else { "${Action}: $ok message(s) processed" }
+        Level      = if ($failed.Count -gt 0) { 'Error' } else { 'Ok' }
     }
 }
 
@@ -375,7 +379,145 @@ function Get-MessageActionFailureView {
     [PSCustomObject]@{
         LogEntries = @(foreach ($id in $Identity) { [PSCustomObject]@{ Target = $id; Details = "UNKNOWN, the job failed: $Reason" } })
         Status     = "${Action}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason"
+        Level      = 'Error'
     }
+}
+
+# --- Tables of the Queues tab ------------------------------------------------
+# Built in the job. Besides the columns on the screen: RowKey finds the row again after a
+# refresh, RowLevel gives the colour, RowTip lists every value of the row, SearchText is
+# what the filter looks in. LastError is without the wrapping of Exchange (owner decision
+# Q12), FullError has it.
+
+function Format-RowTip {
+    # 'name: value' per line, without the empty ones
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Values)
+    @(foreach ($name in $Values.Keys) { if ("$($Values[$name])") { "${name}: $($Values[$name])" } }) -join "`n"
+}
+
+function ConvertTo-QueueTable {
+    [CmdletBinding()]
+    param([array]$Queues = @())
+
+    ConvertTo-DataTable @(foreach ($q in $Queues) {
+        if ($null -eq $q) { continue }
+        [PSCustomObject]@{
+            RowKey        = "$($q.Identity)"
+            Identity      = "$($q.Identity)"
+            DeliveryType  = "$($q.DeliveryType)"
+            Status        = "$($q.Status)"
+            MessageCount  = $q.MessageCount
+            NextHopDomain = "$($q.NextHopDomain)"
+            NextRetryTime = $q.NextRetryTime
+            LastError     = Get-RecipientStatusText $q.LastError
+            FullError     = "$($q.LastError)"
+            RowLevel      = Get-RowLevel -Kind Queue -Value $q.Status
+            # The values Select-RowByText looks at in the old window
+            SearchText    = @($q.Identity, $q.DeliveryType, $q.Status, $q.MessageCount, $q.NextHopDomain, $q.LastError, $q.NextRetryTime | ForEach-Object { "$_" }) -join "`n"
+        }
+    })
+}
+
+function ConvertTo-MessageTable {
+    [CmdletBinding()]
+    param([array]$Messages = @())
+
+    ConvertTo-DataTable @(foreach ($m in $Messages) {
+        if ($null -eq $m) { continue }
+        # '1.936 KB (1,982 bytes)', on the server and as text from a remote session
+        $size = "$($m.Size)"
+        [PSCustomObject]@{
+            RowKey       = "$($m.Identity)"
+            Identity     = "$($m.Identity)"
+            MessageId    = "$($m.InternetMessageId)"
+            Subject      = "$($m.Subject)"
+            FromAddress  = "$($m.FromAddress)"
+            Status       = "$($m.Status)"
+            Size         = ($size -split ' \(')[0]
+            SizeBytes    = if ($size -match '\(([^)]*\d)[^\d)]*\)') { [long]($Matches[1] -replace '\D') } else { $null }
+            DateReceived = $m.DateReceived
+            RetryCount   = $m.RetryCount
+            LastError    = Get-RecipientStatusText $m.LastError
+            FullError    = "$($m.LastError)"
+            RowLevel     = Get-RowLevel -Kind Message -Value $m.Status
+            RowTip       = Format-RowTip ([ordered]@{
+                Subject = $m.Subject; From = $m.FromAddress; Identity = $m.Identity; 'Message-ID' = $m.InternetMessageId
+                Size = $m.Size; 'Source IP' = $m.SourceIP; SCL = $m.SCL
+            })
+        }
+    })
+}
+
+function ConvertTo-ErrorTable {
+    [CmdletBinding()]
+    param([array]$Events = @())
+
+    ConvertTo-DataTable @(foreach ($e in $Events) {
+        if ($null -eq $e) { continue }
+        [PSCustomObject]@{
+            RowKey          = "$(if ($e.Timestamp -is [datetime]) { $e.Timestamp.Ticks } else { $e.Timestamp })|$($e.EventId)|$($e.MessageId)|$($e.ServerHostname)|$($e.Recipients)"
+            Timestamp       = $e.Timestamp
+            EventId         = "$($e.EventId)"
+            Sender          = "$($e.Sender)"
+            Recipients      = "$($e.Recipients)"
+            MessageSubject  = "$($e.MessageSubject)"
+            RecipientStatus = Get-RecipientStatusText $e.RecipientStatus
+            FullError       = "$($e.RecipientStatus)"
+            RowLevel        = Get-RowLevel -Kind Event -Value $e.EventId
+            RowTip          = Format-RowTip ([ordered]@{
+                Server = $e.ServerHostname; Source = $e.Source; Connector = $e.ConnectorId; 'Message-ID' = $e.MessageId
+                Client = "$($e.ClientHostname) $($e.ClientIp)".Trim(); 'Original client' = $e.OriginalClientIp; Context = $e.SourceContext; Bytes = $e.TotalBytes
+            })
+        }
+    })
+}
+
+function ConvertTo-RowFilter {
+    <#
+    .SYNOPSIS
+        RowFilter of a DataView for a filter text: rows with it in SearchText,
+        case-insensitive and literal. Empty text keeps every row.
+    #>
+    [CmdletBinding()]
+    param([string]$Text)
+    if (-not $Text) { return '' }
+    "SearchText LIKE '%$(($Text -replace '([\[\]%*])', '[$1]') -replace "'", "''")%'"
+}
+
+function Get-TablePanelView {
+    <#
+    .SYNOPSIS
+        Head of a panel with a table: Title and Info in one line with the buttons, Note
+        in a line of its own for what is wrong.
+    .PARAMETER State
+        Text and Level of a read (Get-QueueStateView, Get-ReadFailureView and others).
+    .PARAMETER Total
+        Rows that were read, or nothing when there is no answer.
+    .PARAMETER Info
+        For the line of the buttons also when something is wrong (counts of the events).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Title, $Total, $Shown, [Parameter(Mandatory)]$State, [string]$Info)
+
+    $count = if ($null -eq $Total) { '' } elseif ($null -ne $Shown -and $Shown -ne $Total) { " ($Shown of $Total)" } else { " ($Total)" }
+    $wrong = $State.Level -eq 'Error'
+    [PSCustomObject]@{
+        Title   = "$Title$count"
+        Info    = if ($Info) { $Info } elseif ($wrong) { '' } else { $State.Text }
+        Level   = $State.Level
+        Note    = if ($wrong) { $State.Text } else { '' }
+        HasNote = $wrong
+    }
+}
+
+function Get-MessageLimitView {
+    # State of a good read of queue messages: a full page may not be all of them
+    [CmdletBinding()]
+    param([int]$Count, [int]$ResultSize, [datetime]$At = (Get-Date))
+    $asOf = "As of $($At.ToString('HH:mm:ss'))"
+    if ($Count -ge $ResultSize) { [PSCustomObject]@{ Text = "First $ResultSize only, limit reached. $asOf"; Level = 'Warning' } }
+    else { [PSCustomObject]@{ Text = $asOf; Level = '' } }
 }
 
 # --- Message Tracking --------------------------------------------------------
