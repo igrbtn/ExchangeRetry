@@ -25,6 +25,9 @@ function Initialize-TrackingTab {
         # Of the last good search; RowIndex of the table is the place in Events
         Events         = @()
         Table          = $null
+        # Which search they answer and what is missing from it
+        Info           = ''
+        Missing        = ''
         # Highlighted rows and their message
         Marked         = @()
         MarkedId       = ''
@@ -43,7 +46,7 @@ function Initialize-TrackingTab {
 
     $ui.BtnSearch.Add_Click({ Start-TrackingSearch })
     foreach ($field in $ui.TxtMessageId, $ui.TxtSender, $ui.TxtRecipient, $ui.TxtSubject, $ui.TxtStart, $ui.TxtEnd) {
-        $field.Add_KeyDown({ param($s, $e) if ("$($e.Key)" -eq 'Return') { $e.Handled = $true; Start-TrackingSearch } })
+        $field.Add_KeyDown({ param($s, $e) if ("$($e.Key)" -eq 'Return') { $e.Handled = $true; if (-not $e.IsRepeat) { Start-TrackingSearch } } })
     }
     $ui.TxtStart.Add_TextChanged({ Show-TrackingEnd })
     $ui.TxtEnd.Add_TextChanged({
@@ -100,6 +103,7 @@ function Reset-TrackingFields {
     $ui = $script:App.Ui.Tracking
     $open = @($ui.PopStart, $ui.PopEnd, $ui.PopColumns | Where-Object { $_.IsOpen })
     if ($open) { $open[0].IsOpen = $false; return }
+    if ($ui.CmbEvent.IsDropDownOpen) { $ui.CmbEvent.IsDropDownOpen = $false; return }
     foreach ($field in $ui.TxtMessageId, $ui.TxtSender, $ui.TxtRecipient, $ui.TxtSubject) { $field.Text = '' }
 }
 
@@ -180,7 +184,7 @@ function Start-TrackingSearch {
                 if (-not $read) { throw 'the read returned no data' }
                 $view = Get-TrackingResultView -Read $read
                 Set-TrackingRows -Events @($read.Events) -Table $read.Table -Total @($read.Events).Count -Info (Format-TrackingSearch -Search $state.Search) -State ([PSCustomObject]@{ Text = "$($view.Missing)"; Level = $view.Level })
-                Set-ShellStatus "Tracking: $($view.Text)"
+                Set-ShellStatus "Tracking: $(@("$(@($read.Events).Count) results", $view.Missing | Where-Object { $_ }) -join ' | ')"
             } catch { Show-TrackingFailure -Reason "$_" }
         } -OnError {
             param($err)
@@ -197,6 +201,8 @@ function Set-TrackingRows {
     $t = $script:App.Tracking
     $t.Events = $Events
     $t.Table = $Table
+    $t.Info = $Info
+    $t.Missing = $State.Text
     $t.Marked = @()
     $t.MarkedId = ''
     $ui.LblBusy.Visibility = 'Collapsed'
@@ -287,7 +293,10 @@ function Show-MessagePath {
     if (-not $id) { Set-ShellStatus 'Select a row in the results first'; return }
     try {
         $events = @(foreach ($row in Get-MessageRow -MessageId $id) { $script:App.Tracking.Events[$row['RowIndex']] })
-        Show-ResultWindow -Title "Message Path: $id" -Text (Format-MessagePath -MessageId $id -Events $events)
+        # The window may stay when the table has long shown another search
+        $about = @("From the search $($script:App.Tracking.Info)")
+        if ($script:App.Tracking.Missing) { $about += $script:App.Tracking.Missing }
+        Show-ResultWindow -Title "Message Path: $id" -Text (($about -join "`r`n") + "`r`n`r`n" + (Format-MessagePath -MessageId $id -Events $events))
     } catch { Set-ShellStatus "Path error: $_" }
 }
 
@@ -302,12 +311,17 @@ function Start-CrossTrace {
     Set-ShellStatus "Cross-server trace for $id..."
     $about = @{ Title = "Cross-Server Trace: $id (servers: $($servers -join ', '))"; ScopeError = $scope.ScopeError }
     try {
-        $null = Start-Request -Request (New-CrossTraceRequest -MessageId $id -Server $servers -WithTable) -State $about -OnComplete {
+        $request = New-CrossTraceRequest -MessageId $id -Server $servers -WithTable
+        # Traces of two messages stand side by side: the second does not replace the first
+        $request.Slot = $request.Name
+        $null = Start-Request -Request $request -State $about -OnComplete {
             param($result, $state)
             try {
                 $read = @($result) | Select-Object -First 1
                 if (-not $read) { throw 'the trace returned no data' }
-                Show-CrossTrace -Title $state.Title -Table $read.Table -View (Get-CrossTraceView -Rows @($read.Rows) -ScopeError $state.ScopeError)
+                $view = Get-CrossTraceView -Rows @($read.Rows) -ScopeError $state.ScopeError
+                $view.Text = "As of $((Get-Date).ToString('HH:mm:ss')): $($view.Text)"
+                Show-CrossTrace -Title $state.Title -Table $read.Table -View $view
             } catch { Show-CrossTrace -Title $state.Title -View (Get-ReadFailureView -Label 'TRACE FAILED' -Reason "$_") }
         } -OnError {
             param($err, $state)

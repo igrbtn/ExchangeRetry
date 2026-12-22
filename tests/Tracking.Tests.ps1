@@ -81,7 +81,7 @@ Describe 'Handlers of the Message Tracking tab' {
                         $c
                     }
                     'ComboBox' {
-                        [PSCustomObject]@{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1 } | Add-Member ScriptProperty SelectedItem { $this.Items[$this.SelectedIndex] } -PassThru
+                        [PSCustomObject]@{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; IsDropDownOpen = $false } | Add-Member ScriptProperty SelectedItem { $this.Items[$this.SelectedIndex] } -PassThru
                     }
                     'ListBox' { & $script:NewControl $name @{ Items = [System.Collections.ArrayList]@(); SelectedItems = [System.Collections.ArrayList]@() } 'SelectionChanged' }
                     'Popup' { & $script:NewControl $name @{ IsOpen = $false } 'Opened' }
@@ -168,16 +168,34 @@ Describe 'Handlers of the Message Tracking tab' {
             $script:Tab.TxtSender.Text = 'other'
             & $script:Reply1 'MessageTracking' (& $script:NewRead)
             $script:Tab.GridTracking.Items.Count | Should -Be 5
-            & $script:Head | Should -Match '^Results \(5\)\|2026-12-01 08:00 - 2026-12-02 09:30, as of \S+ \| Sender: s@x\|\|$'
+            & $script:Head | Should -Match '^Results \(5\)\|2026-12-01 08:00 - 2026-12-02 09:30, as of \S+ \| EX1, EX2 \| Sender: s@x\|\|$'
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
             $script:Ui.LblStatus.Text | Should -Be 'Tracking: 5 results'
         }
 
-        It 'a silent server and a reached limit are said over the rows' {
+        It 'what is missing stands over the rows and in the status line: <Case>' -TestCases @(
+            @{ Case = 'silent server'; Errors = @('EX2: down'); Limited = @(); Note = 'INCOMPLETE, servers not read: EX2\. EX2: down' }
+            @{ Case = 'limit'; Errors = @(); Limited = @('EX1'); Note = 'LIMIT REACHED: only 1000 events were read from EX1, more may exist - narrow the period or the filter' }
+            @{ Case = 'both'; Errors = @('EX2: down'); Limited = @('EX1'); Note = 'LIMIT REACHED: .* \| INCOMPLETE, servers not read: EX2\. EX2: down' }
+        ) {
             & $script:Connect
             & $script:Click 'BtnSearch'
-            & $script:Reply1 'MessageTracking' (& $script:NewRead -Errors @('EX2: down') -Limited @('EX1'))
-            & $script:Head | Should -Match '^Results \(5\)\|20.*\|Error\|INCOMPLETE, servers not read: EX2: down \| LIMIT REACHED: only 1000 events were read from EX1'
+            & $script:Reply1 'MessageTracking' (& $script:NewRead -Errors $Errors -Limited $Limited)
+            & $script:Head | Should -Match "^Results \(5\)\|20.*\|Error\|$Note$"
+            $script:Ui.LblStatus.Text | Should -Match "^Tracking: 5 results \| $Note$"
+        }
+
+        It 'an answer of the connection before is not taken' {
+            & $script:Open
+            & $script:Pick 0
+            & $script:Click 'BtnTrace'
+            foreach ($job in @($script:Started | Where-Object { $_.Request.Name -match '^(MessageTracking|CrossTrace)' })) { [bool]$job.Request.AnyConnection | Should -BeFalse -Because $job.Request.Name }
+        }
+
+        It 'Enter held down searches once' {
+            & $script:Connect
+            foreach ($repeat in $false, $true, $true) { & $script:Handlers['TxtSubject.KeyDown'] $null ([PSCustomObject]@{ Key = 'Return'; IsRepeat = $repeat; Handled = $false }) }
+            (& $script:Reads 'MessageTracking').Count | Should -Be 1
         }
 
         It 'a failed search leaves no rows: <Case>' -TestCases @(@{ Case = 'error' }, @{ Case = 'no answer' }, @{ Case = 'cannot start' }) {
@@ -211,6 +229,9 @@ Describe 'Handlers of the Message Tracking tab' {
             $script:Tab.PopColumns.IsOpen = $true
             $null = & $script:Press 'Escape'
             "$($script:Tab.PopColumns.IsOpen) $($script:Tab.TxtSender.Text)" | Should -Be 'False x'
+            $script:Tab.CmbEvent.IsDropDownOpen = $true
+            $null = & $script:Press 'Escape'
+            "$($script:Tab.CmbEvent.IsDropDownOpen) $($script:Tab.TxtSender.Text)" | Should -Be 'False x'
         }
     }
 
@@ -313,22 +334,47 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Pick 3
             & $script:Click $Item
             $script:Windows[0].Title | Should -Be 'Message Path: <b@x>'
-            $script:Windows[0].Text | Should -Be (Format-MessagePath -MessageId '<b@x>' -Events $script:App.Tracking.Events)
+            $about, $path = $script:Windows[0].Text -split "`r`n`r`n", 2
+            $path | Should -Be (Format-MessagePath -MessageId '<b@x>' -Events $script:App.Tracking.Events)
+            $about | Should -Match '^From the search 20\S+ \S+ - 20\S+ \S+, as of \S+ \| EX1, EX2$'
             $script:Windows[0].Text | Should -Match 'Step 2: \[FAIL\]'
+        }
+
+        It 'the path repeats what the search did not read: it stays open when the table is gone' {
+            & $script:Connect
+            & $script:Click 'BtnSearch'
+            & $script:Reply1 'MessageTracking' (& $script:NewRead -Errors @('EX2: down'))
+            & $script:Pick 0
+            & $script:Click 'BtnPath'
+            $script:Windows[0].Text | Should -Match '(?s)^From the search [^\r\n]+\r\nINCOMPLETE, servers not read: EX2\. EX2: down\r\n\r\nMessage Path'
+        }
+
+        It 'a server list that was not read is said in the trace, and traces of two messages do not replace each other' {
+            & $script:Open
+            $script:AppState.TransportServersError = 'denied'
+            Mock Get-ShellScope { @{ Server = @('EX1'); ScopeError = 'denied' } }
+            & $script:Pick 0
+            & $script:Click 'BtnTrace'
+            & $script:Pick 3
+            & $script:Click 'BtnTrace'
+            @($script:Started | Where-Object { $_.Request.Name -like 'CrossTrace*' } | ForEach-Object { $_.Request.Slot }) | Should -Be @('CrossTrace <a@x>', 'CrossTrace <b@x>')
+            $rows = @(& $script:NewEvents 'RECEIVE <a@x>')
+            & $script:Reply1 'CrossTrace <a@x>' ([PSCustomObject]@{ Rows = $rows; Table = ConvertTo-TrackingTable $rows })
+            "$($script:Windows[0].State.Level)|$($script:Windows[0].State.Text)" | Should -Match '^Error\|As of \S+: 1 events \| INCOMPLETE, not read: server list\. server list: denied$'
         }
 
         It 'a trace asks the servers of the scope and shows events and silent servers' {
             & $script:Open
             & $script:Pick 0
             & $script:Click 'BtnTrace'
-            $p = (& $script:Reads 'CrossTrace')[0].Request.Parameters
+            $p = (& $script:Reads 'CrossTrace <a@x>')[0].Request.Parameters
             "$($p.MessageId) $($p.Servers) $($p.WithTable)" | Should -Be '<a@x> EX1 EX2 True'
             # Another row meanwhile: the window is about the message of the click
             & $script:Pick 3
             $rows = @(& $script:NewEvents 'RECEIVE <a@x>') + [PSCustomObject]@{ EventId = 'QUERY_ERROR'; ServerHostname = 'EX2'; SourceContext = 'down' }
-            & $script:Reply1 'CrossTrace' ([PSCustomObject]@{ Rows = $rows; Table = ConvertTo-TrackingTable @($rows[0]) })
+            & $script:Reply1 'CrossTrace <a@x>' ([PSCustomObject]@{ Rows = $rows; Table = ConvertTo-TrackingTable @($rows[0]) })
             $w = $script:Windows[0]
-            "$($w.Title)|$($w.Table.Rows.Count)|$($w.State.Level)|$($w.State.Text)" | Should -Be 'Cross-Server Trace: <a@x> (servers: EX1, EX2)|1|Error|1 events | INCOMPLETE, not read: EX2. EX2: down'
+            "$($w.Title)|$($w.Table.Rows.Count)|$($w.State.Level)|$($w.State.Text)" | Should -Match '^Cross-Server Trace: <a@x> \(servers: EX1, EX2\)\|1\|Error\|As of \S+: 1 events \| INCOMPLETE, not read: EX2\. EX2: down$'
         }
 
         It 'a trace that fails says so in its window: <Case>' -TestCases @(@{ Case = 'error' }, @{ Case = 'no answer' }, @{ Case = 'cannot start' }) {
@@ -336,7 +382,7 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Pick 0
             if ($Case -eq 'cannot start') { $script:StartFails = 'no runspace' }
             & $script:Click 'BtnTrace'
-            switch ($Case) { 'error' { & $script:Refuse 'CrossTrace' 'down' } 'no answer' { & $script:Reply1 'CrossTrace' $null } }
+            switch ($Case) { 'error' { & $script:Refuse 'CrossTrace <a@x>' 'down' } 'no answer' { & $script:Reply1 'CrossTrace <a@x>' $null } }
             $script:Windows.Count | Should -Be 1
             $script:Windows[0].State.Text | Should -Match '^TRACE FAILED at \S+: (down|the trace returned no data|no runspace)$'
         }
@@ -355,6 +401,15 @@ Describe 'Handlers of the Message Tracking tab' {
             @($rows | ForEach-Object { $_.EventId }) | Should -Be @('RECEIVE', 'FAIL')
             $rows[1].RecipientStatus | Should -Be $script:Led
             $rows[0].PSObject.Properties.Name | Should -Not -Contain 'RowKey'
+        }
+
+        It 'selected events of a sorted table are the ones on the screen' {
+            & $script:Open
+            $script:Tab.GridTracking.Items = @(foreach ($r in 4, 3, 2, 1, 0) { $script:Tab.GridTracking.Items[$r] })
+            & $script:Pick 1, 4
+            $script:SaveTo = Join-Path $TestDrive 'sorted.csv'
+            & $script:Click 'MnuExport'
+            @(Import-Csv $script:SaveTo | ForEach-Object { "$($_.EventId) $($_.MessageId)" } | Sort-Object) | Should -Be @('FAIL <b@x>', 'RECEIVE <a@x>')
         }
 
         It 'a right click selects the row under the mouse' {
@@ -529,7 +584,7 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
             & $script:Raise $script:Tab.BtnPath
             & $script:Raise $script:Tab.BtnTrace
             $rows = @(& $script:NewEvents 'RECEIVE <a@x>', 'FAIL <a@x>')
-            & $script:Reply1 'CrossTrace' ([PSCustomObject]@{ Rows = $rows; Table = ConvertTo-TrackingTable $rows })
+            & $script:Reply1 'CrossTrace <a@x>' ([PSCustomObject]@{ Rows = $rows; Table = ConvertTo-TrackingTable $rows })
             $open = @($script:App.Window.OwnedWindows)
             $script:Seen.Open = $open.Count
             $script:Seen.Text = $open[0].FindName('TxtResult').Text

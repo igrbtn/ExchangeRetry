@@ -121,9 +121,20 @@ Describe 'Period of a search' {
         Format-TrackingSearch -Search $s -At '2026-12-22T10:00:03' | Should -Be '2026-12-21 09:30 - 2026-12-22 10:00, as of 10:00:03'
     }
 
+    It 'it names the servers, or how many of them' {
+        $s = New-TrackingSearchParams -Start '2026-12-21T09:30:00' -End '2026-12-22T10:00:00' -Server 'EX1', 'EX2' -Sender 's@x'
+        Format-TrackingSearch -Search $s -At '2026-12-22T10:00:03' | Should -Be '2026-12-21 09:30 - 2026-12-22 10:00, as of 10:00:03 | EX1, EX2 | Sender: s@x'
+        $s = New-TrackingSearchParams -Start '2026-12-21T09:30:00' -End '2026-12-22T10:00:00' -Server 'EX1', 'EX2', 'EX3', 'EX4'
+        Format-TrackingSearch -Search $s -At '2026-12-22T10:00:03' | Should -BeLike '* | 4 servers'
+    }
+
+    It 'a typed time is a local one, as the clock is' {
+        (ConvertTo-TrackingTime '2026-12-22 09:05').Kind | Should -Be 'Local'
+    }
+
     It 'what is missing from a result is also there without the count' {
         $read = [PSCustomObject]@{ Events = @(1); Errors = @('EX2: a | b'); LimitedServers = @(); ResultSize = 1000 }
-        (Get-TrackingResultView -Read $read).Missing | Should -Be 'INCOMPLETE, servers not read: EX2: a | b'
+        (Get-TrackingResultView -Read $read).Missing | Should -Be 'INCOMPLETE, servers not read: EX2. EX2: a | b'
         $read.Errors = @()
         (Get-TrackingResultView -Read $read).Missing | Should -BeNullOrEmpty
     }
@@ -138,6 +149,22 @@ Describe 'Trace and export' {
         $script:AppState.Connected = $true
         $script:AppState.Server = 'EX9'
         Get-TraceServer -Scope @{ Server = @() } | Should -Be 'EX9'
+    }
+
+    It 'a trace keeps both recipients of one second, takes an event of two servers once, and says that a limit was reached' {
+        function script:Get-MessageTrackingLog {
+            [CmdletBinding()] param($MessageId, $Server, $ResultSize, $Start, $End)
+            foreach ($what in 'SEND r1@x', 'FAIL r1@x', 'FAIL r2@x', 'DELIVER r3@x') {
+                $id, $to = $what -split ' '
+                [PSCustomObject]@{ Timestamp = [datetime]'2026-12-22T09:00:00'; EventId = $id; Source = 'SMTP'; ServerHostname = 'EX1'; MessageId = $MessageId; Recipients = @($to); MessageSubject = 'x' }
+            }
+        }
+        $rows = @(Trace-CrossServerMessage -MessageId '<a>' -Servers 'EX1', 'EX2')
+        # The order of the server stays within one second
+        @($rows | ForEach-Object { "$($_.EventId) $($_.Recipients)" }) | Should -Be @('SEND r1@x', 'FAIL r1@x', 'FAIL r2@x', 'DELIVER r3@x')
+        (Get-CrossTraceView -Rows $rows).Level | Should -Be ''
+        $v = Get-CrossTraceView -Rows @(Trace-CrossServerMessage -MessageId '<a>' -Servers 'EX1', 'EX2' -ResultSize 4)
+        "$($v.Level)|$(@($v.Events).Count)|$($v.Text)" | Should -Be 'Error|4|4 events | LIMIT REACHED, there are more events: EX1, EX2'
     }
 
     It 'only the chosen columns are exported, in their order' {
