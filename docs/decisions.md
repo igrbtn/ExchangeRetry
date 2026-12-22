@@ -12,6 +12,8 @@ Small reversible decisions made during development. Owner decisions are marked.
 - The outcome of the last action has a line of its own on the tab. The status line is overwritten by the refresh a second later.
 - When every message is selected and a refresh brings a new one, the new one is not selected.
 - Recent errors: the choice to hide them is kept, but a window lower than 800 opens with them hidden without changing that choice.
+- After the independent review, in both windows (decided by the leading session on the night mandate of the owner): a message the job said nothing about is logged as UNKNOWN and makes the outcome an error, before it was silently left out; an operator log that could not be written is said beside the outcome, before only in Jobs; line breaks in a sender or subject are blanks in the question, so mail cannot add lines to it.
+- While an action runs its line says "running...": the outcome of the action before must not be taken for the new one.
 - Not there until step 10: Track in Message Tracking, from the menu of the messages and by a double click on an error.
 
 ## 2026-12-22, v0.8.1 (T-41)

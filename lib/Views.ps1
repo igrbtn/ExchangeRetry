@@ -351,15 +351,17 @@ function Get-MessageActionView {
     param([string]$Action, [array]$Results = @())
 
     $failed = @($Results | Where-Object { -not $_.Success })
+    $unknown = @($failed | Where-Object { $_.Unknown }).Count
     $ok = $Results.Count - $failed.Count
+    $counts = "$ok ok, $($failed.Count - $unknown) failed$(if ($unknown) { ", $unknown unknown" })"
     [PSCustomObject]@{
         LogEntries = @(foreach ($item in $Results) {
             [PSCustomObject]@{
                 Target  = "$($item.Identity)"
-                Details = if ($item.Success) { 'OK' } else { "FAILED: $($item.Error)" }
+                Details = if ($item.Success) { 'OK' } elseif ($item.Unknown) { "UNKNOWN: $($item.Error)" } else { "FAILED: $($item.Error)" }
             }
         })
-        Status     = if ($failed.Count -gt 0) { "${Action}: $ok ok, $($failed.Count) failed - $($failed[0].Error)" }
+        Status     = if ($failed.Count -gt 0) { "${Action}: $counts - $($failed[0].Error)" }
             else { "${Action}: $ok message(s) processed" }
         Level      = if ($failed.Count -gt 0) { 'Error' } else { 'Ok' }
     }

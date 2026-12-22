@@ -1353,13 +1353,15 @@ function Get-RecipientStatusText {
     .SYNOPSIS
         Readable text of a RecipientStatus value (array per recipient, or text).
         The status itself contains ';', so it is never split. From the
-        '[{LED=550 5.1.10 ...};{MSG=};...]' form only the LED part is kept.
+        '[{LED=550 5.1.10 ...};{MSG=};...]' form only the LED part is kept, of every
+        recipient when several are joined in one text (equal ones once).
     #>
     param($Value)
     $parts = foreach ($v in @($Value)) {
         $s = "$v".Trim()
         if (-not $s) { continue }
-        if ($s -match '\{LED=([^}]*)\}' -and $Matches[1]) { $Matches[1].Trim() } else { $s }
+        $led = @([regex]::Matches($s, '\{LED=([^}]+)\}') | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique)
+        if ($led.Count -gt 0) { $led -join ' / ' } else { $s }
     }
     @($parts) -join ' / '
 }

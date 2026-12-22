@@ -46,6 +46,22 @@ Describe 'Tables' {
         $t.Rows[0].RowTip | Should -Match 'Server: EX1'
     }
 
+    It 'errors: the reason of every recipient is shown, equal ones once' {
+        $two = '[{LED=550 5.1.10 not found};{MSG=}]; [{LED=554 5.7.1 blocked};{MSG=}]; [{LED=550 5.1.10 not found};{MSG=}]'
+        $t = ConvertTo-ErrorTable @([PSCustomObject]@{ EventId = 'FAIL'; RecipientStatus = $two })
+        "$($t.Rows[0].RecipientStatus)" | Should -Be '550 5.1.10 not found / 554 5.7.1 blocked'
+        "$($t.Rows[0].FullError)" | Should -Be $two
+    }
+
+    It 'the whole error of a message and the count of a queue are kept' {
+        "$((ConvertTo-MessageTable @(New-TestMessage)).Rows[0].FullError)" | Should -Be $script:Led
+        $view = New-Object System.Data.DataView (ConvertTo-QueueTable @((New-TestQueue -Count 777), (New-TestQueue -Identity 'EX1\4')))
+        $view.RowFilter = ConvertTo-RowFilter -Text '777'
+        $view.Count | Should -Be 1
+    }
+
+    It 'the errors are open by default' { (Get-DefaultSettings).WpfQueues.ErrorsShown | Should -BeTrue }
+
     It 'nothing read is no table' {
         ConvertTo-QueueTable @() | Should -BeNullOrEmpty
         ConvertTo-MessageTable @() | Should -BeNullOrEmpty
@@ -146,8 +162,23 @@ Describe 'The end of an action is in the operator log' {
     It 'a message the job said nothing about is an error with an entry' {
         $state = (New-MessageActionRequest -Action 'RetryMessage' -Identity 'EX1\3\1', 'EX1\3\2').State
         $v = Complete-QueueAction -State $state -Result @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true })
-        "$($v.Level)|$($v.Status)" | Should -Be 'Error|RetryMessage: 1 ok, 1 failed - no result returned'
-        $script:Log | Should -Be 'RetryMessage|EX1\3\1|OK', 'RetryMessage|EX1\3\2|FAILED: no result returned'
+        "$($v.Level)|$($v.Status)" | Should -Be 'Error|RetryMessage: 1 ok, 0 failed, 1 unknown - no result returned'
+        $script:Log | Should -Be 'RetryMessage|EX1\3\1|OK', 'RetryMessage|EX1\3\2|UNKNOWN: no result returned'
+    }
+
+    It 'a stray object in the answer and an entry that cannot be written leave the others' {
+        Mock Write-OperatorLog { if ($Target -match '1$') { throw 'refused' }; $script:Log += "$Target|$Details" }
+        Mock Write-AsyncLog {}
+        $state = (New-MessageActionRequest -Action 'RetryMessage' -Identity 'EX1\3\1', 'EX1\3\2').State
+        $v = Complete-QueueAction -State $state -Result @('stray'; 'EX1\3\1', 'EX1\3\2' | ForEach-Object { if ($_ -eq 'stray') { $_ } else { [PSCustomObject]@{ Identity = $_; Success = $true } } })
+        "$($v.Level)|$($v.Status)" | Should -Be 'Warning|RetryMessage: 2 message(s) processed. Operator log NOT written for 1 of 2, see Jobs'
+        $script:Log | Should -Be 'EX1\3\2|OK'
+    }
+
+    It 'a logging change that could not start names its connectors' {
+        Mock Start-AsyncJob { throw 'no runspace' }
+        { Start-Request -Request @{ Name = 'x'; ScriptBlock = {}; Parameters = @{} } -State @{ Action = 'EnableLogging'; Target = 'EX1'; Connectors = 'c1, c2' } -Stamp (New-RequestStamp) } | Should -Throw '*no runspace*'
+        $script:Log | Should -Be 'EnableLogging|EX1|FAILED, not started: no runspace (connectors: c1, c2)'
     }
 
     It 'an operator log that cannot be written is said beside the outcome' {
@@ -202,7 +233,35 @@ Describe 'A read with its table' {
         "$($r[0].Count)|$($r[0].ResultSize)|$($r[0].Table.Rows.Count)" | Should -Be '500|500|500'
     }
 
+    It 'messages: the size of a page is that of the request' {
+        $q = New-QueueMessagesRequest -Identity 'EX1\3' -WithTable
+        $q.Parameters.ResultSize = 7
+        $r = Invoke-Request $q 'function Get-Message { param($Queue, $ResultSize, $ErrorAction) 1..$ResultSize | ForEach-Object { [PSCustomObject]@{ Identity = "$Queue\$_"; Status = "Ready" } } }'
+        "$($r[0].Count)|$($r[0].Table.Rows.Count)" | Should -Be '7|7'
+    }
+
+    It 'queues: a silent server and an unknown scope are named beside the table' {
+        $r = Invoke-Request (New-QueuesRequest -Server 'EX1', 'EX2' -ScopeError 'no list' -WithTable) 'function Get-Queue { param($Server, $ErrorAction) if ($Server -eq "EX2") { throw "silent" }; [PSCustomObject]@{ Identity = "$Server\3"; Status = "Retry"; MessageCount = 4 } }'
+        "$($r[0].Table.Rows.Count)|$(@($r[0].Errors).Count)" | Should -Be '1|2'
+        "$($r[0].Errors)" | Should -Match 'EX2: silent.*no list'
+    }
+
+    It 'errors: a silent server, a reached limit and an unknown scope are named beside the table' {
+        $r = Invoke-Request (New-RecentErrorsRequest -Server 'EX1', 'EX2' -ScopeError 'no list' -WithTable) 'function Get-MessageTrackingLog { param($Server, $EventId, $Start, $ResultSize, $ErrorAction) if ($Server -eq "EX2") { throw "silent" }; if ($EventId -eq "FAIL") { 1..$ResultSize | ForEach-Object { [PSCustomObject]@{ Timestamp = Get-Date; EventId = $EventId; MessageId = "$_" } } } }'
+        "$($r[0].Table.Rows.Count)|$($r[0].LimitedServers)" | Should -Be '1000|EX1 (FAIL)'
+        "$($r[0].Errors)" | Should -Match 'EX2: silent.*no list'
+        (Get-ErrorSummaryView -Read $r[0]).Missing | Should -Match 'EX2: silent.*\| .*EX1 \(FAIL\)'
+    }
+
     It 'a missing cmdlet is an error, not an empty queue' {
         { Invoke-Request (New-QueueMessagesRequest -Identity 'EX1\3' -WithTable) '' } | Should -Throw
+        { Invoke-Request (New-QueuesRequest -Server 'EX1' -WithTable) '' } | Should -Throw
+        { Invoke-Request (New-RecentErrorsRequest -Server 'EX1' -WithTable) '' } | Should -Throw
+    }
+
+    It '<Action> calls its cmdlet once per message' -TestCases @(@{ Action = 'RetryMessage'; Cmdlet = 'Resume-Message' }, @{ Action = 'SuspendMessage'; Cmdlet = 'Suspend-Message' }, @{ Action = 'RemoveMessage'; Cmdlet = 'Remove-Message' }) {
+        $calls = Join-Path $TestDrive "$Action.txt"
+        $null = Invoke-Request (New-MessageActionRequest -Action $Action -Identity 'EX1\3\1', 'EX1\3\2') "function $Cmdlet { param(`$Identity, `$WithNDR, [switch]`$Confirm, `$ErrorAction) Add-Content -Path '$calls' -Value `$Identity }"
+        @(Get-Content $calls) | Should -Be 'EX1\3\1', 'EX1\3\2'
     }
 }

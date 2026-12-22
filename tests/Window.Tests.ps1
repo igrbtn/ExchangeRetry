@@ -77,6 +77,7 @@ Describe 'Actions of the Queues tab' {
         & $s.OnComplete ([PSCustomObject]@{ Success = $true; Skipped = $false; Error = $null }) $s.State
         $script:Log[0] | Should -Be "$Action|EX1\3|FAILED: gone"
         $script:Log[1] | Should -BeLike "$Action|EX1\3|OK*"
+        $script:Status | Should -Be "$Action 'EX1\3': done"
         $script:Refreshed | Should -Be 1
     }
 
@@ -93,8 +94,8 @@ Describe 'Actions of the Queues tab' {
         "$($s.Request.ScriptBlock)" | Should -Match $Calls
         @($s.Request.Parameters.Values | ForEach-Object { $_ }) | Should -Contain 'EX1\3\2'
         if ($null -ne $NDR) { $s.Request.Parameters.WithNDR | Should -Be $NDR }
-        & $s.OnComplete @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true; Error = $null }) $s.State
-        $script:Log | Should -Be @("$Action|EX1\3\1|OK")
+        & $s.OnComplete @('EX1\3\1', 'EX1\3\2' | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $true; Error = $null } }) $s.State
+        $script:Log | Should -Be @("$Action|EX1\3\1|OK", "$Action|EX1\3\2|OK")
     }
 
     It 'nothing runs after No, or when the connection changed while the question was open' {

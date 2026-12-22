@@ -57,7 +57,8 @@ function Start-Request {
         if ($Request.Slot) { Undo-RequestStamp -Stamp $Stamp }
         else {
             # Confirmed by the operator all the same
-            foreach ($t in Get-ActionTarget -State $job.State) { Write-OperatorLog -Action $job.State.Action -Target $t -Details "FAILED, not started: $_" }
+            $more = if ($job.State.Connectors) { " (connectors: $($job.State.Connectors))" }
+            foreach ($t in Get-ActionTarget -State $job.State) { Write-OperatorLog -Action $job.State.Action -Target $t -Details "FAILED, not started: $_$more" }
         }
         throw
     }
@@ -89,10 +90,12 @@ function Complete-QueueAction {
     if ($State.Ids) {
         $view = if ($Failed) { Get-MessageActionFailureView -Action $State.Action -Identity $State.Ids -Reason $Reason }
             else {
-                # Every message of the click has an entry, also one the job said nothing about
-                $told = @($Result | ForEach-Object { "$($_.Identity)" })
-                $silent = @($State.Ids | Where-Object { $told -notcontains $_ } | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $false; Error = 'no result returned' } })
-                Get-MessageActionView -Action $State.Action -Results (@($Result) + $silent)
+                # Every message of the click has an entry, also one the job said nothing about.
+                # What names no message is not a result
+                $known = @($Result | Where-Object { "$($_.Identity)" })
+                $told = @($known | ForEach-Object { "$($_.Identity)" })
+                $silent = @($State.Ids | Where-Object { $told -notcontains $_ } | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $false; Unknown = $true; Error = 'no result returned' } })
+                Get-MessageActionView -Action $State.Action -Results ($known + $silent)
             }
         $entries = $view.LogEntries
     } else {
@@ -101,7 +104,11 @@ function Complete-QueueAction {
         $entries = @([PSCustomObject]@{ Target = $State.Identity; Details = $view.LogDetails })
     }
     $script:OperatorLogMissed = 0
-    foreach ($e in $entries) { $null = Write-OperatorLog -Action $State.Action -Target $e.Target -Details $e.Details }
+    foreach ($e in $entries) {
+        # One entry that cannot be written must not cost the others
+        try { $null = Write-OperatorLog -Action $State.Action -Target $e.Target -Details $e.Details }
+        catch { $script:OperatorLogMissed++; Write-AsyncLog ERROR "operator log not written ($($State.Action) $($e.Target) $($e.Details)): $_" }
+    }
     if ($script:OperatorLogMissed) {
         $view.Status += ". Operator log NOT written for $script:OperatorLogMissed of $(@($entries).Count), see Jobs"
         if ($view.Level -eq 'Ok') { $view.Level = 'Warning' }
