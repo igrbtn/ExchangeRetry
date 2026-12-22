@@ -980,7 +980,7 @@ function Format-DnsHealthSection {
         if ($ad.SRV) {
             [void]$sb.AppendLine("  SRV _autodiscover._tcp -> $($ad.SRV.Target):$($ad.SRV.Port) (priority $($ad.SRV.Priority))")
         }
-    } else { [void]$sb.AppendLine('  No Autodiscover records (A/CNAME/SRV)') }
+    } else { & $none 'Autodiscover' 'No Autodiscover records (A/CNAME/SRV)' }
 
     return $sb.ToString()
 }

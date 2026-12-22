@@ -319,7 +319,7 @@ Describe 'Functions behind the Diagnostics tab' {
         if ($Part -notlike 'address*') {
             "$($data.Internal.Issues)" | Should -Match "$Part not read"
             "$($data.Internal.Issues)" | Should -Not -Match "No $Part"
-            if ($Part -ne 'Autodiscover') { $view.Text | Should -Match 'NOT READ: .*SERVER_FAILURE' }
+            $view.Text | Should -Match 'NOT READ: .*SERVER_FAILURE'
         }
         # The old window reads and says what it always did
         $old = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = '$Silent'; $script:PartDns"
