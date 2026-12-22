@@ -37,7 +37,7 @@ BeforeAll {
     $script:Job = {
         param([string]$Name)
         @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and
-            $a.GetCommandName() -eq 'Start-AsyncJob' -and $a.Extent.Text -match "-Name '$Name'" }, $true))
+            $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match "New-${Name}Request" }, $true))
     }
     $script:Assigned = {
         param([string]$Variable)
@@ -207,7 +207,7 @@ Describe 'R3: a server that did not answer is named' {
     It 'the GUI passes it on: Dashboard to the alerts, Queues tab to its label' {
         $dash = (& $script:Job 'Dashboard')[0].Extent.Text
         $dash | Should -Match '-QueueIncomplete \$qPart'
-        $q = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-AsyncJob' -and $a.Extent.Text -match 'Get-QueueRead' }, $true))
+        $q = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'New-QueuesRequest' }, $true))
         $q.Count | Should -Be 1
         # The text with INCOMPLETE itself is checked in Views.Tests.ps1
         $q[0].Extent.Text | Should -Match 'Get-QueueStateView -Errors \$read\.Errors'
@@ -341,7 +341,7 @@ Describe 'R9, R10: tracking search' {
 
     It 'the CLI and the Message Tracking tab show the note' {
         Get-Content -Raw (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') | Should -Match 'Format-TrackingLimitNote'
-        $jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-AsyncJob' -and $a.Extent.Text -match 'Get-MessageTrackingRead' }, $true))
+        $jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'Get-TrackingResultView' }, $true))
         $jobs.Count | Should -Be 1
         # The view adds the note, checked in Views.Tests.ps1
         $jobs[0].Extent.Text | Should -Match 'Get-TrackingResultView -Read \$read'
@@ -411,12 +411,12 @@ Describe 'B6: protocol logging toggle' {
 
     It 'the GUI reads the state again before asking, and logs the change' {
         $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnToggleLogging' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
-        $click | Should -Match 'Get-TransportLoggingStatus'
-        $click | Should -Not -Match 'Set-TransportLogging'
+        $click | Should -Match 'New-LoggingStatusRequest'
+        $click | Should -Not -Match 'New-LoggingChangeRequest'
         $change = & $script:Assigned 'confirmLoggingChange'
         $change | Should -Match 'Format-ProtocolLoggingPrompt'
         @([regex]::Matches($change, 'Write-OperatorLog')).Count | Should -Be 2
-        $change.IndexOf('Format-ProtocolLoggingPrompt') | Should -BeLessThan $change.IndexOf('Set-TransportLogging')
+        $change.IndexOf('Format-ProtocolLoggingPrompt') | Should -BeLessThan $change.IndexOf('New-LoggingChangeRequest')
     }
 }
 
@@ -465,7 +465,7 @@ Describe 'R11, R12, R13: GUI' {
         $f = & $script:Assigned 'showStatsFailure'
         $f | Should -Match 'STATISTICS UNAVAILABLE'
         foreach ($g in 'dgvStatSender', 'dgvStatRecip', 'dgvStatDomain', 'dgvStatHourly', 'dgvStatConnector') { $f | Should -Match "\`$$g\b" }
-        $job = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-AsyncJob' -and $a.Extent.Text -match 'Get-StatisticsData' }, $true))[0].Extent.Text
+        $job = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'Format-StatisticsStatus' }, $true))[0].Extent.Text
         $job.Substring($job.IndexOf('-OnError')) | Should -Match '\$showStatsFailure'
     }
 

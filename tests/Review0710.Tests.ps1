@@ -36,7 +36,7 @@ BeforeAll {
     $script:JobWith = {
         param([string]$Pattern)
         @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and
-            $a.GetCommandName() -eq 'Start-AsyncJob' -and $a.Extent.Text -match $Pattern }, $true))
+            $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match $Pattern }, $true))
     }
 }
 
@@ -359,10 +359,10 @@ Describe 'S3: protocol logging changes only what was confirmed' {
 
     It 'the GUI passes the confirmed connectors and checks the connection after the answer' {
         $c = & $script:Assigned 'confirmLoggingChange'
-        $c | Should -Match '-Connector \$Connector'
-        $c | Should -Match 'Connector = \$view\.Connectors'
+        # The request takes the connectors from the view, checked in Requests.Tests.ps1
+        $c | Should -Match 'New-LoggingChangeRequest .*-View \$view'
         $c.IndexOf("'YesNo'") | Should -BeLessThan $c.IndexOf('Test-ConnectedTo $server')
-        $c.IndexOf('Test-ConnectedTo $server') | Should -BeLessThan $c.IndexOf('Start-AsyncJob')
+        $c.IndexOf('Test-ConnectedTo $server') | Should -BeLessThan $c.IndexOf('Start-Request')
         $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnToggleLogging' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
         $click.IndexOf('Test-ConnectedTo') | Should -BeLessThan $click.IndexOf('confirmLoggingChange')
     }
@@ -432,13 +432,14 @@ Describe 'S4: an unread server list is incomplete data' {
     }
 
     It 'every job of the "(All Servers)" scope gets the reason' {
-        foreach ($p in 'Get-DashboardData', 'Get-QueueRead', 'Get-RecentErrorRead', 'Get-TransportReportData') {
+        foreach ($p in 'New-DashboardRequest', 'New-QueuesRequest', 'New-RecentErrorsRequest', 'New-ReportRequest') {
             $j = & $script:JobWith $p
             $j.Count | Should -Be 1 -Because $p
-            $j[0].Extent.Text | Should -Match 'ScopeError = \(Get-ScopeError\)' -Because $p
+            $j[0].Extent.Text | Should -Match '-ScopeError \(Get-ScopeError\)' -Because $p
         }
-        & $script:Assigned 'doTrackSearch' | Should -Match "\['ScopeError'\] = Get-ScopeError"
-        $script:Ast.Extent.Text | Should -Match "statsParams\['ScopeError'\] = Get-ScopeError"
+        foreach ($p in 'New-MessageTrackingRequest', 'New-StatisticsRequest') {
+            $script:Ast.Extent.Text | Should -Match "(?s)$p [^{]*?-ScopeError \(Get-ScopeError\)" -Because $p
+        }
     }
 
     It 'Get-ScopeError is silent for one server or a known list only' {
@@ -462,7 +463,7 @@ Describe 'S5: a failed tracking search' {
         $f | Should -Match '\$script:LastTrackingResults = @\(\)'
         $f | Should -Match 'Set-DGVData -DGV \$dgvTracking -Data @\(\)'
         $f | Should -Match 'lblTrackCount\.Text = "SEARCH FAILED'
-        $job = (& $script:JobWith 'Get-MessageTrackingRead')[0].Extent.Text
+        $job = (& $script:JobWith 'Get-TrackingResultView')[0].Extent.Text
         $job.Substring($job.IndexOf('-OnError')) | Should -Match '\$showTrackFailure'
     }
 }
