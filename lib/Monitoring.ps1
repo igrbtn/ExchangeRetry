@@ -8,6 +8,40 @@ $script:Cache = @{}
 
 #region Settings Persistence
 
+function Get-DefaultSettings {
+    # Get-AppSettings drops every key that is not here
+    [CmdletBinding()]
+    param()
+
+    @{
+        LastServer         = ''
+        LastScope           = 'All'
+        WindowWidth         = 1200
+        WindowHeight        = 800
+        # Of the WPF window, WPF units. Left and Top stay empty until it was closed once
+        WpfWindow           = @{
+            Left      = $null
+            Top       = $null
+            Width     = 1680
+            Height    = 1000
+            Maximized = $false
+        }
+        SplitterPositions   = @{
+            Main   = 300
+            Detail = 400
+        }
+        RefreshIntervalSec  = 30
+        AlertThresholds     = @{
+            MaxQueueDepth   = 100
+            MinDeliveryRate = 95
+            MaxRetryQueues  = 0
+        }
+        AlertSoundEnabled   = $true
+        Theme               = 'Light'
+        RecentServers       = @()
+    }
+}
+
 function Initialize-AppData {
     [CmdletBinding()]
     param()
@@ -19,26 +53,7 @@ function Initialize-AppData {
 
         $settingsFile = Join-Path $script:AppDataPath 'settings.json'
         if (-not (Test-Path $settingsFile)) {
-            $defaults = @{
-                LastServer         = ''
-                LastScope           = 'All'
-                WindowWidth         = 1200
-                WindowHeight        = 800
-                SplitterPositions   = @{
-                    Main   = 300
-                    Detail = 400
-                }
-                RefreshIntervalSec  = 30
-                AlertThresholds     = @{
-                    MaxQueueDepth   = 100
-                    MinDeliveryRate = 95
-                    MaxRetryQueues  = 0
-                }
-                AlertSoundEnabled   = $true
-                Theme               = 'Light'
-                RecentServers       = @()
-            }
-            $defaults | ConvertTo-Json -Depth 5 | Set-Content -Path $settingsFile -Encoding UTF8
+            Get-DefaultSettings | ConvertTo-Json -Depth 5 | Set-Content -Path $settingsFile -Encoding UTF8
         }
 
         $logFile = Join-Path $script:AppDataPath 'operator-log.csv'
@@ -64,25 +79,7 @@ function Get-AppSettings {
     [CmdletBinding()]
     param()
 
-    $defaults = @{
-        LastServer         = ''
-        LastScope           = 'All'
-        WindowWidth         = 1200
-        WindowHeight        = 800
-        SplitterPositions   = @{
-            Main   = 300
-            Detail = 400
-        }
-        RefreshIntervalSec  = 30
-        AlertThresholds     = @{
-            MaxQueueDepth   = 100
-            MinDeliveryRate = 95
-            MaxRetryQueues  = 0
-        }
-        AlertSoundEnabled   = $true
-        Theme               = 'Light'
-        RecentServers       = @()
-    }
+    $defaults = Get-DefaultSettings
 
     try {
         $settingsFile = Join-Path $script:AppDataPath 'settings.json'
