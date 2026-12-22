@@ -378,6 +378,30 @@ Describe 'Invoke-MessageRetry' {
         @($results | Where-Object { $_.Success }).Count | Should -Be 2
         ($results | Where-Object { -not $_.Success }).Identity | Should -Be 'bad2'
     }
+
+    It 'a message in status <Status>: <Say>' -TestCases @(
+        @{ Status = 'Suspended'; Say = 'resumed'; Calls = 1; Want = 'True False False '; }
+        @{ Status = 'Retry'; Say = 'left alone'; Calls = 0; Want = 'False True False not suspended (status Retry), left as it was' }
+        @{ Status = 'Ready'; Say = 'left alone'; Calls = 0; Want = 'False True False not suspended (status Ready), left as it was' }
+        @{ Status = 'Active'; Say = 'left alone'; Calls = 0; Want = 'False True False not suspended (status Active), left as it was' }
+        @{ Status = 'PendingSuspend'; Say = 'sent as before, the effect is not claimed'; Calls = 1; Want = 'True False True status before was PendingSuspend' }
+        @{ Status = ''; Say = 'sent as before, the effect is not claimed'; Calls = 1; Want = 'True False True status before not read: no status returned' }
+        @{ Status = 'throw'; Say = 'sent as before, the effect is not claimed'; Calls = 1; Want = 'True False True status before not read: denied' }
+    ) {
+        $script:Resumed = @()
+        function script:Get-Message { [CmdletBinding()] param($Identity) if ($Status -eq 'throw') { throw 'denied' }; [PSCustomObject]@{ Identity = $Identity; Status = $Status } }
+        function script:Resume-Message { [CmdletBinding(SupportsShouldProcess)] param($Identity) $script:Resumed += $Identity }
+        $r = @(Invoke-MessageRetry -MessageIdentities 'EX1\3\1')
+        "$($r.Count) $($r[0].Success) $($r[0].Skipped) $($r[0].Unsure) $($r[0].Error)" | Should -Be "1 $Want"
+        $script:Resumed.Count | Should -Be $Calls
+    }
+
+    It 'a suspended message that cannot be resumed is a failure' {
+        function script:Get-Message { [CmdletBinding()] param($Identity) [PSCustomObject]@{ Status = 'Suspended' } }
+        function script:Resume-Message { [CmdletBinding(SupportsShouldProcess)] param($Identity) throw 'gone' }
+        $r = Invoke-MessageRetry -MessageIdentities 'EX1\3\1'
+        "$($r.Success) $($r.Skipped) $($r.Unsure) $($r.Error)" | Should -Be 'False False False gone'
+    }
 }
 
 Describe 'Multi-server scope' {

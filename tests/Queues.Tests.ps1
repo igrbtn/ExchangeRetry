@@ -530,8 +530,9 @@ Describe 'Handlers of the Queues tab' {
         }
 
         It '<Outcome>: stays on the tab in its colour, is logged, and the tab is read again' -TestCases @(
-            @{ Outcome = 'done'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $true }); Fail = ''; Level = 'Ok'; Text = 'RetryMessage: 2 message(s) processed'; Log = 'OK', 'OK' }
-            @{ Outcome = 'a part failed'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $false; Error = 'gone' }); Fail = ''; Level = 'Error'; Text = 'RetryMessage: 1 ok, 1 failed - gone'; Log = 'OK', 'FAILED: gone' }
+            @{ Outcome = 'done'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $true }); Fail = ''; Level = 'Ok'; Text = 'RetryMessage: 2 resumed'; Log = 'OK', 'OK' }
+            @{ Outcome = 'one was not suspended'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $false; Skipped = $true; Status = 'Retry'; Error = 'not suspended (status Retry), left as it was' }); Fail = ''; Level = 'Warning'; Text = 'RetryMessage: 1 resumed, 1 not suspended and left as they were. For messages in status Retry use Retry Queue'; Log = 'OK', 'SKIPPED: not suspended (status Retry), left as it was' }
+            @{ Outcome = 'a part failed'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $false; Error = 'gone' }); Fail = ''; Level = 'Error'; Text = 'RetryMessage: 1 resumed, 1 failed - gone'; Log = 'OK', 'FAILED: gone' }
             @{ Outcome = 'the job failed'; Result = @(); Fail = 'lost'; Level = 'Error'; Text = 'RetryMessage: job failed, outcome unknown for 2 message(s), refresh the queue - lost'; Log = 'UNKNOWN, the job failed: lost', 'UNKNOWN, the job failed: lost' }
         ) {
             & $script:Open

@@ -98,6 +98,14 @@ Describe 'Actions of the Queues tab' {
         $script:Log | Should -Be @("$Action|EX1\3\1|OK", "$Action|EX1\3\2|OK")
     }
 
+    It 'Retry Selected says how many messages were not suspended and left as they were' {
+        & (& $script:Handler 'btnMsgRetry')
+        $s = $script:Started[0]
+        & $s.OnComplete @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true }, [PSCustomObject]@{ Identity = 'EX1\3\2'; Success = $false; Skipped = $true; Status = 'Ready'; Error = 'not suspended (status Ready), left as it was' }) $s.State
+        $script:Status | Should -Be 'RetryMessage: 1 resumed, 1 not suspended and left as they were'
+        $script:Log | Should -Be 'RetryMessage|EX1\3\1|OK', 'RetryMessage|EX1\3\2|SKIPPED: not suspended (status Ready), left as it was'
+    }
+
     It 'nothing runs after No, or when the connection changed while the question was open' {
         $script:Answer = 'No'
         & (& $script:Handler 'btnRetryQueue'); & (& $script:Handler 'btnMsgRemove')

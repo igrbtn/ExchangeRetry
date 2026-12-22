@@ -346,26 +346,40 @@ function Get-MessageActionView {
     .PARAMETER Noun
         For actions on something else than messages; the status then also names what
         was not done.
+    .DESCRIPTION
+        RetryMessage resumes suspended messages and does nothing to others, so its
+        status says how many were resumed and how many were left as they were.
     #>
     [CmdletBinding()]
     param([string]$Action, [array]$Results = @(), [string]$Noun)
 
-    $failed = @($Results | Where-Object { -not $_.Success })
+    $skipped = @($Results | Where-Object { $_.Skipped })
+    $unsure = @($Results | Where-Object { $_.Unsure }).Count
+    $failed = @($Results | Where-Object { -not $_.Success -and -not $_.Skipped })
     $unknown = @($failed | Where-Object { $_.Unknown }).Count
-    $ok = $Results.Count - $failed.Count
-    $counts = "$ok ok, $($failed.Count - $unknown) failed$(if ($unknown) { ", $unknown unknown" })"
+    $ok = $Results.Count - $failed.Count - $skipped.Count - $unsure
+    $isRetry = $Action -eq 'RetryMessage'
+    $parts = @("$ok $(if ($isRetry) { 'resumed' } else { 'ok' })")
+    if ($unsure) { $parts += "$unsure sent to be resumed, not known whether suspended" }
+    if ($skipped) { $parts += "$($skipped.Count) not suspended and left as they were" }
+    if ($failed) { $parts += "$($failed.Count - $unknown) failed" }
+    if ($unknown) { $parts += "$unknown unknown" }
+    $counts = $parts -join ', '
+    # Only the queue can be told to try again now, not one message
+    $hint = if (@($skipped | Where-Object { $_.Status -eq 'Retry' })) { '. For messages in status Retry use Retry Queue' }
     # Names before the reason: the end of the line may be cut
     if ($Noun -and $failed.Count -gt 0) { $counts += ", not done or unknown: $(@($failed | ForEach-Object { $_.Identity }) -join ', ')" }
     [PSCustomObject]@{
         LogEntries = @(foreach ($item in $Results) {
             [PSCustomObject]@{
                 Target  = "$($item.Identity)"
-                Details = if ($item.Success) { 'OK' } elseif ($item.Unknown) { "UNKNOWN: $($item.Error)" } else { "FAILED: $($item.Error)" }
+                Details = if ($item.Unsure) { "SENT: $($item.Error)" } elseif ($item.Success) { 'OK' } elseif ($item.Skipped) { "SKIPPED: $($item.Error)" } elseif ($item.Unknown) { "UNKNOWN: $($item.Error)" } else { "FAILED: $($item.Error)" }
             }
         })
-        Status     = if ($failed.Count -gt 0) { "${Action}: $counts - $($failed[0].Error)" }
+        Status     = if ($failed.Count -gt 0) { "${Action}: $counts$hint - $($failed[0].Error)" }
+            elseif ($isRetry) { "${Action}: $counts$hint" }
             else { "${Action}: $ok $(if ($Noun) { $Noun } else { 'message(s)' }) processed" }
-        Level      = if ($failed.Count -gt 0) { 'Error' } else { 'Ok' }
+        Level      = if ($failed.Count -gt 0) { 'Error' } elseif ($skipped -or $unsure) { 'Warning' } else { 'Ok' }
     }
 }
 
