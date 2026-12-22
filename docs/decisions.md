@@ -8,7 +8,7 @@ Small reversible decisions made during development. Owner decisions are marked.
 - An empty group (expanded, no members) counts as Delivered with 0 recipients: nothing is left to wait for, and it does not change the rate over recipients.
 - POISONMESSAGE counts as Failed until a later delivery of the same message, for example after the poison queue was released.
 - A reached result limit is a visible note, not an error: the CLI exit code stays 0. A server that did not answer is an error: exit code 1.
-- After a refresh the selection stays on the same queue. When that queue is gone nothing is selected, so the next action cannot hit another queue.
+- After a refresh the selection stays on the same queue. When that queue is gone, and on the first load, nothing is selected, so the next action cannot hit another queue.
 - The server field and `-Server` for a remote connection take only a host name, FQDN or IPv4 address, because the value goes into `http://<server>/PowerShell/`.
 - Protocol logging toggle: Disable when any connector of the selected type logs, otherwise Enable for all of them. Send connectors are changed for the whole organization and the prompt says so.
 

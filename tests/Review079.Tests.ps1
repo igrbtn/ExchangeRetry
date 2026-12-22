@@ -464,11 +464,16 @@ Describe 'R11, R12, R13: GUI' {
             $null = $form.Handle; $null = $grid.Handle
             Set-DGVData -DGV $grid -Data (& $rows 'q1', 'q2', 'q3') -KeyColumns 'Identity'
             $grid.Rows.Count | Should -Be 3
+            $grid.SelectedRows.Count | Should -Be 0
             $grid.CurrentCell = $grid.Rows[1].Cells[0]
             Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1', 'q2', 'q3') -KeyColumns 'Identity'
             @($grid.SelectedRows | ForEach-Object { $_.Cells['Identity'].Value }) | Should -Be @('q2')
             $grid.CurrentRow.Cells['Identity'].Value | Should -Be 'q2'
             Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1', 'q3') -KeyColumns 'Identity'
+            $grid.SelectedRows.Count | Should -Be 0
+            # A failed read empties the grid: the next good one must not pick a queue
+            Set-DGVData -DGV $grid -Data @() -KeyColumns 'Identity'
+            Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1') -KeyColumns 'Identity'
             $grid.SelectedRows.Count | Should -Be 0
         } finally { $form.Dispose() }
     }

@@ -182,9 +182,10 @@ function Set-DGVData {
     <#
     .SYNOPSIS
         Bind rows to a grid. With -KeyColumns the selection survives a refresh: the
-        rows with the same key are selected again. When they are gone nothing is
-        selected, otherwise the grid picks its first row and the next action would
-        hit another queue than the one the operator chose (R12).
+        rows with the same key are selected again. When there are none (first load,
+        row gone, grid emptied by a failed read) nothing is selected, otherwise the
+        grid picks its first row and the next action would hit another queue than
+        the one the operator chose (R12).
     #>
     param(
         [System.Windows.Forms.DataGridView]$DGV,
@@ -208,7 +209,7 @@ function Set-DGVData {
         $table = ConvertTo-DataTable -Data $Data
         if ($table) { $DGV.DataSource = $table }
 
-        if ($hadRows -and $DGV.Rows.Count -gt 0) {
+        if ($KeyColumns.Count -gt 0 -and $DGV.Rows.Count -gt 0) {
             $match = @($DGV.Rows | Where-Object { $selected.ContainsKey((& $keyOf $_)) })
             # Moving the current cell selects its row, so it goes first
             $lead = @($match | Where-Object { (& $keyOf $_) -eq $current }) + $match | Select-Object -First 1
