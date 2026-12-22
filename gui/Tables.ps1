@@ -51,7 +51,7 @@ function Set-GridTable {
         if ("$($Grid.SelectionMode)" -eq 'Single') { if ($found) { $Grid.SelectedItem = $found[0] } }
         # Much faster for a few hundred rows. Not when a new row is there: nobody selected it
         elseif ($found.Count -gt 1 -and $found.Count -eq $Grid.Items.Count) { $Grid.SelectAll() }
-        else { foreach ($row in $found) { [void]$Grid.SelectedItems.Add($row) } }
+        elseif ($found) { Add-GridSelection -Grid $Grid -Row $found }
 
         $row = if ($current) { @(foreach ($r in $Grid.Items) { if ("$($r['RowKey'])" -eq $current) { $r; break } })[0] }
         if ($row -and $column) { $Grid.CurrentCell = New-Object System.Windows.Controls.DataGridCellInfo $row, $column }
@@ -66,6 +66,21 @@ function Set-GridTable {
             if ($cell -and $cell.Parent) { [void]$cell.Parent.Focus() } else { [void]$Grid.Focus() }
         }
     } finally { $script:App.FillingGrid = $false }
+}
+
+function Add-GridSelection {
+    # Select many rows in one step. One by one each of them goes through all selected
+    # before it: 20000 rows took 154 s on PowerShell 5.1 (T-43). WPF has the step for
+    # its own tables, as protected methods of MultiSelector.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Grid, [Parameter(Mandatory)][array]$Row)
+    $flags = [System.Reflection.BindingFlags]'Instance, NonPublic'
+    $type = [System.Windows.Controls.Primitives.MultiSelector]
+    $begin = $type.GetMethod('BeginUpdateSelectedItems', $flags)
+    $end = $type.GetMethod('EndUpdateSelectedItems', $flags)
+    [void]$begin.Invoke($Grid, $null)
+    try { foreach ($r in $Row) { [void]$Grid.SelectedItems.Add($r) } }
+    finally { [void]$end.Invoke($Grid, $null) }
 }
 
 function Get-GridScroll {
