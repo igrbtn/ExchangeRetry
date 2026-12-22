@@ -16,6 +16,21 @@
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
       <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
     </Style>
+    <!-- The chosen line looks the same when the focus is elsewhere: the default is nearly white then -->
+    <Style TargetType="ListBoxItem">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource BrushPanel}"/></Trigger>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource BrushSelected}"/></Trigger>
+      </Style.Triggers>
+    </Style>
     <Style x:Key="ListHead" TargetType="ListBoxItem">
       <Setter Property="IsEnabled" Value="False"/>
       <Setter Property="Template">
