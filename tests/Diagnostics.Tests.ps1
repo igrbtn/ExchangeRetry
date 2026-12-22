@@ -233,6 +233,30 @@ Describe 'Handlers of the Diagnostics tab' {
         }
     }
 
+    Context 'A second click that cannot start' {
+        It '<Page>: the first one keeps its mark, and its answer is shown' -TestCases @(
+            @{ Page = 'DNS'; Button = 'BtnCheck'; Mark = 'LblDnsBusy'; Slot = 'Dns' }
+            @{ Page = 'Rules'; Button = 'BtnRules'; Mark = 'LblRulesBusy'; Slot = 'TransportRules' }
+            @{ Page = 'Certificates'; Button = 'BtnCerts'; Mark = 'LblCertsBusy'; Slot = 'Certificates' }
+        ) {
+            & $script:Connected
+            $script:Tab.CmbDomain.Text = 'x.test'
+            & $script:Click $Button
+            $script:Tab.CmbDomain.Text = 'y.test'
+            $script:StartFails = 'boom'
+            & $script:Click $Button
+            $script:Ui.LblStatus.Text | Should -Match 'error: boom$'
+            $script:Tab.$Mark.Visibility | Should -Be 'Visible'
+            if ($Page -eq 'DNS') { $script:Tab.LblDnsBusy.Text | Should -Be 'Checking x.test...' }
+            $script:StartFails = $null
+            $answer = switch ($Page) { 'DNS' { & $script:NewDns (& $script:NewHealth) $null '' } 'Rules' { & $script:NewRules 'one' } 'Certificates' { & $script:NewCerts } }
+            & $script:Bring $Slot $answer
+            $script:Tab.$Mark.Visibility | Should -Be 'Collapsed'
+            $head = switch ($Page) { 'DNS' { & $script:Dns } 'Rules' { & $script:RulesHead } 'Certificates' { & $script:CertsHead } }
+            $head | Should -Match '^(DNS of x\.test|Transport rules \(1\)|Certificates \(2\))\|'
+        }
+    }
+
     Context 'Another server' {
         It 'Disconnect empties rules and certificates and hides what was running' {
             & $script:Connected
