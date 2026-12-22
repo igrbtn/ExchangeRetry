@@ -1387,7 +1387,8 @@ function Get-MessageSummary {
         queue was released) Delivered.
         DROP, PROCESS, POISONMESSAGE and DEFER without recipients apply to every
         recipient still pending; all but PROCESS also to those that were only
-        sent on, except recipients the server of the event never had.
+        sent on, except recipients the server of the event never had or has
+        already handed to the next hop: that copy is no longer its to lose.
         EXPAND (group -> members), RESOLVE (address as sent -> resolved address)
         and REDIRECT (mailbox -> forwarding address) replace the address named in
         RelatedRecipientAddress with the addresses of the event. Replaced
@@ -1483,6 +1484,9 @@ function Get-MessageSummary {
         $state = [ordered]@{}
         foreach ($k in $restored) { $state[$k] = 'Pending' }
         $lostOn = @{}
+        $deferredOn = @{}
+        $handedOn = @{}    # recipient -> servers that sent it on and did not get it back
+        $sentTo = @{}      # recipient -> next hop of its last SEND
         $deferred = $false
         $deferredTo = [ordered]@{}
         foreach ($r in $receives) {
@@ -1493,6 +1497,13 @@ function Get-MessageSummary {
         }
         foreach ($e in $events) {
             $eid = "$($e.EventId)"
+            if ($eid -eq 'RECEIVE' -and $handedOn.Count -gt 0) {
+                $s = Get-ShortServerName "$($e.ServerHostname)"
+                foreach ($addr in (Split-RecipientList $e.Recipients)) {
+                    $k = $addr.ToLowerInvariant()
+                    if ($handedOn.ContainsKey($k)) { $handedOn[$k].Remove($s) }
+                }
+            }
             if ($outcomeEvents -notcontains $eid -and $replaceEvents -notcontains $eid) { continue }
             $named = $false
             $flags = @()
@@ -1546,12 +1557,30 @@ function Get-MessageSummary {
                 }
                 # r1 left for another host, r2 was lost on this server: r1 is not lost
                 $had = if ($server -and $hadBy.ContainsKey($server) -and $hadBy[$server].Accepted) { $hadBy[$server].Names } else { $null }
-                $addrs = @($state.Keys | Where-Object {
-                    $state[$_] -eq 'Pending' -or ($state[$_] -eq 'Sent' -and ($null -eq $had -or $had.ContainsKey($_)))
+                $addrs = @(foreach ($k in $state.Keys) {
+                    if ($server -and $handedOn.ContainsKey($k) -and $handedOn[$k].ContainsKey($server)) { continue }
+                    if ($state[$k] -eq 'Pending') { $k }
+                    elseif ($state[$k] -eq 'Sent') {
+                        # Without a RECEIVE of that server only the next hop tells who had it
+                        if ($null -ne $had) { if ($had.ContainsKey($k)) { $k } }
+                        elseif (-not $server -or -not $sentTo[$k] -or $sentTo[$k] -eq $server) { $k }
+                    }
                 })
+            }
+            $from = ''; $to = ''; $toAddress = $false
+            if ($eid -eq 'SEND' -and "$($e.ClientHostname)") {
+                $from = Get-ShortServerName "$($e.ClientHostname)"
+                $to = Get-ShortServerName "$($e.ServerHostname)"
+                # An IP address says nothing about which server it is
+                $toAddress = "$($e.ServerHostname)" -match '^[\[\]0-9.]+$|:'
             }
             foreach ($k in $addrs) {
                 $now = "$($state[$k])"
+                if ($from) {
+                    if (-not $handedOn.ContainsKey($k)) { $handedOn[$k] = @{} }
+                    $handedOn[$k][$from] = $true
+                    $sentTo[$k] = if ($toAddress) { '' } else { $to }
+                }
                 if ($eid -eq 'FAIL' -or ($eid -eq 'DROP' -and $named)) { $state[$k] = 'Failed' }
                 elseif ($eid -in @('DROP', 'POISONMESSAGE')) {
                     if ($now -in @('', 'Pending', 'Sent')) { $state[$k] = 'Lost'; $lostOn[$k] = $server }
@@ -1560,14 +1589,15 @@ function Get-MessageSummary {
                     $deferred = $true
                     $deferredTo[$k] = $true
                     if ($now -in @('', 'Sent')) { $state[$k] = 'Pending' }
+                    $deferredOn[$k] = $server
+                    if ($handedOn.ContainsKey($k)) { $handedOn[$k].Remove($server) }
                 }
                 elseif ($eid -eq 'SEND') {
                     if ($now -in @('Failed', 'Delivered')) { continue }
                     # The sender logs SEND after the next server has accepted, so that
-                    # server may have lost the message a moment before the SEND
-                    if ($now -eq 'Lost' -and $lostOn[$k] -and "$($e.ClientHostname)" -and
-                        (Get-ShortServerName "$($e.ServerHostname)") -eq $lostOn[$k] -and
-                        (Get-ShortServerName "$($e.ClientHostname)") -ne $lostOn[$k]) { continue }
+                    # server may have lost or deferred the message a moment before the SEND
+                    $heldBy = if ($now -eq 'Lost') { $lostOn[$k] } elseif ($now -eq 'Pending') { $deferredOn[$k] } else { '' }
+                    if ($heldBy -and $from -and $from -ne $heldBy -and ($to -eq $heldBy -or $toAddress)) { continue }
                     $state[$k] = 'Sent'
                 }
                 elseif ($now -ne 'Failed') { $state[$k] = 'Delivered' }

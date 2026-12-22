@@ -148,6 +148,77 @@ Describe 'S1: SEND to the next server is not the end' {
     }
 }
 
+# Findings of the review of the v0.7.10 branch
+Describe 'S1: a server cannot lose the copy it has already handed on' {
+    BeforeAll {
+        $script:Out = @(
+            New-Ev 0 'RECEIVE' @('a@x.test', 'b@x.test')
+            New-Ev 1 'SEND' 'a@x.test' -On 'mx.ext.test' -From 'EX1'
+        )
+        $script:Hop = @(
+            New-Ev 0 'RECEIVE' 'a@x.test'
+            New-Ev 1 'SEND' 'a@x.test' -On 'EX2.x.test' -From 'EX1'
+            New-Ev 1 'RECEIVE' 'a@x.test' -On 'EX2'
+        )
+    }
+
+    It 'one server, external recipient, then <_> without recipients: still Delivered' -ForEach 'DROP', 'POISONMESSAGE', 'DEFER' {
+        $e = @((New-Ev 0 'RECEIVE' 'a@x.test'), (New-Ev 1 'SEND' 'a@x.test' -On 'mx.ext.test' -From 'EX1'), (New-Ev 2 $_ -On '' -From 'EX1'))
+        Get-Text $e | Should -Be 'Delivered: a=Delivered'
+        (Get-DeliveryStats -TrackingData $e).DeliveryRate | Should -Be 100
+    }
+
+    It '<_> takes only the recipient that is still on the server: Partial' -ForEach 'DROP', 'POISONMESSAGE' {
+        Get-Text ($script:Out + (New-Ev 2 $_ -On '' -From 'EX1')) | Should -Be 'Partial: a=Delivered b=Failed'
+    }
+
+    It 'a DEFER without recipients does not leave the sent one waiting forever' {
+        Get-Text ($script:Out + (New-Ev 2 'DEFER' -On '' -From 'EX1') + (New-Ev 9 'DELIVER' 'b@x.test')) | Should -Be 'Delivered: a=Delivered b=Delivered'
+    }
+
+    It 'a DROP without recipients after everybody was served changes nothing' {
+        Get-Text ($script:Out + (New-Ev 2 'DELIVER' 'b@x.test') + (New-Ev 3 'DROP' -On '' -From 'EX1')) | Should -Be 'Delivered: a=Delivered b=Delivered'
+    }
+
+    It 'relayed EX1 -> EX2 -> outside: a DROP on <_> changes nothing' -ForEach 'EX1', 'EX2' {
+        Get-Text ($script:Hop + (New-Ev 2 'SEND' 'a@x.test' -On 'mx.ext.test' -From 'EX2') + (New-Ev 3 'DROP' -On '' -From $_)) | Should -Be 'Delivered: a=Delivered'
+    }
+
+    It 'the loss on EX2, which has not sent it on, still counts' {
+        Get-Text ($script:Hop + (New-Ev 3 'DROP' -On '' -From 'EX2')) | Should -Be 'Failed: a=Failed'
+    }
+
+    It 'a server that got the message back can lose it' {
+        $e = $script:Hop + (New-Ev 2 'SEND' 'a@x.test' -On 'EX1' -From 'EX2') + (New-Ev 3 'RECEIVE' 'a@x.test' -On 'EX1') + (New-Ev 4 'DROP' -On '' -From 'EX1')
+        Get-Text $e | Should -Be 'Failed: a=Failed'
+    }
+
+    It 'without the RECEIVE of the losing server only what was sent to it is lost' {
+        $e = $script:Out + (New-Ev 1 'SEND' 'b@x.test' -On 'EX2' -From 'EX1')
+        Get-Text ($e + (New-Ev 2 'DROP' -On '' -From 'EX2')) | Should -Be 'Partial: a=Delivered b=Failed'
+        Get-Text ($e + (New-Ev 2 'DROP' -On '' -From 'EX3')) | Should -Be 'Delivered: a=Delivered b=Delivered'
+    }
+}
+
+Describe 'S1: SEND logged after the next server has acted' {
+    BeforeAll {
+        $script:Got = @((New-Ev 0 'RECEIVE' 'a@x.test'), (New-Ev 1 'RECEIVE' 'a@x.test' -On 'EX2'))
+    }
+
+    It 'a DEFER on EX2 at <Sec> s and SEND at 2 s: still queued on EX2' -ForEach @(@{ Sec = 1 }, @{ Sec = 2 }) {
+        Get-Text ($script:Got + (New-Ev $Sec 'DEFER' 'a@x.test' -On '' -From 'EX2') + (New-Ev 2 'SEND' 'a@x.test' -On 'EX2.x.test' -From 'EX1')) | Should -Be 'Pending: a=Pending'
+    }
+
+    It 'EX2 sends it after its own DEFER: Delivered' {
+        Get-Text ($script:Got + (New-Ev 1 'SEND' 'a@x.test' -On 'EX2' -From 'EX1') + (New-Ev 2 'DEFER' 'a@x.test' -On '' -From 'EX2') +
+            (New-Ev 5 'SEND' 'a@x.test' -On 'mx.ext.test' -From 'EX2')) | Should -Be 'Delivered: a=Delivered'
+    }
+
+    It 'the next hop is logged as <_>: the loss on EX2 is not hidden' -ForEach '10.0.0.2', '[10.0.0.2]', 'fe80::1' {
+        Get-Text ($script:Got + (New-Ev 2 'POISONMESSAGE' -On 'EX2') + (New-Ev 3 'SEND' 'a@x.test' -On $_ -From 'EX1')) | Should -Be 'Failed: a=Failed'
+    }
+}
+
 Describe 'S2: replaced addresses with nobody behind them' {
     BeforeAll {
         # u forwards to v, v forwards to u
