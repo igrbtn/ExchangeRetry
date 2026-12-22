@@ -48,6 +48,23 @@ function Get-RowLevel {
     }
 }
 
+# --- Failed reads ------------------------------------------------------------
+
+function Get-ReadFailureView {
+    <#
+    .SYNOPSIS
+        What a tab shows instead of its data when the read or its display failed:
+        Short for a counter, Text with the reason.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Label, [string]$Reason, [datetime]$At = (Get-Date))
+
+    # A job that threw reports it through EndInvoke; that wrapper says nothing
+    if ($Reason -match '(?s)^Exception calling "EndInvoke" with "1" argument\(s\): "(.*)"$') { $Reason = $Matches[1] }
+    $short = "$Label at $($At.ToString('HH:mm:ss'))"
+    [PSCustomObject]@{ Short = $short; Text = "${short}: $Reason"; Level = 'Error' }
+}
+
 # --- Dashboard ---------------------------------------------------------------
 
 function Get-AlertsView {
@@ -208,7 +225,53 @@ function Format-MessagePath {
     $sb.ToString()
 }
 
+function Get-CrossTraceView {
+    <#
+    .SYNOPSIS
+        Result of Trace-CrossServerMessage: the events, and the servers that did
+        not answer by name with the reason.
+    #>
+    [CmdletBinding()]
+    param([array]$Rows = @(), [string]$ScopeError)
+
+    $events = @($Rows | Where-Object { $_ -and $_.EventId -ne 'QUERY_ERROR' })
+    $missing = @($Rows | Where-Object { $_ -and $_.EventId -eq 'QUERY_ERROR' } | ForEach-Object { "$($_.ServerHostname): $($_.SourceContext)" })
+    if ($ScopeError) { $missing += "server list: $ScopeError" }
+    $text = "$($events.Count) events"
+    if ($missing.Count -gt 0) { $text += " | INCOMPLETE, not read: $($missing -join '; ')" }
+    [PSCustomObject]@{
+        Events = $events
+        Text   = $text
+        Level  = if ($missing.Count -gt 0) { 'Error' } else { '' }
+    }
+}
+
 # --- Transport logs ----------------------------------------------------------
+
+function Get-LogReadView {
+    <#
+    .SYNOPSIS
+        Counter of a log read (Short), and Text when files are missing from it.
+    .PARAMETER Unread
+        Files that could not be read: File, Reason.
+    .PARAMETER Shown
+        Rows left by a filter, when the tab has one.
+    #>
+    [CmdletBinding()]
+    param([int]$Count, [int]$Shown = -1, [array]$Unread = @())
+
+    $short = if ($Shown -ge 0) { "$Shown / $Count entries" } else { "$Count entries" }
+    $files = @($Unread | Where-Object { $_ })
+    if ($files.Count -eq 0) { return [PSCustomObject]@{ Short = $short; Text = ''; Level = '' } }
+
+    $names = @($files | Select-Object -First 5 | ForEach-Object { $_.File }) -join ', '
+    if ($files.Count -gt 5) { $names += " and $($files.Count - 5) more" }
+    [PSCustomObject]@{
+        Short = "$short, INCOMPLETE"
+        Text  = "INCOMPLETE, $($files.Count) log file(s) not read: $names. First reason: $($files[0].Reason)"
+        Level = 'Error'
+    }
+}
 
 function ConvertTo-LogPathTable {
     <#

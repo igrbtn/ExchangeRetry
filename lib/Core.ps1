@@ -1784,6 +1784,7 @@ function Trace-CrossServerMessage {
     )
 
     $allResults = [System.Collections.Generic.List[PSObject]]::new()
+    $failures = [System.Collections.Generic.List[PSObject]]::new()
 
     foreach ($srv in $Servers) {
         try {
@@ -1810,20 +1811,18 @@ function Trace-CrossServerMessage {
             }
         }
         catch {
-            # Skip servers that error; include a diagnostic entry
-            $allResults.Add([PSCustomObject]@{
-                Timestamp       = [datetime]::MinValue
-                ServerHostname  = $srv
-                EventId         = 'QUERY_ERROR'
-                Source           = 'CrossServerTrace'
-                SourceContext    = $_.Exception.Message
-                ClientIp        = $null; ClientHostname = $null; OriginalClientIp = $null
-                ServerIp        = $null; ConnectorId = $null
-                InternalMessageId = $null; MessageId = $MessageId
-                Recipients      = $null; RecipientStatus = $null
-                Sender          = $null; ReturnPath = $null; Directionality = $null
-                MessageSubject  = $null; TotalBytes = $null; RecipientCount = $null
-                MessageLatency  = $null; MessageLatencyType = $null
+            # Same columns as an event: a table takes its columns from the first row
+            $failures.Add([PSCustomObject]@{
+                Timestamp      = $null
+                ClientIp       = $null; ClientHostname = $null; ServerIp = $null
+                ServerHostname = $srv
+                ConnectorId    = $null
+                Source         = 'CrossServerTrace'
+                EventId        = 'QUERY_ERROR'
+                InternalMessageId = $null; MessageId = $MessageId; Recipients = $null
+                Sender         = $null; ReturnPath = $null; Directionality = $null
+                Subject        = $null; TotalBytes = $null; RecipientCount = $null
+                SourceContext  = $_.Exception.Message
             })
         }
     }
@@ -1832,7 +1831,8 @@ function Trace-CrossServerMessage {
     $unique = $allResults |
         Sort-Object Timestamp, ServerHostname, EventId, Source -Unique
 
-    return ($unique | Sort-Object Timestamp)
+    # Servers that did not answer go last
+    return @($unique | Sort-Object Timestamp) + @($failures)
 }
 
 function Get-RecentErrorRead {
@@ -2236,6 +2236,13 @@ function Read-LogLines {
     finally { $fs.Dispose() }
 }
 
+function Assert-LogFileRead {
+    # An empty table must not stand for logs nobody could open
+    param([array]$Files, [System.Collections.ArrayList]$Unread)
+    if ($null -eq $Unread -or $Unread.Count -lt $Files.Count) { return }
+    throw "none of the $($Files.Count) log file(s) could be read, first $($Unread[0].File): $($Unread[0].Reason)"
+}
+
 function Parse-SmtpProtocolLog {
     [CmdletBinding()]
     param(
@@ -2244,7 +2251,11 @@ function Parse-SmtpProtocolLog {
 
         [string]$Filter,
 
-        [int]$MaxFiles = 50
+        [int]$MaxFiles = 50,
+
+        # Files that could not be read go here (File, Reason) instead of the error
+        # stream; when none could be read the call throws
+        [System.Collections.ArrayList]$Unread
     )
 
     try {
@@ -2273,8 +2284,9 @@ function Parse-SmtpProtocolLog {
             $lines = $null
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
-                # Active log may be exclusively locked; skip it, surface as warning
-                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                # Active log may be exclusively locked
+                if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = $file.Name; Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
 
@@ -2319,6 +2331,7 @@ function Parse-SmtpProtocolLog {
             }
         }
 
+        Assert-LogFileRead -Files $files -Unread $Unread
         return $results
     }
     catch {
@@ -2337,7 +2350,11 @@ function Search-TransportLogs {
 
         [int]$ContextLines = 2,
 
-        [int]$MaxFiles = 50
+        [int]$MaxFiles = 50,
+
+        # Files that could not be read go here (File, Reason) instead of the error
+        # stream; when none could be read the call throws
+        [System.Collections.ArrayList]$Unread
     )
 
     try {
@@ -2371,7 +2388,8 @@ function Search-TransportLogs {
             $lines = $null
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
-                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = $file.Name; Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
             for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -2395,6 +2413,7 @@ function Search-TransportLogs {
             }
         }
 
+        Assert-LogFileRead -Files $files -Unread $Unread
         return $results
     }
     catch {
@@ -2410,7 +2429,11 @@ function Parse-ConnectivityLog {
 
         [string]$Filter,
 
-        [int]$MaxFiles = 50
+        [int]$MaxFiles = 50,
+
+        # Files that could not be read go here (File, Reason) instead of the error
+        # stream; when none could be read the call throws
+        [System.Collections.ArrayList]$Unread
     )
 
     try {
@@ -2439,7 +2462,8 @@ function Parse-ConnectivityLog {
             $lines = $null
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
-                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = $file.Name; Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
 
@@ -2480,6 +2504,7 @@ function Parse-ConnectivityLog {
             }
         }
 
+        Assert-LogFileRead -Files $files -Unread $Unread
         return $results
     }
     catch {
