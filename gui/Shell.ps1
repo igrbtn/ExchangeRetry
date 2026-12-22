@@ -340,8 +340,8 @@ function Get-WindowPlacement {
         MinHeight = $minHeight
         Width     = [math]::Max($minWidth, [math]::Min($width, $workWidth))
         Height    = [math]::Max($minHeight, [math]::Min($height, $workHeight))
-        Left      = if ($reachable) { $left }
-        Top       = if ($reachable) { $top }
+        Left      = if ($reachable) { $left } else { $null }
+        Top       = if ($reachable) { $top } else { $null }
         Maximized = $Saved.Maximized -eq $true -or $width -gt $workWidth -or $height -gt $workHeight
     }
 }

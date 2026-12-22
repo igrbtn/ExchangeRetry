@@ -34,6 +34,19 @@ Describe 'Script syntax' {
             $errors | Should -BeNullOrEmpty -Because "$rel must be syntactically valid"
         }
     }
+
+    It 'has no value of a hashtable that is an if without else' {
+        # PowerShell 7 parses it, Windows PowerShell 5.1 does not when another key follows
+        $bad = foreach ($rel in $script:AllScripts) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot $rel), [ref]$null, [ref]$null)
+            foreach ($hash in $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
+                foreach ($pair in $hash.KeyValuePairs) {
+                    if ($pair.Item2 -is [System.Management.Automation.Language.IfStatementAst] -and -not $pair.Item2.ElseClause) { "${rel}:$($pair.Item1.Extent.StartLineNumber)" }
+                }
+            }
+        }
+        $bad | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'ASCII-only scripts' {
