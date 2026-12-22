@@ -149,7 +149,7 @@ Describe 'Handlers of the Logs tab' {
         Mock Get-XamlElement { & $script:MakeUi }
         Mock Add-CellTip {}
         Mock Set-GridTable { & $script:FillFiltered $Grid $Table $Filter }
-        Mock New-LogGridColumn { [PSCustomObject]@{ Name = $Column.Name; Header = $Column.Field; IsNumber = $IsNumber } }
+        Mock New-LogGridColumn { $script:RowsAtColumn += @((& $script:Grid).Items.Count); [PSCustomObject]@{ Name = $Column.Name; Header = $Column.Field; IsNumber = $IsNumber } }
         Mock Add-ShellTab { & $script:AddTab $Title $Actions }
         Mock Start-Request { & $script:RealStartRequest @PesterBoundParameters }
         Mock Start-AsyncJob { if ($script:StartFails) { throw $script:StartFails }; . $script:Start }
@@ -234,6 +234,27 @@ Describe 'Handlers of the Logs tab' {
             if ($Rows -eq 'S1') { & $script:HeadNow | Should -Match '^Connectivity log entries \(1 of 2\)' }
             $script:Jobs.Count | Should -Be 1
             $script:App.Logs.FilterDue | Should -Be ([datetime]::MaxValue)
+        }
+
+        It 'Protocol takes the filter as plain text in any case, as Connectivity does: <Text>' -TestCases @(
+            @{ Text = '[10.0.0.5]'; Rows = '1' }, @{ Text = '[abc'; Rows = '2' }, @{ Text = 'EHLO MX*'; Rows = '3' }, @{ Text = '*'; Rows = '3' }, @{ Text = '?'; Rows = '' }, @{ Text = 'ehlo'; Rows = '1 2 3' }, @{ Text = '`'; Rows = '' }
+        ) {
+            $dir = & $script:NewFolder 'literal' @{ 'a.log' = '#Fields: number,data', '1,EHLO [10.0.0.5]', '2,EHLO [ABC', '3,ehlo mx*' }
+            $script:Tab.TxtFilter.Text = $Text
+            & $script:LoadAll $dir
+            & $script:Cells 'number' | Should -Be $Rows
+            & $script:HeadNow | Should -Match "\| filter '$([regex]::Escape($Text))' \| 1 file"
+            & $script:HeadNow | Should -Not -Match 'Error'
+        }
+
+        It 'opening Connectivity again is no typing: the rows are not filtered anew' {
+            & $script:Mode 1
+            & $script:LoadAll $script:ConnDir
+            $script:Tab.TxtFilter.Text = 'S2'
+            & $script:TickLate
+            & $script:Mode 0
+            & $script:Mode 1
+            "$($script:Tab.TxtFilter.Text) $($script:App.Logs.FilterDue -eq [datetime]::MaxValue)" | Should -Be 'S2 True'
         }
 
         It 'Enter in the filter of Connectivity filters at once and loads nothing again' {
@@ -447,6 +468,14 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.TxtPath.Text | Should -Be 'EX1-conn'
         }
 
+        It 'the server without a path is the one that gave the paths, not the text of the connection' {
+            & $script:Connect -NoPaths
+            $null = & $script:Tell (& $script:JobOf 'LogPaths') @(& $script:NewPaths 'MBX1')
+            & $script:Mode 2
+            & $script:Type 'Routing Table'
+            $script:Tab.LblPath.Text | Should -Be 'MBX1 has no path for Routing Table'
+        }
+
         It 'a path typed before the late answer stays, in its mode only' {
             & $script:Connect -NoPaths
             $script:Tab.LblPath.Text | Should -Be 'Reading the log paths of the server...'
@@ -629,9 +658,19 @@ Describe 'Handlers of the Logs tab' {
             & $script:LoadAll $a
             [object]::ReferenceEquals($grid.Columns[0], $first) | Should -BeTrue
             $script:App.GridSort['GridProtocol'] = @([PSCustomObject]@{ PropertyName = 'data' }, [PSCustomObject]@{ PropertyName = 'date-time' })
+            $script:RowsAtColumn = @()
             & $script:LoadAll $b
+            # A column over rows that do not have it would fail in every cell
+            $script:RowsAtColumn -join ',' | Should -Be '0,0,0'
             @($grid.Columns | ForEach-Object { $_.Name }) -join ',' | Should -Be '_SourceFile,date-time,other'
             @($script:App.GridSort['GridProtocol'] | ForEach-Object { $_.PropertyName }) -join ',' | Should -Be 'date-time'
+        }
+    }
+
+    Context 'Numbers' {
+        It 'only a column of numbers is made as one' {
+            & $script:LoadAll (& $script:NewFolder 'numbers' @{ 'a.log' = & $script:Smtp 'A' 1, 2 })
+            @($script:Tab.GridProtocol.Columns | Where-Object { $_.IsNumber } | ForEach-Object { $_.Name }) -join ',' | Should -Be 'sequence-number'
         }
     }
 
@@ -886,18 +925,120 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblAction.Text | Should -Match 'EnableSendProtocolLogging'
         }
 
-        It 'an outcome for the earlier server is logged; the tab of the new one says nothing, a box what is not good' -TestCases @(@{ Fail = '' }, @{ Fail = 'lost' }) {
+        It 'a change that runs keeps the two buttons off on <Server> too; its outcome is logged and shown: <Fail>' -TestCases @(
+            @{ Server = 'EX7'; Fail = '' }, @{ Server = 'EX7'; Fail = 'lost' }, @{ Server = 'EX1'; Fail = '' }, @{ Server = 'EX1'; Fail = 'lost' }
+        ) {
             & $script:Act
             $job = & $script:JobOf 'Enable SendProtocol'
-            & $script:Connect 'EX7'
-            $script:Tab.BtnEnableLogging.IsEnabled | Should -BeTrue
-            $reads = @($script:Jobs | Where-Object { $_.Name -eq 'CheckLogging' }).Count
+            & $script:Connect $Server
+            "$($script:Tab.BtnCheckLogging.IsEnabled) $($script:Tab.BtnEnableLogging.IsEnabled) $($script:Tab.BtnDisableLogging.IsEnabled)" | Should -Be 'True False False'
+            "$($script:Tab.BoxAction.Visibility) $($script:Tab.LblAction.Text)" | Should -Match '^Visible \d\d:\d\d:\d\d Enable SendProtocol logging for 2 connector\(s\) on EX1 is running\. Enable and Disable are off'
+            # An answer to the check and even a click change nothing about it
+            $null = & $script:RunJob 'CheckLogging'
+            $script:Tab.BtnEnableLogging.IsEnabled | Should -BeFalse
+            $count = $script:Jobs.Count
+            & $script:Click 'BtnDisableLogging'
+            $script:Jobs.Count | Should -Be $count
+            $script:Ui.LblStatus.Text | Should -Match 'on EX1 is running'
+
             if ($Fail) { $null = & $script:Tell $job $null $Fail } else { $null = & $script:RunJob 'Enable SendProtocol' }
             @(& $script:LogOf).Count | Should -Be 2
-            $script:Tab.BoxAction.Visibility | Should -Be 'Collapsed'
-            @($script:Jobs | Where-Object { $_.Name -eq 'CheckLogging' }).Count | Should -Be $reads
-            $script:Boxes.Count | Should -Be $(if ($Fail) { 1 } else { 0 })
-            if ($Fail) { $script:Boxes[0] | Should -Match 'Action on the earlier server\|On EX1: .*organization\\Partner' }
+            $on = if ($Server -eq 'EX7') { 'On EX1: ' }
+            $script:Tab.LblAction.Text | Should -Match "^\d\d:\d\d:\d\d ${on}EnableSendProtocolLogging"
+            $script:Tab.LblAction.Tag | Should -Be $(if ($Fail) { 'Error' } else { 'Ok' })
+            "$($script:Tab.BtnEnableLogging.IsEnabled) $($script:Tab.BtnDisableLogging.IsEnabled)" | Should -Be 'True True'
+            # Send connectors are those of the whole organization: read again on the other server too
+            $script:Jobs.Count | Should -Be ($count + 1)
+            (& $script:JobOf 'CheckLogging').Parameters.Server | Should -Be $Server
+            $script:Boxes.Count | Should -Be $(if ($Fail -and $on) { 1 } else { 0 })
+            if ($script:Boxes) { $script:Boxes[0] | Should -Match 'Action on the earlier server\|On EX1: .*organization\\Partner' }
+        }
+
+        It 'Disconnect does not end a change either: the line stays, the outcome comes' {
+            & $script:Act
+            Disconnect-Shell
+            $script:Tab.LblAction.Text | Should -Match 'on EX1 is running'
+            $count = $script:Jobs.Count
+            $null = & $script:RunJob 'Enable SendProtocol'
+            $script:Tab.LblAction.Text | Should -Match 'On EX1: EnableSendProtocolLogging'
+            "$($script:Tab.BtnEnableLogging.IsEnabled) $($script:Jobs.Count - $count)" | Should -Be 'False 0'
+        }
+
+        It 'the end of another change does not release the buttons, and does not overwrite the line' {
+            & $script:Act
+            Complete-LoggingChange -View ([PSCustomObject]@{ Status = 'the other one'; Level = 'Ok' }) -Stamp (New-RequestStamp)
+            "$($script:Tab.BtnEnableLogging.IsEnabled) $($script:Tab.LblAction.Text)" | Should -Match '^False .* is running'
+            $script:Boxes -join ';' | Should -Be 'Information|Protocol logging|the other one'
+        }
+
+        It 'an outcome does not overwrite a later line: a box' {
+            & $script:Act
+            Show-LoggingAction -Text 'a later line'
+            $null = & $script:RunJob 'Enable SendProtocol'
+            $script:Tab.LblAction.Text | Should -Match 'a later line$'
+            $script:Boxes -join ';' | Should -Match '^Information\|Protocol logging\|EnableSendProtocolLogging'
+            $script:Tab.BtnEnableLogging.IsEnabled | Should -BeTrue
+        }
+
+        It 'Connect reads the state without a click; a failure is on the panel only; a late answer is dropped' {
+            # BeforeEach has connected to EX1
+            $first = & $script:JobOf 'CheckLogging'
+            $first.Parameters.Server | Should -Be 'EX1'
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Visible'
+            & $script:Connect 'EX2'
+            $second = & $script:JobOf 'CheckLogging'
+            $second.Parameters.Server | Should -Be 'EX2'
+            & $script:Tell $first @(Get-TransportLoggingStatus -Server 'EX1') | Should -Be 'dropped'
+            $script:Tab.LblLoggingOn.Text | Should -Be ''
+            $status = $script:Ui.LblStatus.Text
+            $null = & $script:Tell $second $null 'timed out'
+            "$($script:Tab.LblLogging.Tag) $($script:Tab.LblLogging.Text)" | Should -Match '^Error LOGGING STATE UNAVAILABLE at .*: timed out$'
+            "$($script:Boxes.Count) $($script:Ui.LblStatus.Text)" | Should -Be "0 $status"
+            & $script:Connect 'EX3'
+            $null = & $script:RunJob 'CheckLogging'
+            $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 send): Internet'
+        }
+
+        It '<Button>: a check that was started before it is dropped' -TestCases @(@{ Button = 'BtnEnableLogging' }, @{ Button = 'BtnDisableLogging' }) {
+            & $script:Click 'BtnCheckLogging'
+            $plain = & $script:JobOf 'CheckLogging'
+            $old = Get-TransportLoggingStatus -Server 'EX1'
+            $script:Send = @(& $script:NewConnector 'Later=None')
+            & $script:Click $Button
+            $null = & $script:RunJob 'CheckLogging'
+            & $script:Tell $plain $old | Should -Be 'dropped'
+            $script:Tab.LblLoggingOff.Text | Should -Be 'Not logging (1 of 1 send): Later'
+        }
+
+        It 'closing the window before the question: it is not asked' {
+            & $script:Click 'BtnEnableLogging'
+            $null = & $script:RunJob 'CheckLogging'
+            $script:App.Closing = $true
+            $line = $script:Tab.LblAction.Text
+            & $script:RunLater
+            "$($script:Asked.Count) $($script:Boxes.Count) $($script:Sets.Count) $($script:Tab.LblAction.Text)" | Should -Be "0 0 0 $line"
+        }
+
+        It 'the operator is elsewhere when the question comes up: not asked, the panel says why: <Why> <Field>' -TestCases @(
+            @{ Why = 'another tab is open'; Do = { [void]$script:Ui.Tabs.Items.Add([PSCustomObject]@{ Header = 'Queues' }); $script:Ui.Tabs.SelectedIndex = 1 }; Back = { $script:Ui.Tabs.SelectedIndex = 0 } }
+            @{ Why = 'another mode is open'; Do = { & $script:Mode 1 }; Back = { & $script:Mode 0 } }
+            @{ Why = 'another window is in front'; Do = { $script:App.Window.IsActive = $false }; Back = { $script:App.Window.IsActive = $true } }
+            foreach ($name in 'TxtPath', 'TxtMaxFiles', 'TxtFilter', 'CmbServer') {
+                @{ Why = 'the cursor is in a field'; Field = $name
+                    Do = { $script:FieldNow = if ($Field -eq 'CmbServer') { $script:Ui.CmbServer } else { $script:Tab[$Field] }; $script:FieldNow | Add-Member NoteProperty IsKeyboardFocusWithin $true }
+                    Back = { $script:FieldNow.IsKeyboardFocusWithin = $false } }
+            }
+        ) {
+            & $script:Click 'BtnEnableLogging'
+            $null = & $script:RunJob 'CheckLogging'
+            . $Do
+            & $script:RunLater
+            "$($script:Asked.Count) $($script:Sets.Count) $($script:Tab.LblAction.Tag)" | Should -Be '0 0 Warning'
+            $script:Tab.LblAction.Text | Should -Match "nothing was changed, not asked because $Why by now\. Click Enable again$"
+            $script:Ui.LblStatus.Text | Should -Match 'nothing was changed, not asked'
+            . $Back
+            & $script:Act
+            $script:Asked.Count | Should -Be 1
         }
 
         It 'a connect empties the state of the earlier server' {
@@ -989,9 +1130,113 @@ Describe 'Table of a log' {
     }
 }
 
+Describe 'Reading logs' {
+    BeforeAll {
+        $script:Requests = @(
+            @{ Name = 'Protocol'; Make = { param($Path, [hashtable]$More) New-ProtocolLogRequest -LogPath $Path @More } }
+            @{ Name = 'Connectivity'; Make = { param($Path, [hashtable]$More) New-ConnectivityLogRequest -LogPath $Path @More } }
+            @{ Name = 'Search'; Make = { param($Path, [hashtable]$More) New-LogSearchRequest -LogPath $Path -Pattern 'v' @More } }
+        )
+        $script:RunRequest = { param([string]$Name, [string]$Path, [hashtable]$More) $r = & @($script:Requests | Where-Object { $_.Name -eq $Name })[0].Make $Path $More; $p = $r.Parameters; & $r.ScriptBlock @p }
+    }
+
+    It '<Name>: a read that fails ends the job with the reason, with a table and without' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
+        $gone = Join-Path $TestDrive 'never'
+        { & $script:RunRequest $Name $gone @{ WithTable = $true } } | Should -Throw '*Log path not found*'
+        { & $script:RunRequest $Name $gone @{} } | Should -Throw '*Log path not found*'
+    }
+
+    It '<Name>: <Limit> without a table is refused, not ignored' -TestCases @(
+        @{ Name = 'Protocol'; Limit = 'MaxRows' }, @{ Name = 'Connectivity'; Limit = 'MaxRows' }, @{ Name = 'Search'; Limit = 'MaxRows' }, @{ Name = 'Search'; Limit = 'MaxFiles' }
+    ) {
+        { & $script:RunRequest $Name 'x' @{ $Limit = 5 } } | Should -Throw "-$Limit needs -WithTable"
+    }
+
+    It '<Name>: an empty name in #Fields costs its own column only' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }) {
+        $dir = & $script:NewFolder "empty-$Name" ([ordered]@{ 'a.log' = '#Fields: a,,b, ', 'v1,lost,v3,lost'; 'b.log' = '#Fields: a,b', 'v4,v5' })
+        $read = & $script:RunRequest $Name $dir @{ WithTable = $true }
+        @($read.Columns | ForEach-Object { $_.Field }) -join ',' | Should -Be '_SourceFile,a,b'
+        @($read.Table.Rows | ForEach-Object { "$($_['a'])-$($_['b'])" }) -join ' ' | Should -Be 'v1-v3 v4-v5'
+        @((& $script:RunRequest $Name $dir @{}).Rows | ForEach-Object { "$($_.a)-$($_.b)" }) -join ' ' | Should -Be 'v1-v3 v4-v5'
+    }
+
+    It '<Name>: the file in which the read stopped is named with its subfolder' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
+        $dir = & $script:NewFolder "stop-$Name" @{ 'Sub/a.log' = '#Fields: a', 'v1', 'v2' }
+        $read = & $script:RunRequest $Name $dir @{ WithTable = $true; MaxRows = 1 }
+        "$(@($read.Rows).Count) $($read.Info.StoppedIn)" | Should -Match '^1 Sub[\\/]a\.log$'
+    }
+
+    It 'a whole number of more than 18 digits stays the text of the log' {
+        $dir = & $script:NewFolder 'digits' @{ 'a.log' = '#Fields: long,fits', '1234567890123456789,123456789012345678', '99999999999999999999,2' }
+        $t = (& $script:RunRequest 'Connectivity' $dir @{ WithTable = $true }).Table
+        "$($t.Columns['long'].DataType.Name) $($t.Columns['fits'].DataType.Name) $($t.Rows[1]['long']) $($t.Rows[0]['fits'])" | Should -Be 'String Int64 99999999999999999999 123456789012345678'
+    }
+}
+
+Describe 'Changing connectors one by one' {
+    BeforeAll {
+        # Two servers have a connector 'Default'. An error is one of the error stream, as
+        # those of Exchange may be
+        function Get-ReceiveConnector {
+            [CmdletBinding()] param($Server)
+            foreach ($c in $script:Both) {
+                if ($script:ReadStops -eq $c.Name) { Write-Error 'read broke off' }
+                if (-not $Server -or $c.Server -eq $Server) { $c }
+            }
+        }
+        function Get-SendConnector { [CmdletBinding()] param() foreach ($c in $script:Both) { if ($script:ReadStops -eq $c.Name) { Write-Error 'read broke off' }; $c } }
+        $script:Touch = { if ("$Identity" -eq $script:Refuse) { if ($script:Silent) { throw [System.Exception]::new('') }; Write-Error 'denied' }; $script:Touched += "$Identity" }
+        function Set-ReceiveConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) . $script:Touch }
+        function Set-SendConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) . $script:Touch }
+        $script:Set = { param([string]$LogType, [string[]]$Name) @(Set-TransportLogging -Server 'EX2' -LogType $LogType -Enabled $true -Connector $Name -PerConnector) }
+        $script:Say = { param($Result) @($Result | ForEach-Object { "$($_.Identity) $($_.Success) $($_.Error)".Trim() }) -join '; ' }
+    }
+    BeforeEach {
+        $script:Both = @(foreach ($s in 'EX1', 'EX2') { foreach ($n in 'Default', 'Relay') { [PSCustomObject]@{ Identity = "$s\$n"; Name = $n; Server = $s } } })
+        $script:Touched = @(); $script:Refuse = ''; $script:Silent = $false; $script:ReadStops = ''
+    }
+
+    It 'receive connectors of the same name on another server are left alone' {
+        & $script:Say (& $script:Set 'ReceiveProtocol' 'Default', 'Relay') | Should -Be 'Default True; Relay True'
+        $script:Touched -join ',' | Should -Be 'EX2\Default,EX2\Relay'
+    }
+
+    It '<LogType>: one that fails without ending the call has failed, the other is done; no text: <Quiet>' -TestCases @(
+        foreach ($t in 'SendProtocol', 'ReceiveProtocol') { foreach ($q in $false, $true) { @{ LogType = $t; Quiet = $q } } }
+    ) {
+        $script:Both = @($script:Both[2, 3])
+        $script:Refuse = 'EX2\Default'
+        $script:Silent = $Quiet
+        $result = & $script:Set $LogType 'Default', 'Relay'
+        & $script:Say $result | Should -Be "Default False $(if ($Quiet) { 'no reason given' } else { 'denied' }); Relay True"
+        $script:Touched -join ',' | Should -Be 'EX2\Relay'
+        (Get-MessageActionView -Action 'x' -Results $result -Noun 'connector(s)').LogEntries[0].Details | Should -Match '^FAILED: (denied|no reason given)$'
+    }
+
+    It '<LogType>: a read that breaks off after a connector changes nothing, and says so' -TestCases @(@{ LogType = 'SendProtocol' }, @{ LogType = 'ReceiveProtocol' }) {
+        $script:Both = @($script:Both[2, 3])
+        $script:ReadStops = 'Relay'
+        $result = & $script:Set $LogType 'Default'
+        & $script:Say $result | Should -Be 'Default False connectors not read, nothing was changed: read broke off'
+        $script:Touched.Count | Should -Be 0
+        $view = Get-MessageActionView -Action 'x' -Results $result -Noun 'connector(s)'
+        "$($view.Status) | $($view.LogEntries[0].Details)" | Should -Match 'nothing was changed.* \| FAILED: connectors not read, nothing was changed'
+    }
+
+    It 'refuses <What>: nothing is changed' -TestCases @(
+        @{ What = 'another type of log'; With = @{ LogType = 'Connectivity'; Connector = @('Default') } }
+        @{ What = 'no names'; With = @{ LogType = 'SendProtocol' } }
+    ) {
+        { Set-TransportLogging -Server 'EX2' -Enabled $true -PerConnector @With } | Should -Throw '-PerConnector needs*'
+        $script:Touched.Count | Should -Be 0
+    }
+}
+
 Describe 'What the old window gets is as before' {
     It 'without the new parameters: rows and unread files, no limit, no table' {
         $dir = & $script:NewFolder 'old' ([ordered]@{ 'a.log' = & $script:Smtp 'A' 1, 2; 'b.log' = & $script:Smtp 'B' 3 })
+        # Its filter still has wildcards
+        @(Parse-SmtpProtocolLog -LogPath $dir -Filter 'EHLO [A]*').Count | Should -Be 2
         foreach ($request in (New-ProtocolLogRequest -LogPath $dir -MaxFiles 50 -Filter ''), (New-ConnectivityLogRequest -LogPath $dir -MaxFiles 50), (New-LogSearchRequest -LogPath $dir -Pattern 'EHLO')) {
             $p = $request.Parameters
             $read = & $request.ScriptBlock @p

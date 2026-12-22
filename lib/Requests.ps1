@@ -329,11 +329,12 @@ function New-CrossTraceRequest {
 # In the three log requests a missing command or parameter would end only its own
 # statement: without the rethrow the tab would show 0 entries as if the logs were read.
 # -WithTable is for the new window (Get-LogTableRead): it builds the table in the job, stops
-# at MaxRows and tells which limits were reached.
+# at MaxRows and tells which limits were reached. What only it can do is refused without it.
 
 function New-ProtocolLogRequest {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [string]$Filter, [switch]$WithTable, [int]$MaxRows = 50000)
+    foreach ($n in 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
 
     @{
         Name        = 'ProtocolLogs'
@@ -342,7 +343,7 @@ function New-ProtocolLogRequest {
             param($LogPath, $MaxFiles, $Filter, $WithTable, $MaxRows)
             if ($WithTable) {
                 $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles }
-                if ($Filter) { $p['Filter'] = $Filter }
+                if ($Filter) { $p['Filter'] = $Filter; $p['Literal'] = $true }
                 try { return Get-LogTableRead -Reader 'Parse-SmtpProtocolLog' -Arguments $p -MaxRows $MaxRows } catch { throw }
             }
             $unread = New-Object System.Collections.ArrayList
@@ -358,6 +359,7 @@ function New-ProtocolLogRequest {
 function New-LogSearchRequest {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$LogPath, [Parameter(Mandatory)][string]$Pattern, [int]$MaxFiles = 50, [switch]$WithTable, [int]$MaxRows = 50000)
+    foreach ($n in 'MaxFiles', 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
 
     @{
         Name        = 'LogSearch'
@@ -379,6 +381,7 @@ function New-LogSearchRequest {
 function New-ConnectivityLogRequest {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [switch]$WithTable, [int]$MaxRows = 50000)
+    foreach ($n in 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
 
     @{
         Name        = 'ConnectivityLogs'

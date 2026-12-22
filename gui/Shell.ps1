@@ -82,6 +82,14 @@ function Show-ShellTab {
     for ($i = 0; $i -lt $tabs.Items.Count; $i++) { if ("$($tabs.Items[$i].Header)" -eq $Title) { $tabs.SelectedIndex = $i } }
 }
 
+function Get-ShellTabTitle {
+    # Title of the open tab
+    [CmdletBinding()]
+    param()
+    $tabs = $script:App.Ui.Shell.Tabs
+    if ($tabs.SelectedIndex -ge 0) { "$($tabs.Items[$tabs.SelectedIndex].Header)" }
+}
+
 function Invoke-ShellLater {
     # Run the code when the event that is being handled is over
     [CmdletBinding()]

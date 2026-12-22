@@ -86,7 +86,7 @@ Invoke-Pester -Path ./tests/
 
 ## Testing
 - Framework: Pester v5
-- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1`, `tests/TrackingTables.Tests.ps1`, `tests/Tracking.Tests.ps1`, `tests/Logs.Tests.ps1`, `tests/Headers.Tests.ps1`, `tests/Diagnostics.Tests.ps1`, `tests/Reports.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
+- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1`, `tests/TrackingTables.Tests.ps1`, `tests/Tracking.Tests.ps1`, `tests/Logs.Tests.ps1`, `tests/WpfFunctions.Tests.ps1`, `tests/Headers.Tests.ps1`, `tests/Diagnostics.Tests.ps1`, `tests/Reports.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
 
 ## Versioning
 - Текущая версия: 0.8.5

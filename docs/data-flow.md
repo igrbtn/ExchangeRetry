@@ -236,7 +236,9 @@ The new window has a button each for Enable and Disable (owner decision Q5):
 Enable | Disable click -> connection and type of the click are kept -> read the state again
   state unknown, no connector to change -> nothing is changed, the tab says why
   prompt: each connector with its change, those that stay, the whole organization for send
+  another tab, mode or window is open by now, the cursor is in a field -> not asked, the tab says why
   Yes, still the same connection -> Set-TransportLogging -PerConnector for the named ones
+      -> both buttons stay off until this change has ended, also over a reconnect
       -> operator log: one entry per connector (OK, FAILED, UNKNOWN)
       -> read and show the state again
 ```

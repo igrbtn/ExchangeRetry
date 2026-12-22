@@ -22,6 +22,13 @@ Small reversible decisions made during development. Owner decisions are marked.
 - Answering No is not logged, as on Queues.
 - The log paths reach a tab by an action of their own (LogPaths), like the accepted domains.
 - `Set-GridTable` does not look for selected rows when none was selected: with 50000 rows that took most of the time.
+- The filter of Protocol is plain text in the new window, in any case, as in Connectivity (`Parse-SmtpProtocolLog -Literal`). In the old window `*`, `?` and `[` stay wildcards: `[10.0.0.5]` finds nearly every row there, and `[abc` fails the load.
+- The state of the logging is read after every Connect, as in the old window. A failure is said on the panel only.
+- A running change holds the buttons Enable and Disable until it has ended itself, also over Disconnect and a Connect to another server; the panel says so. Its outcome appears there with the name of its server. When a later line stands there, it comes in a box. The state is then read again on whatever server is connected, because send connectors belong to the whole organization.
+- The question of Enable and Disable comes after a read. It is not asked when another tab, mode or window is open by then or the cursor is in a field, because a typed "y" would answer Yes. The panel says that nothing was changed.
+- `-PerConnector` needs a protocol log and names. Without names it changed all connectors. A connector whose change failed without an error text is FAILED with "no reason given", not OK.
+- `-MaxRows`, and `-MaxFiles` of the search, are refused without `-WithTable` instead of being ignored.
+- Two differences reach the old window, both in the shared parsers. A `#Fields` line with a single name now gives a column of that name; before, the column was named after its first letter. An empty name in it (`a,,b`) now costs only its own column, whose values are left out; before, it failed the whole read, good files included.
 
 ## 2026-12-23, v0.8.4 (T-44)
 

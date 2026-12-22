@@ -43,8 +43,11 @@ function Initialize-LogsTab {
         # Of the last read of the logging, and when
         Status    = $null
         StatusAt  = $null
-        # A change of the logging runs
-        Changing  = $false
+        # The change of the logging that runs: Stamp of its click, Text, At. Only its own end
+        # takes it away, whatever server the window shows by then
+        Change    = $null
+        # Stamp of the change the action line is about
+        ActionOf  = $null
     }
     foreach ($name in 'Protocol', 'Connectivity', 'Search') {
         # Filled: path the window has put into the field. Asked, Read and State: the last
@@ -81,13 +84,15 @@ function Initialize-LogsTab {
     Clear-LogsTab -Text 'Not connected. A path entered by hand can be read all the same'
     Show-LogMode
     Add-ShellTab -Title 'Logs' -Root $root -Actions @{
-        Clear    = { param($text) Clear-LogsTab -Text $text }
-        LogPaths = { param($reason) Set-LogPaths -Reason $reason }
-        Refresh  = { Start-LogRead }
-        Export   = { Export-ShownLog }
-        Find     = { [void]$script:App.Ui.Logs.TxtFilter.Focus() }
-        Reset    = { Reset-LogFields }
-        Tick     = { if ((Get-Date) -ge $script:App.Logs.FilterDue) { Show-LogRows -Mode 'Connectivity' } }
+        Clear     = { param($text) Clear-LogsTab -Text $text }
+        # As the old window does. A failure is said on the panel
+        Connected = { Update-LoggingState }
+        LogPaths  = { param($reason) Set-LogPaths -Reason $reason }
+        Refresh   = { Start-LogRead }
+        Export    = { Export-ShownLog }
+        Find      = { [void]$script:App.Ui.Logs.TxtFilter.Focus() }
+        Reset     = { Reset-LogFields }
+        Tick      = { if ((Get-Date) -ge $script:App.Logs.FilterDue) { Show-LogRows -Mode 'Connectivity' } }
     }
 }
 
@@ -98,7 +103,6 @@ function Clear-LogsTab {
     $l = $script:App.Logs
     Save-LogFields
     $l.PathError = ''
-    $l.Changing = $false
     $l.Status = $null
     foreach ($m in $l.Modes.Values) {
         if ($m.Path -ceq $m.Filled) { $m.Path = '' }
@@ -106,8 +110,12 @@ function Clear-LogsTab {
     }
     Show-LogFields
     $script:App.Ui.Logs.LblLoggingBusy.Visibility = 'Collapsed'
-    $script:App.Ui.Logs.LblAction.Text = ''
-    $script:App.Ui.Logs.BoxAction.Visibility = 'Collapsed'
+    if ($l.Change) { Show-LoggingAction -Text $l.Change.Text -Owner $l.Change.Stamp -At $l.Change.At }
+    else {
+        $l.ActionOf = $null
+        $script:App.Ui.Logs.LblAction.Text = ''
+        $script:App.Ui.Logs.BoxAction.Visibility = 'Collapsed'
+    }
     Show-LoggingState
     # Last: it can fail in a table, and the state above must be that of the new server
     foreach ($name in @($l.Modes.Keys)) { Set-LogResult -Mode $name -State ([PSCustomObject]@{ Text = $Text; Level = '' }) }
@@ -457,7 +465,7 @@ function Show-LoggingState {
     }
     foreach ($label in $ui.LblLoggingOn, $ui.LblLoggingOff) { $label.Visibility = if ($label.Text) { 'Visible' } else { 'Collapsed' } }
     $ui.BtnCheckLogging.IsEnabled = $script:AppState.Connected
-    foreach ($button in $ui.BtnEnableLogging, $ui.BtnDisableLogging) { $button.IsEnabled = $script:AppState.Connected -and -not $l.Changing }
+    foreach ($button in $ui.BtnEnableLogging, $ui.BtnDisableLogging) { $button.IsEnabled = $script:AppState.Connected -and -not $l.Change }
 }
 
 function Set-LoggingState {
@@ -501,6 +509,7 @@ function Start-LoggingChange {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidateSet('Enable', 'Disable')][string]$Action)
     if (-not $script:AppState.Connected) { Set-ShellStatus 'Protocol logging: connect to a server first'; return }
+    if ($script:App.Logs.Change) { Set-ShellStatus $script:App.Logs.Change.Text; return }
     $type = Get-ShownLogType
     $click = New-RequestStamp
     $what = "$Action $type logging"
@@ -549,6 +558,20 @@ function Show-LoggingRefusal {
     Show-Message -Text "$What not done: $Reason" -Title 'Connection changed' -Icon Warning
 }
 
+function Get-LoggingAway {
+    # Why the question must not come up now, or nothing. It comes after a read, and a 'y'
+    # typed into something else would answer it with Yes
+    [CmdletBinding()]
+    param()
+    $ui = $script:App.Ui.Logs
+    if ((Get-ShellTabTitle) -ne 'Logs') { return 'another tab is open by now' }
+    if ($script:App.Logs.Mode -ne 'Protocol') { return 'another mode is open by now' }
+    if (-not $script:App.Window.IsActive) { return 'another window is in front by now' }
+    foreach ($field in $ui.TxtPath, $ui.TxtMaxFiles, $ui.TxtFilter, $script:App.Ui.Shell.CmbServer) {
+        if ($field.IsKeyboardFocusWithin) { return 'the cursor is in a field by now' }
+    }
+}
+
 function Confirm-LoggingChange {
     <#
     .SYNOPSIS
@@ -575,6 +598,8 @@ function Confirm-LoggingChange {
         Stop-LoggingChange -What $Ask.What -Reason $why -Level 'Warning'
         return
     }
+    $away = Get-LoggingAway
+    if ($away) { Stop-LoggingChange -What $Ask.What -Reason "not asked because $away. Click $($Ask.Action) again" -Level 'Warning'; return }
     $request = New-LoggingChangeRequest -Server $Ask.Click.Server -LogType $Ask.LogType -View $view -PerConnector
     if (-not (Confirm-Action -Text (Format-ProtocolLoggingPrompt -View $view -Server $Ask.Click.Server -Detailed))) {
         if (-not (Get-StaleReason -Stamp $Ask.Click)) { Stop-LoggingChange -What $Ask.What -Reason 'answered No' -Level '' }
@@ -584,9 +609,10 @@ function Confirm-LoggingChange {
     $reason = Get-StaleReason -Stamp $Ask.Click
     if ($reason) { Show-LoggingRefusal -What $Ask.What -Reason $reason; return }
 
-    $script:App.Logs.Changing = $true
+    $text = "$($Ask.What) for $($view.Connectors.Count) connector(s) on $($Ask.Click.Server) is running. Enable and Disable are off until it has ended"
+    $script:App.Logs.Change = @{ Stamp = $Ask.Click; Text = $text; At = Get-Date }
     Show-LoggingState
-    Show-LoggingAction -Text "$($Ask.What) for $($view.Connectors.Count) connector(s): running..."
+    Show-LoggingAction -Text $text -Owner $Ask.Click
     try {
         $null = Start-Request -Request $request -Stamp $Ask.Click -State $request.State -OnComplete {
             param($result, $state)
@@ -603,25 +629,31 @@ function Confirm-LoggingChange {
 
 function Show-LoggingAction {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Text, [string]$Level = '')
+    param([Parameter(Mandatory)][string]$Text, [string]$Level = '', [hashtable]$Owner, [datetime]$At = (Get-Date))
     $ui = $script:App.Ui.Logs
-    $ui.LblAction.Text = ConvertTo-ShellLine "$(Get-Date -Format 'HH:mm:ss') $Text"
+    $script:App.Logs.ActionOf = $Owner
+    $ui.LblAction.Text = ConvertTo-ShellLine "$($At.ToString('HH:mm:ss')) $Text"
     $ui.LblAction.Tag = $Level
     $ui.BoxAction.Visibility = 'Visible'
 }
 
 function Complete-LoggingChange {
     # The outcome stays on the tab, and the state is read again also after a failure: a part
-    # of the connectors may have been changed
+    # of the connectors may have been changed. Also on another server: send connectors
+    # belong to the whole organization
     [CmdletBinding()]
     param([Parameter(Mandatory)]$View, [Parameter(Mandatory)][hashtable]$Stamp)
-    if (Test-ShownServer -Stamp $Stamp) {
-        $script:App.Logs.Changing = $false
-        Show-LoggingState
-        Show-LoggingAction -Text $View.Status -Level $View.Level
-        Update-LoggingState
-    } elseif ($View.Level -ne 'Ok') {
-        Show-Message -Text "On $($Stamp.Server): $($View.Status)" -Title 'Action on the earlier server' -Icon Warning
+    $l = $script:App.Logs
+    $here = Test-ShownServer -Stamp $Stamp
+    $text = if ($here) { $View.Status } else { "On $($Stamp.Server): $($View.Status)" }
+    if ($l.Change -and [object]::ReferenceEquals($l.Change.Stamp, $Stamp)) { $l.Change = $null }
+    Show-LoggingState
+    # A later line stays, the outcome comes in a box then
+    $free = [object]::ReferenceEquals($l.ActionOf, $Stamp)
+    if ($free) { Show-LoggingAction -Text $text -Level $View.Level -Owner $Stamp }
+    if (-not $free -or (-not $here -and $View.Level -ne 'Ok')) {
+        Show-Message -Text $text -Title $(if ($here) { 'Protocol logging' } else { 'Action on the earlier server' }) -Icon $(if ($View.Level -eq 'Ok') { 'Information' } else { 'Warning' })
     }
-    Set-ShellStatus $View.Status
+    if ($script:AppState.Connected) { Update-LoggingState }
+    Set-ShellStatus $text
 }

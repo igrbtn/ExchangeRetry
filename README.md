@@ -278,6 +278,7 @@ ExchangeRetry/
 |   +-- TrackingTables.Tests.ps1 # What both windows share for Message Tracking
 |   +-- Tracking.Tests.ps1      # The Message Tracking tab: handlers, bindings, the real tab
 |   +-- Logs.Tests.ps1          # The Logs tab: modes, path, logging, tables from #Fields
+|   +-- WpfFunctions.Tests.ps1  # Functions of gui/ that the tab tests replace, run for real
 |   +-- Headers.Tests.ps1       # The Header Analyzer tab: handlers, tables, bindings
 |   +-- Diagnostics.Tests.ps1   # The Diagnostics tab: handlers, requests, bindings
 |   +-- Reports.Tests.ps1       # The Reports tab: handlers, statistics, parts not read

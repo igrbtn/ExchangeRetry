@@ -687,7 +687,8 @@ function Set-TransportLogging {
         Enable or disable transport logging on a server.
     .PARAMETER PerConnector
         For the two protocol logs: go on after a connector that cannot be changed, and
-        return Identity (its name), Success and Error for each of Connector.
+        return Identity (its name), Success and Error for each of Connector, which must
+        be given.
     #>
     [CmdletBinding()]
     param(
@@ -702,6 +703,9 @@ function Set-TransportLogging {
     )
 
     $all = -not $PSBoundParameters.ContainsKey('Connector')
+    if ($PerConnector -and ($LogType -notin 'SendProtocol', 'ReceiveProtocol' -or -not $Connector)) {
+        throw "-PerConnector needs a protocol log and the names of the connectors, nothing was changed ($LogType)"
+    }
     $pick = {
         param([array]$Found)
         if ($all) { return $Found }
@@ -713,19 +717,26 @@ function Set-TransportLogging {
     if ($PerConnector) {
         $level = if ($Enabled) { 'Verbose' } else { 'None' }
         $send = $LogType -eq 'SendProtocol'
-        try {
-            $found = @(& $pick @(if ($send) { Get-SendConnector -ErrorAction Stop } else { Get-ReceiveConnector -Server $Server -ErrorAction Stop }))
-        } catch {
-            foreach ($name in $Connector) { [PSCustomObject]@{ Identity = $name; Success = $false; Error = "$_" } }
+        # An error without a text must not pass for none
+        $say = { param($e) if ("$e".Trim()) { "$e" } else { 'no reason given' } }
+        $found = @()
+        $stop = ''
+        try { $read = @(if ($send) { Get-SendConnector -ErrorAction Stop } else { Get-ReceiveConnector -Server $Server -ErrorAction Stop }) }
+        catch { $stop = "connectors not read, nothing was changed: $(& $say $_)" }
+        if (-not $stop) { try { $found = @(& $pick $read) } catch { $stop = "$_" } }
+        if ($stop) {
+            foreach ($name in $Connector) { [PSCustomObject]@{ Identity = $name; Success = $false; Error = $stop } }
             return
         }
         foreach ($c in $found) {
+            $done = $false
             $failure = $null
             try {
                 if ($send) { $null = Set-SendConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
                 else { $null = Set-ReceiveConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
-            } catch { $failure = "$_" }
-            [PSCustomObject]@{ Identity = "$($c.Name)"; Success = -not $failure; Error = $failure }
+                $done = $true
+            } catch { $failure = & $say $_ }
+            [PSCustomObject]@{ Identity = "$($c.Name)"; Success = $done; Error = $failure }
         }
         return
     }
@@ -2470,6 +2481,9 @@ function Parse-SmtpProtocolLog {
 
         [string]$Filter,
 
+        # Take the filter as plain text; without it *, ? and [ are wildcards
+        [switch]$Literal,
+
         [int]$MaxFiles = 50,
 
         # Files that could not be read go here (File, Reason) instead of the error
@@ -2544,6 +2558,8 @@ function Parse-SmtpProtocolLog {
                     _SourceFile = $file.Name
                 }
                 for ($i = 0; $i -lt $fieldNames.Count; $i++) {
+                    # An empty name ('a,,b') cannot be a property; its value is left out
+                    if (-not $fieldNames[$i]) { continue }
                     $val = if ($i -lt $values.Count) { $values[$i].Trim() } else { $null }
                     $entry[$fieldNames[$i]] = $val
                 }
@@ -2553,7 +2569,10 @@ function Parse-SmtpProtocolLog {
                 if ($Filter) {
                     $matchFound = $false
                     foreach ($prop in $obj.PSObject.Properties) {
-                        if ($prop.Value -and $prop.Value.ToString() -like "*$Filter*") {
+                        if (-not $prop.Value) { continue }
+                        $text = $prop.Value.ToString()
+                        $hit = if ($Literal) { $text.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0 } else { $text -like "*$Filter*" }
+                        if ($hit) {
                             $matchFound = $true
                             break
                         }
@@ -2753,6 +2772,8 @@ function Parse-ConnectivityLog {
                     _SourceFile = $file.Name
                 }
                 for ($i = 0; $i -lt $fieldNames.Count; $i++) {
+                    # An empty name ('a,,b') cannot be a property; its value is left out
+                    if (-not $fieldNames[$i]) { continue }
                     $val = if ($i -lt $values.Count) { $values[$i].Trim() } else { $null }
                     $entry[$fieldNames[$i]] = $val
                 }

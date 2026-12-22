@@ -38,7 +38,7 @@ $script:NewShell = {
         LblNoTabs     = [PSCustomObject]@{ Visibility = 'Visible' }
         Tabs          = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' }
     }
-    $script:App.Window = & $script:NewControl 'Window' @{ WindowState = 'Normal'; WindowStartupLocation = ''; Left = 10.5; Top = 20; Width = 1500; Height = 900; MinWidth = 0; MinHeight = 0; RestoreBounds = $null } 'PreviewKeyDown', 'ContentRendered', 'Closing'
+    $script:App.Window = & $script:NewControl 'Window' @{ IsActive = $true; WindowState = 'Normal'; WindowStartupLocation = ''; Left = 10.5; Top = 20; Width = 1500; Height = 900; MinWidth = 0; MinHeight = 0; RestoreBounds = $null } 'PreviewKeyDown', 'ContentRendered', 'Closing'
     Set-ShellScope
     Initialize-ShellHandlers
     $script:Ui = $script:App.Ui.Shell
