@@ -1137,7 +1137,8 @@ Describe 'Reading logs' {
             @{ Name = 'Connectivity'; Make = { param($Path, [hashtable]$More) New-ConnectivityLogRequest -LogPath $Path @More } }
             @{ Name = 'Search'; Make = { param($Path, [hashtable]$More) New-LogSearchRequest -LogPath $Path -Pattern 'v' @More } }
         )
-        $script:RunRequest = { param([string]$Name, [string]$Path, [hashtable]$More) $r = & @($script:Requests | Where-Object { $_.Name -eq $Name })[0].Make $Path $More; $p = $r.Parameters; & $r.ScriptBlock @p }
+        # 'Continue' as in a job: Should -Throw makes every error end the code
+        $script:RunRequest = { param([string]$Name, [string]$Path, [hashtable]$More) $r = & @($script:Requests | Where-Object { $_.Name -eq $Name })[0].Make $Path $More; $p = $r.Parameters; $ErrorActionPreference = 'Continue'; & $r.ScriptBlock @p }
     }
 
     It '<Name>: a read that fails ends the job with the reason, with a table and without' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
