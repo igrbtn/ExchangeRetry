@@ -17,6 +17,10 @@ BeforeAll {
         'lib/Requests.ps1'
         'lib/AppState.ps1'
         'lib/Connection.ps1'
+        'ExchangeRetry.Wpf.ps1'
+        'gui/XamlLoader.ps1'
+        'gui/Dialogs.ps1'
+        'gui/Shell.ps1'
     )
 }
 

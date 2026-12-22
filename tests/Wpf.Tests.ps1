@@ -1,0 +1,697 @@
+# The WPF window (docs/gui-wpf.md, step 7). Its functions and the handlers it really
+# adds run against stand-ins of the controls, so most of this needs no Windows. The
+# last block loads the XAML and opens the window, on Windows only.
+
+BeforeDiscovery {
+    $script:OnWindows = $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows
+}
+
+BeforeAll {
+    $script:RepoRoot = Split-Path $PSScriptRoot -Parent
+    $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
+    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    foreach ($n in 'XamlLoader', 'Dialogs', 'Shell') { . (Join-Path $script:GuiRoot "$n.ps1") }
+    $script:ExchangeSnapin = $null
+    $script:IsEMS = $false
+
+    $script:XamlFiles = @(Get-ChildItem -Path (Join-Path $script:GuiRoot 'xaml') -Filter '*.xaml')
+    $script:CodeFiles = @(Get-ChildItem -Path $script:GuiRoot -Recurse -Filter '*.ps1') + @(Get-Item (Join-Path $script:RepoRoot 'ExchangeRetry.Wpf.ps1'))
+    $script:ReadXml = { param($File) $x = New-Object System.Xml.XmlDocument; $x.LoadXml([System.IO.File]::ReadAllText($File.FullName)); , $x }
+    $script:ReadAst = { param($File) [System.Management.Automation.Language.Parser]::ParseFile($File.FullName, [ref]$null, [ref]$null) }
+
+    # A stand-in of a control: its properties, and Add_* methods that keep the handler
+    $script:NewControl = {
+        param([string]$Name, [hashtable]$Properties, [string[]]$Events = @())
+        $c = [PSCustomObject]$Properties
+        foreach ($e in $Events) {
+            $c | Add-Member -MemberType ScriptMethod -Name "Add_$e" -Value ([scriptblock]::Create("param(`$h) `$script:Handlers['$Name.$e'] = `$h"))
+        }
+        $c
+    }
+    $script:NewCombo = {
+        $c = [PSCustomObject]@{ Text = ''; Items = [System.Collections.ArrayList]@(); SelectedItem = $null }
+        $c | Add-Member -MemberType ScriptProperty -Name SelectedIndex -Value { $this.Items.IndexOf($this.SelectedItem) }
+        $c
+    }
+    $script:NewShell = {
+        param([hashtable]$Settings = @{})
+        Initialize-Shell -Settings $Settings
+        $script:Handlers = @{}
+        $log = [PSCustomObject]@{ Text = '' }
+        $log | Add-Member ScriptMethod AppendText { param($t) $this.Text += $t }
+        $log | Add-Member ScriptMethod ScrollToEnd {}
+        $log | Add-Member ScriptMethod Clear { $this.Text = '' }
+        $script:App.Ui.Shell = @{
+            CmbServer = & $script:NewCombo; CmbScope = & $script:NewCombo; TxtJobs = $log
+            BtnConnect    = & $script:NewControl 'BtnConnect' @{ IsEnabled = $true } 'Click'
+            BtnDisconnect = & $script:NewControl 'BtnDisconnect' @{ Visibility = 'Collapsed' } 'Click'
+            BtnJobsClear  = & $script:NewControl 'BtnJobsClear' @{} 'Click'
+            ChkAuto       = & $script:NewControl 'ChkAuto' @{} 'Checked', 'Unchecked'
+            LblConn       = [PSCustomObject]@{ Text = 'Not connected'; Tag = 'Idle' }
+            LblStatus     = [PSCustomObject]@{ Text = 'Ready' }
+            LblStatusTime = [PSCustomObject]@{ Text = '' }
+            LblRunning    = [PSCustomObject]@{ Text = '' }
+            LblNoTabs     = [PSCustomObject]@{ Visibility = 'Visible' }
+            Tabs          = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' }
+        }
+        $script:App.Window = & $script:NewControl 'Window' @{ WindowState = 'Normal'; WindowStartupLocation = ''; Left = 10.5; Top = 20; Width = 1500; Height = 900; MinWidth = 0; MinHeight = 0; RestoreBounds = $null } 'PreviewKeyDown', 'ContentRendered', 'Closing'
+        Set-ShellScope
+        Initialize-ShellHandlers
+        $script:Ui = $script:App.Ui.Shell
+    }
+
+    # From here on instead of the real ones: nothing starts, everything is noted
+    $script:RealStartRequest = ${function:Start-Request}
+    function Start-Request {
+        param($Request, $OnComplete, $OnError, $OnStale, $State = @{}, $Stamp)
+        if ($script:StartFails) { throw $script:StartFails }
+        $script:Order += $Request.Name
+        $script:Started += [PSCustomObject]@{ Request = $Request; OnComplete = $OnComplete; OnError = $OnError; OnStale = $OnStale; State = $State }
+    }
+    function Show-Message { param($Text, $Title, $Icon) $script:Boxes += "$Icon|$Title|$Text" }
+    function Write-OperatorLog { param($Action, $Target, $Details) $script:Order += "log $Action $Target"; $script:OpLog += "$Action|$Target|$Details" }
+    function Update-RecentServers { param($Server) $script:Recent = $Server }
+    function Remove-RemoteModuleFolder { param($Path) if ($Path) { $script:Removed += $Path } }
+    function Write-AsyncLog { param($Level, $Text) $script:JobLog += "$Level $Text" }
+
+    $script:Reset = {
+        param([hashtable]$Settings = @{})
+        Reset-AppState
+        Set-AsyncExchangeModule -Path $null
+        $script:AsyncJobs.Clear()
+        $script:Started = @(); $script:Boxes = @(); $script:OpLog = @(); $script:Removed = @(); $script:JobLog = @(); $script:Order = @()
+        $script:StartFails = $null; $script:Recent = $null
+        & $script:NewShell $Settings
+        $script:Ui.CmbServer.Text = ' EX1 '
+        $script:Reply = [PSCustomObject]@{ ModulePath = 'mod1'; ModuleWarning = $null; TransportServers = @('EX1', 'EX2'); TransportServersError = $null }
+    }
+    # What the window shows of the connection, in one line
+    $script:Shown = { "$($script:Ui.LblConn.Text)|$($script:Ui.LblConn.Tag)|$($script:Ui.BtnConnect.IsEnabled)|$($script:Ui.BtnDisconnect.Visibility)" }
+    $script:Click = { param($Name) & $script:Handlers["$Name.Click"] }
+    $script:Answer = { $s = @($script:Started | Where-Object { $_.Request.Slot -eq 'Connect' })[-1]; & $s.OnComplete $script:Reply $s.State }
+    $script:Press = {
+        param([string]$Key, [string]$Modifiers = 'None')
+        $e = [PSCustomObject]@{ Key = $Key; KeyboardDevice = [PSCustomObject]@{ Modifiers = $Modifiers }; Handled = $false }
+        & $script:Handlers['Window.PreviewKeyDown'] $null $e
+        $e.Handled
+    }
+}
+
+AfterAll {
+    Set-AsyncExchangeModule -Path $null
+    Set-AsyncUi
+}
+
+Describe 'XAML files' {
+    It 'are valid XML, ASCII, without a class and without handlers' {
+        $script:XamlFiles.Count | Should -BeGreaterThan 1
+        $bad = foreach ($f in $script:XamlFiles) {
+            if ([System.IO.File]::ReadAllText($f.FullName) -match '[^\x00-\x7F]') { "$($f.Name): not ASCII" }
+            foreach ($a in (& $script:ReadXml $f).SelectNodes('//@*')) {
+                if ($a.LocalName -eq 'Class' -or $a.LocalName -cmatch '^(Preview\w+|Click|DoubleClick|Checked|Unchecked|Loaded|Unloaded|Initialized|Closing|Closed|Activated|ContentRendered|Opened|\w*Changed|\w*(Key|Mouse|Got|Lost|Drag|Touch|Stylus)(Down|Up|Move|Enter|Leave|Focus|Wheel|Over)\w*|Scroll|Sorting|Handler)$') { "$($f.Name): $($a.Name)" }
+            }
+        }
+        $bad | Should -BeNullOrEmpty
+    }
+
+    It 'have every element the code uses, and the code uses every named one' {
+        $xml = & $script:ReadXml ($script:XamlFiles | Where-Object Name -EQ 'MainWindow.xaml')
+        $names = @($xml.SelectNodes('//@*[local-name()="Name" and namespace-uri()="http://schemas.microsoft.com/winfx/2006/xaml"]') | ForEach-Object Value)
+        $used = foreach ($f in $script:CodeFiles) {
+            (& $script:ReadAst $f).FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] -and "$($n.Expression)" -in '$ui', '$script:App.Ui.Shell' }, $true) | ForEach-Object { "$($_.Member)" }
+        }
+        $used = @($used | Select-Object -Unique)
+        $used.Count | Should -BeGreaterThan 8
+        @($used | Where-Object { $names -cnotcontains $_ }) | Should -BeNullOrEmpty -Because 'the code asks for it'
+        # BtnJobs shows and hides the panel by a binding
+        @($names | Where-Object { $used -cnotcontains $_ -and $_ -ne 'BtnJobs' }) | Should -BeNullOrEmpty -Because 'nothing uses it'
+        $names | Should -Contain 'BtnJobs'
+    }
+
+    It 'take only keys that exist, and none by DynamicResource in a table column' {
+        $theme = & $script:ReadXml ($script:XamlFiles | Where-Object Name -EQ 'Theme.xaml')
+        $keyPath = '//@*[local-name()="Key"]'
+        $keys = @($theme.SelectNodes($keyPath) | ForEach-Object Value)
+        $bad = foreach ($f in $script:XamlFiles) {
+            $xml = & $script:ReadXml $f
+            $own = @($xml.SelectNodes($keyPath) | ForEach-Object Value)
+            foreach ($a in $xml.SelectNodes('//@*')) {
+                foreach ($m in [regex]::Matches($a.Value, '\{(Dynamic|Static)Resource (\w+)\}')) {
+                    $known = if ($m.Groups[1].Value -eq 'Static') { $own } else { $own + $keys }
+                    if ($known -cnotcontains $m.Groups[2].Value) { "$($f.Name): $($m.Value)" }
+                    # Does nothing there, without a word (docs/gui-wpf.md, 2.2)
+                    if ($m.Groups[1].Value -eq 'Dynamic' -and $a.OwnerElement.LocalName -match '^DataGrid\w*Column$') { "$($f.Name): $($m.Value) in a column" }
+                }
+            }
+        }
+        $bad | Should -BeNullOrEmpty
+    }
+
+    It 'give font sizes in points, only in the theme: 11 for the window, 10.5 for tables' {
+        $sizes = foreach ($f in $script:XamlFiles) {
+            $xml = & $script:ReadXml $f
+            foreach ($a in $xml.SelectNodes('//@FontSize')) { "$($f.Name) $($a.Value)" }
+            foreach ($s in $xml.SelectNodes('//*[local-name()="Setter" and @Property="FontSize"]')) { "$($f.Name) $($s.ParentNode.Attributes['TargetType'].Value) $($s.GetAttribute('Value'))" }
+        }
+        @($sizes | Where-Object { $_ -notmatch '^Theme\.xaml \w+ [\d.]+pt$' }) | Should -BeNullOrEmpty
+        $sizes | Should -Contain 'Theme.xaml Window 11pt'
+        $sizes | Should -Contain 'Theme.xaml DataGrid 10.5pt'
+    }
+}
+
+Describe 'Code of the window' {
+    It 'uses no timer of the window, and a message box only in Dialogs.ps1' {
+        foreach ($f in $script:CodeFiles) {
+            $text = [System.IO.File]::ReadAllText($f.FullName)
+            $text | Should -Not -Match 'DispatcherTimer|Forms\.Timer|Timers\.Timer' -Because $f.Name
+            if ($f.Name -ne 'Dialogs.ps1') { $text | Should -Not -Match '\]::Show\(' -Because $f.Name }
+        }
+    }
+
+    It 'handlers read no local variable of the function that added them' {
+        $automatic = '_', 'true', 'false', 'null'
+        $count = 0
+        # The callbacks of lib/Connection.ps1 run just as late
+        $bad = foreach ($f in $script:CodeFiles + @(Get-Item (Join-Path $script:RepoRoot 'lib/Connection.ps1'))) {
+            foreach ($b in (& $script:ReadAst $f).FindAll({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true)) {
+                # '$x = { ... }' is called by the same function while it still runs
+                $p = $b.Parent
+                if ($p -is [System.Management.Automation.Language.CommandExpressionAst] -and $p.Parent -is [System.Management.Automation.Language.AssignmentStatementAst]) { continue }
+                $count++
+                $own = @($b.ScriptBlock.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] }, $true) | ForEach-Object { $_.Name.VariablePath.UserPath })
+                $own += @($b.ScriptBlock.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) | ForEach-Object { "$($_.Left)".TrimStart('$') })
+                foreach ($v in $b.ScriptBlock.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
+                    if ($v.VariablePath.IsScript -or $v.VariablePath.UserPath -in ($own + $automatic)) { continue }
+                    "$($f.Name) line $($v.Extent.StartLineNumber): $v"
+                }
+            }
+        }
+        $count | Should -BeGreaterThan 15
+        $bad | Should -BeNullOrEmpty
+    }
+
+    It 'the start script loads every file of gui/ and lib/ it needs' {
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.Wpf.ps1'))
+        $loaded = @([regex]::Matches($text, "'((?:lib|gui)/\w+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
+        foreach ($rel in $loaded) { Join-Path $script:RepoRoot $rel | Should -Exist }
+        $wanted = @(Get-ChildItem $script:GuiRoot -Recurse -Filter '*.ps1' | ForEach-Object { $_.FullName.Substring($script:RepoRoot.Length + 1).Replace('\', '/') }) +
+            @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1' | Where-Object Name -NE 'AsyncRunnerWinForms.ps1' | ForEach-Object { "lib/$($_.Name)" })
+        @($wanted | Where-Object { $loaded -cnotcontains $_ }) | Should -BeNullOrEmpty
+    }
+
+    It 'both windows, the CLI and every file show the same version' {
+        $readme = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'README.md')), '(?m)^\*\*(\d+\.\d+\.\d+)\*\*').Groups[1].Value
+        $readme | Should -Match '^\d'
+        $files = @(Get-ChildItem $script:RepoRoot -File -Filter '*.ps1') + @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1') + @(Get-ChildItem $script:GuiRoot -Recurse -File)
+        $seen = 0
+        foreach ($f in $files) {
+            foreach ($m in [regex]::Matches([System.IO.File]::ReadAllText($f.FullName), '(?:Version: |ExchangeRetry v)(\d+\.\d+\.\d+)')) { $seen++; $m.Groups[1].Value | Should -Be $readme -Because $f.Name }
+        }
+        $seen | Should -BeGreaterThan 14
+    }
+}
+
+Describe 'Connect and Disconnect' {
+    BeforeEach { & $script:Reset @{ LastScope = 'EX2' } }
+
+    It 'Connect asks for the trimmed name and shows that it is on its way' {
+        & $script:Click 'BtnConnect'
+        $script:Started.Count | Should -Be 1
+        $script:Started[0].Request.Parameters.Server | Should -Be 'EX1'
+        & $script:Shown | Should -Be 'Connecting...|Busy|False|Visible'
+        $script:Ui.LblStatus.Text | Should -Be 'Connecting to EX1...'
+        $script:App.Ui.Shell.LblStatusTime.Text | Should -Match '^Last: \d\d:\d\d:\d\d$'
+    }
+
+    It 'an empty name only gives a message' {
+        $script:Ui.CmbServer.Text = '  '
+        & $script:Click 'BtnConnect'
+        $script:Started.Count | Should -Be 0
+        $script:Boxes | Should -Be @('Warning|Connect|Enter an Exchange server name.')
+        & $script:Shown | Should -Be 'Not connected|Idle|True|Collapsed'
+    }
+
+    It 'in the shell: <Ems> and a snap-in: <Snapin> give the shell way: <Shell>' -TestCases @(
+        @{ Ems = $true; Snapin = 'S'; Shell = $true }, @{ Ems = $true; Snapin = $null; Shell = $false }, @{ Ems = $false; Snapin = 'S'; Shell = $false }
+    ) {
+        $script:IsEMS = $Ems; $script:ExchangeSnapin = $Snapin
+        try { & $script:Click 'BtnConnect' } finally { $script:IsEMS = $false; $script:ExchangeSnapin = $null }
+        $script:Started[0].Request.Parameters.InShell | Should -Be $Shell
+        $script:Started[0].Request.Parameters.AllowMissingModule | Should -Be ([bool]$Snapin)
+    }
+
+    It 'a good answer: state, module, scope, operator log, and the reads in the order of the old window' {
+        $script:Cleared = $null; $script:Reads = 0
+        $script:App.Tabs.Add(@{ Clear = { param($t) $script:Cleared = $t; $script:Order += 'clear' }; Connected = { $script:Reads++; $script:Order += 'tabs' } })
+        & $script:Click 'BtnConnect'
+        & $script:Answer
+        & $script:Shown | Should -Be 'Connected: EX1|Ok|True|Visible'
+        $script:Ui.LblStatus.Text | Should -Be 'Connected to EX1'
+        Get-AsyncExchangeModule | Should -Be 'mod1'
+        $script:Recent | Should -Be 'EX1'
+        $script:Ui.CmbScope.Items | Should -Be @('(All Servers)', 'EX1', 'EX2')
+        $script:Ui.CmbScope.SelectedItem | Should -Be 'EX2'
+        (Get-ShellScope).Server | Should -Be @('EX2')
+        $script:Cleared | Should -Be 'No data from EX1 yet'
+        $script:Order | Should -Be @('Connect EX1', 'clear', 'log Connect EX1', 'LogPaths', 'AcceptedDomains', 'tabs')
+        $script:Boxes.Count | Should -Be 0
+    }
+
+    It 'the old window reads after Connect in the same order' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
+        $text = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$completeConnect' }, $true).Extent.Text
+        $at = foreach ($p in '& $clearServerTabs', '-Step Connected', 'Update-RecentServers', '& $showScope', "-Action 'Connect'", 'New-LogPathsRequest', 'New-AcceptedDomainsRequest', '& $refreshDashboard') { $text.IndexOf($p) }
+        $at | Should -Not -Contain -1
+        $at | Should -Be @($at | Sort-Object)
+    }
+
+    It 'an unread server list is said on the label and in Jobs, the scope keeps the reason' {
+        & $script:Click 'BtnConnect'
+        $script:Reply.TransportServers = @(); $script:Reply.TransportServersError = 'denied'
+        & $script:Answer
+        & $script:Shown | Should -Be 'Connected: EX1 (server list not read)|Warning|True|Visible'
+        $script:JobLog | Should -Contain 'WARN Transport server list not read, (All Servers) covers EX1 only: denied'
+        (Get-ShellScope).ScopeError | Should -Be 'denied'
+        (Get-ShellScope).Server | Should -Be @('EX1')
+    }
+
+    It 'a refused first Connect: Connection failed, a message, no Disconnect' {
+        & $script:Click 'BtnConnect'
+        & $script:Started[0].OnError 'no answer' $script:Started[0].State
+        & $script:Shown | Should -Be 'Connection failed|Error|True|Collapsed'
+        $script:Ui.LblStatus.Text | Should -Be 'Connection to EX1 failed: no answer'
+        $script:Boxes | Should -Be @('Error|Connection Error|Failed to connect to EX1: no answer')
+        $script:AppState.Connected | Should -BeFalse
+    }
+
+    It 'a refused second Connect keeps the first connection and its name in the field' {
+        & $script:Click 'BtnConnect'; & $script:Answer
+        $script:Ui.CmbServer.Text = 'bad'
+        & $script:Click 'BtnConnect'
+        & $script:Started[-1].OnError 'unknown' $script:Started[-1].State
+        & $script:Shown | Should -Be 'Connected: EX1 (connect to bad failed)|Warning|True|Visible'
+        $script:Ui.CmbServer.Text | Should -Be 'EX1'
+        Get-AsyncExchangeModule | Should -Be 'mod1'
+        $script:Removed.Count | Should -Be 0
+    }
+
+    It 'a Connect job that cannot start is a failed Connect, without a message box' {
+        $script:StartFails = 'no runspace'
+        & $script:Click 'BtnConnect'
+        & $script:Shown | Should -Be 'Connection failed|Error|True|Collapsed'
+        $script:Boxes.Count | Should -Be 0
+    }
+
+    It 'a window that cannot finish after the switch says so: the jobs go to the new server' {
+        $script:App.Tabs.Add(@{ Clear = { throw 'no grid' } })
+        & $script:Click 'BtnConnect'; & $script:Answer
+        & $script:Shown | Should -Be 'Connected: EX1 (setup incomplete: no grid)|Warning|True|Visible'
+        $script:AppState.Server | Should -Be 'EX1'
+    }
+
+    It 'a second Connect removes the module of the first one' {
+        foreach ($m in 'mod1', 'mod2') { & $script:Click 'BtnConnect'; $script:Reply.ModulePath = $m; & $script:Answer }
+        $script:Removed | Should -Be @('mod1')
+        Get-AsyncExchangeModule | Should -Be 'mod2'
+    }
+
+    It 'Disconnect cancels the first Connect, its late module is removed' {
+        & $script:Click 'BtnConnect'
+        & $script:Click 'BtnDisconnect'
+        & $script:Shown | Should -Be 'Disconnected|Idle|True|Collapsed'
+        Get-StaleReason -Stamp @{ Slot = 'Connect'; Number = 0; AnyConnection = $true } | Should -Be 'cancelled by Disconnect'
+        & $script:Started[0].OnStale $script:Reply $script:Started[0].State
+        $script:Removed | Should -Be @('mod1')
+        $script:AppState.Connected | Should -BeFalse
+    }
+
+    It 'Disconnect forgets the server, its module, scope, paths and domains, and empties the tabs' {
+        $script:App.Tabs.Add(@{ Clear = { param($t) $script:Cleared = $t } })
+        & $script:Click 'BtnConnect'; & $script:Answer
+        $paths = @($script:Started | Where-Object { $_.Request.Slot -eq 'LogPaths' })[0]
+        & $paths.OnComplete ([PSCustomObject]@{ ServerName = 'EX1'; SendProtocolLog = 'D:\log' }) $paths.State
+        $script:App.LogPaths['SendProtocolLog'] | Should -Be 'D:\log'
+        $script:Ui.LblStatus.Text | Should -Be 'Log paths loaded from EX1'
+        $domains = @($script:Started | Where-Object { $_.Request.Slot -eq 'AcceptedDomains' })[0]
+        & $domains.OnComplete @([PSCustomObject]@{ DomainName = 'x.test' }) $domains.State
+        $script:App.AcceptedDomains[0].DomainName | Should -Be 'x.test'
+
+        & $script:Click 'BtnDisconnect'
+        $script:App.LogPaths | Should -BeNullOrEmpty
+        $script:App.AcceptedDomains.Count | Should -Be 0
+        $script:Cleared | Should -Be 'Disconnected'
+        $script:Ui.CmbScope.Items | Should -Be @('(All Servers)')
+        $script:Ui.CmbScope.SelectedIndex | Should -Be 0
+        $script:Removed | Should -Be @('mod1')
+        Get-AsyncExchangeModule | Should -BeNullOrEmpty
+        $script:Ui.LblStatus.Text | Should -Be 'Disconnected'
+    }
+
+    It 'log paths without a server are a failure, not empty paths' {
+        & $script:Click 'BtnConnect'; & $script:Answer
+        $paths = @($script:Started | Where-Object { $_.Request.Slot -eq 'LogPaths' })[0]
+        & $paths.OnComplete ([PSCustomObject]@{ ServerName = '' }) $paths.State
+        $script:App.LogPaths | Should -BeNullOrEmpty
+        $script:Ui.LblStatus.Text | Should -Match '^Log paths: the server returned no'
+    }
+
+    It 'inside the shell the window connects as soon as it is shown, elsewhere it waits' {
+        & $script:Handlers['Window.ContentRendered']
+        $script:Started.Count | Should -Be 0
+        $script:IsEMS = $true
+        try { & $script:Handlers['Window.ContentRendered'] } finally { $script:IsEMS = $false }
+        $script:Started.Count | Should -Be 1
+    }
+}
+
+Describe 'Polling and auto-refresh' {
+    BeforeEach { & $script:Reset @{ RefreshIntervalSec = 45 } }
+
+    It 'the poller posts a tick only after the last one was worked off, and ends on Stop' {
+        $script:Posted = 0; $script:Waits = 0
+        $op = [PSCustomObject]@{ Status = 'Pending' }
+        $dispatcher = [PSCustomObject]@{ HasShutdownStarted = $false }
+        $dispatcher | Add-Member ScriptMethod BeginInvoke { param($t) $script:Posted++; $op }
+        $stop = [PSCustomObject]@{}
+        # Five waits: the first tick stays pending for two of them, then it is done
+        $stop | Add-Member ScriptMethod WaitOne { param($ms) $script:Waits++; if ($script:Waits -eq 4) { $op.Status = 'Completed' }; $script:Waits -gt 5 }
+        & ([scriptblock]::Create($script:PollerScript)) $dispatcher $null $stop 200
+        $script:Waits | Should -Be 6
+        $script:Posted | Should -Be 3
+    }
+
+    It 'a tick hands over the answer of a finished job; after closing it does nothing' {
+        $script:Got = $null
+        $wait = { $until = (Get-Date).AddSeconds(30); while (-not $script:AsyncJobs[-1].AsyncResult.IsCompleted -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 } }
+        $null = Start-AsyncJob -Name 'a' -ScriptBlock { 'one' } -OnComplete { param($r) $script:Got = "$r" }
+        & $wait
+        Invoke-ShellTick
+        $script:Got | Should -Be 'one'
+        $null = Start-AsyncJob -Name 'b' -ScriptBlock { 'two' } -OnComplete { param($r) $script:Got = "$r" }
+        & $wait
+        $script:App.Closing = $true
+        Invoke-ShellTick
+        $script:Got | Should -Be 'one'
+    }
+
+    It 'a failed poll is reported once and the next tick runs' {
+        Mock Update-AsyncJobs { throw 'boom' }
+        Invoke-ShellTick; Invoke-ShellTick
+        @($script:JobLog | Where-Object { $_ -match 'job polling: boom' }).Count | Should -Be 1
+    }
+
+    It 'auto-refresh: a whole interval after the box is ticked, only connected, not while an answer is awaited' {
+        $script:Autos = 0
+        $script:App.Tabs.Add(@{ Auto = { $script:Autos++ } })
+        $due = { $script:App.NextRefresh = (Get-Date).AddSeconds(-1) }
+        Set-AppConnected -Server 'EX1'
+
+        Invoke-ShellTick
+        $script:Autos | Should -Be 0 -Because 'the box is not ticked'
+
+        & $script:Handlers['ChkAuto.Checked']
+        $script:Ui.LblStatus.Text | Should -Be 'Auto-refresh enabled'
+        ($script:App.NextRefresh - (Get-Date)).TotalSeconds | Should -BeGreaterThan 40
+        Invoke-ShellTick
+        $script:Autos | Should -Be 0 -Because 'the interval is not over'
+
+        & $due; Invoke-ShellTick; Invoke-ShellTick
+        $script:Autos | Should -Be 1
+
+        Mock Get-AwaitedJobCount { 1 }
+        & $due; Invoke-ShellTick
+        $script:Autos | Should -Be 1 -Because 'an answer is awaited'
+        Mock Get-AwaitedJobCount { 0 }
+
+        Set-AppDisconnected
+        & $due; Invoke-ShellTick
+        $script:Autos | Should -Be 1 -Because 'there is no connection'
+
+        Set-AppConnected -Server 'EX1'
+        & $script:Handlers['ChkAuto.Unchecked']
+        $script:Ui.LblStatus.Text | Should -Be 'Auto-refresh disabled'
+        $script:App.NextRefresh | Should -Be ([datetime]::MaxValue)
+    }
+
+    It 'a tab that fails to refresh does not stop the next ticks' {
+        $script:App.Tabs.Add(@{ Auto = { throw 'bad tab' } })
+        Set-AppConnected -Server 'EX1'
+        $script:App.NextRefresh = (Get-Date).AddSeconds(-1)
+        { Invoke-ShellTick } | Should -Not -Throw
+        $script:JobLog | Should -Contain 'ERROR auto-refresh: bad tab'
+        $script:App.NextRefresh | Should -BeGreaterThan (Get-Date)
+    }
+
+    It 'an interval of <Value> in the settings means 30 s' -TestCases @(@{ Value = 0 }, @{ Value = -5 }, @{ Value = 'x' }, @{ Value = $null }) {
+        Initialize-Shell -Settings @{ RefreshIntervalSec = $Value }
+        $script:App.RefreshInterval.TotalSeconds | Should -Be 30
+    }
+}
+
+Describe 'Status line, Jobs and keys' {
+    BeforeEach { & $script:Reset }
+
+    It 'the job runner writes to the panel and to the counter, Clear empties the panel' {
+        Connect-ShellJobs
+        try {
+            & $script:AsyncWriteLog 'a line'
+            & $script:AsyncShowRunning 2
+            $script:Ui.TxtJobs.Text | Should -Be "a line`r`n"
+            $script:Ui.LblRunning.Text | Should -Be 'Running: 2 job(s)'
+            & $script:AsyncShowRunning 0
+            $script:Ui.LblRunning.Text | Should -Be ''
+            & $script:Click 'BtnJobsClear'
+            $script:Ui.TxtJobs.Text | Should -Be ''
+        } finally { Set-AsyncUi }
+    }
+
+    It 'without a tab F5 and Ctrl+E say so, as the old window does' {
+        & $script:Press 'F5' | Should -BeTrue
+        $script:Ui.LblStatus.Text | Should -Be 'F5: No refresh action for this tab'
+        & $script:Press 'E' 'Control' | Should -BeTrue
+        $script:Ui.LblStatus.Text | Should -Be 'Ctrl+E: No export for this tab'
+        $old = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+        $old | Should -Match "'F5: No refresh action for this tab'"
+        $old | Should -Match "'Ctrl\+E: No export for this tab'"
+    }
+
+    It '<Key> with <Modifiers> runs <Action> of the open tab only' -TestCases @(
+        @{ Key = 'F5'; Modifiers = 'None'; Action = 'Refresh'; Used = $true }
+        @{ Key = 'E'; Modifiers = 'Control'; Action = 'Export'; Used = $true }
+        @{ Key = 'F'; Modifiers = 'Control'; Action = 'Find'; Used = $true }
+        # The key goes on: it also closes an open drop-down list
+        @{ Key = 'Escape'; Modifiers = 'None'; Action = 'Reset'; Used = $false }
+        @{ Key = 'E'; Modifiers = 'None'; Action = ''; Used = $false }
+        @{ Key = 'E'; Modifiers = 'Alt, Control'; Action = ''; Used = $false }
+        @{ Key = 'A'; Modifiers = 'Control'; Action = ''; Used = $false }
+    ) {
+        $script:Ran = @()
+        foreach ($t in 'one', 'two') {
+            $script:App.Tabs.Add(@{})
+            foreach ($a in 'Refresh', 'Export', 'Find', 'Reset') { $script:App.Tabs[-1][$a] = [scriptblock]::Create("`$script:Ran += '$t $a'") }
+        }
+        $script:Ui.Tabs.SelectedIndex = 1
+        & $script:Press $Key $Modifiers | Should -Be $Used
+        $script:Ran | Should -Be @(if ($Action) { "two $Action" })
+    }
+
+    It 'a tab replaces the note about missing tabs' {
+        Mock New-Object { [PSCustomObject]@{ Header = ''; Content = $null } } -ParameterFilter { $TypeName -eq 'System.Windows.Controls.TabItem' }
+        Add-ShellTab -Title 'T' -Root 'page' -Actions @{ Refresh = {} }
+        $script:Ui.Tabs.Items[0].Header | Should -Be 'T'
+        $script:Ui.Tabs.Items[0].Content | Should -Be 'page'
+        "$($script:Ui.Tabs.Visibility) $($script:Ui.LblNoTabs.Visibility) $($script:Ui.Tabs.SelectedIndex) $($script:App.Tabs.Count)" | Should -Be 'Visible Collapsed 0 1'
+    }
+}
+
+Describe 'Message box' {
+    It 'is posted, never opened by the caller, and not after closing' {
+        . (Join-Path $script:GuiRoot 'Dialogs.ps1')
+        & $script:NewShell
+        $script:PostedBox = $null
+        $dispatcher = [PSCustomObject]@{}
+        $dispatcher | Add-Member ScriptMethod BeginInvoke { param($code, $arguments) $script:PostedBox = @{ Code = $code; Arguments = $arguments } }
+        $script:App.Window | Add-Member NoteProperty Dispatcher $dispatcher
+        Show-Message -Text 'text' -Title 'title' -Icon Error
+        $script:PostedBox.Code | Should -BeOfType ([System.Action[object]])
+        $sent = @($script:PostedBox.Arguments)[0]
+        "$($sent.Text) $($sent.Title) $($sent.Icon)" | Should -Be 'text title Error'
+        # [System.Windows.MessageBox] does not exist on the Mac: running it would throw
+        $script:App.Closing = $true
+        { $script:PostedBox.Code.Invoke($sent) } | Should -Not -Throw
+    }
+}
+
+Describe 'Closing' {
+    BeforeAll {
+        # The settings of whoever runs the tests stay as they are
+        $script:KeepAppData = $script:AppDataPath
+        $script:AppDataPath = Join-Path $TestDrive 'close'
+    }
+    AfterAll { $script:AppDataPath = $script:KeepAppData }
+    BeforeEach { & $script:Reset }
+
+    It 'polling ends before the jobs are stopped; a running action is noted, its module removed' {
+        Set-AppConnected -Server 'EX1' -TransportServers 'EX1'
+        Set-AsyncExchangeModule -Path 'mod1'
+        Set-ShellScope -LastScope 'EX1'
+        $null = & $script:RealStartRequest -Request @{ Name = 'RetryQueue'; ScriptBlock = { Start-Sleep 60 }; Parameters = @{} } -Stamp (New-RequestStamp) -State @{ Action = 'RetryQueue'; Identity = 'EX1\3' }
+        $job = $script:AsyncJobs[-1]
+        Mock Stop-ShellPoller { $script:JobRanAtStop = [bool]$job.Runspace -and "$($job.Runspace.RunspaceStateInfo.State)" -eq 'Opened' }
+        & $script:Handlers['Window.Closing']
+        $script:App.Closing | Should -BeTrue
+        $script:JobRanAtStop | Should -BeTrue
+        "$($job.Runspace.RunspaceStateInfo.State)" | Should -Be 'Closed'
+        $script:OpLog.Count | Should -Be 1
+        $script:OpLog[0] | Should -Match '^RetryQueue\|EX1\\3\|UNKNOWN'
+        $script:Removed | Should -Be @('mod1')
+        (Get-AppSettings).LastScope | Should -Be 'EX1'
+        # The end of Show-ShellWindow calls it again
+        Close-Shell
+        $script:OpLog.Count | Should -Be 1
+    }
+}
+
+Describe 'Size and position' {
+    BeforeAll {
+        $script:Place = { param($Saved, $W = 1920, $H = 1040) Get-WindowPlacement -Saved $Saved -Work @{ Width = $W; Height = $H } -Screen @{ Left = 0; Top = 0; Width = $W; Height = $H + 40 } }
+        $script:Size = { param($p) "$($p.Width)x$($p.Height) min $($p.MinWidth)x$($p.MinHeight) max $($p.Maximized) at $($p.Left),$($p.Top)" }
+        $script:KeepAppData = $script:AppDataPath
+    }
+    AfterAll { $script:AppDataPath = $script:KeepAppData }
+
+    It 'first start on a work area of <W>x<H>: <Want>' -TestCases @(
+        @{ W = 1920; H = 1040; Want = '1680x1000 min 1280x720 max False at ,' }
+        @{ W = 1600; H = 860; Want = '1600x860 min 1280x720 max True at ,' }
+        # 1280x720 with a task bar, and 150% on Full HD
+        @{ W = 1280; H = 680; Want = '1280x680 min 1280x680 max True at ,' }
+        @{ W = 1024; H = 728; Want = '1024x728 min 1024x720 max True at ,' }
+    ) {
+        & $script:Size (& $script:Place $null $W $H) | Should -Be $Want
+    }
+
+    It 'saved <Saved>: <Want>' -TestCases @(
+        @{ Saved = @{ Width = 1400.5; Height = 800; Left = 30; Top = 40; Maximized = $false }; Want = '1400.5x800 min 1280x720 max False at 30,40' }
+        @{ Saved = @{ Width = 1400; Height = 800; Left = 30; Top = 40; Maximized = $true }; Want = '1400x800 min 1280x720 max True at 30,40' }
+        @{ Saved = @{ Width = 1400; Height = 800; Left = 2500; Top = 40 }; Want = '1400x800 min 1280x720 max False at ,' }
+        @{ Saved = @{ Width = 1400; Height = 800; Left = 30; Top = -900 }; Want = '1400x800 min 1280x720 max False at ,' }
+        @{ Saved = @{ Width = 900; Height = 300; Left = 30; Top = 40 }; Want = '1280x720 min 1280x720 max False at 30,40' }
+        @{ Saved = @{ Width = 'x'; Height = $null; Left = 'y'; Top = 40 }; Want = '1680x1000 min 1280x720 max False at ,' }
+        @{ Saved = 'spoiled'; Want = '1680x1000 min 1280x720 max False at ,' }
+    ) {
+        & $script:Size (& $script:Place $Saved) | Should -Be $Want
+    }
+
+    It 'a position on a monitor left of the main one is kept' {
+        $p = Get-WindowPlacement -Saved @{ Width = 1400; Height = 800; Left = -1900; Top = 40 } -Work @{ Width = 1920; Height = 1040 } -Screen @{ Left = -1920; Top = 0; Width = 3840; Height = 1080 }
+        $p.Left | Should -Be -1900
+    }
+
+    It 'the window gets the values, in the middle without a position' {
+        & $script:Reset
+        Set-ShellPlacement -Placement (& $script:Place $null 1600 860)
+        "$($script:App.Window.Width) $($script:App.Window.MinHeight) $($script:App.Window.WindowStartupLocation) $($script:App.Window.WindowState)" | Should -Be '1600 720 CenterScreen Maximized'
+        & $script:Reset
+        Set-ShellPlacement -Placement (& $script:Place @{ Width = 1400; Height = 800; Left = 30; Top = 40 })
+        "$($script:App.Window.Left) $($script:App.Window.Top) $($script:App.Window.WindowStartupLocation) $($script:App.Window.WindowState)" | Should -Be '30 40 Manual Normal'
+    }
+
+    It 'the next start gets what was saved; of a maximized window its normal size' {
+        $script:AppDataPath = Join-Path $TestDrive 'size'
+        & $script:Reset
+        Save-ShellSettings
+        & $script:Size (& $script:Place (Get-AppSettings).WpfWindow) | Should -Be '1500x900 min 1280x720 max False at 10.5,20'
+        $script:App.Window.WindowState = 'Maximized'
+        $script:App.Window.RestoreBounds = [PSCustomObject]@{ Left = 5; Top = 6; Width = 1300; Height = 750 }
+        Save-ShellSettings
+        & $script:Size (& $script:Place (Get-AppSettings).WpfWindow) | Should -Be '1300x750 min 1280x720 max True at 5,6'
+        # RestoreBounds of a window that was never shown
+        $script:App.Window.RestoreBounds = [PSCustomObject]@{ Left = [double]::PositiveInfinity; Top = [double]::PositiveInfinity; Width = [double]::NegativeInfinity; Height = [double]::NegativeInfinity }
+        Save-ShellSettings
+        (Get-AppSettings).WpfWindow.Width | Should -Be 1300
+    }
+
+    It 'the two windows leave the size of each other alone; server and scope are shared' {
+        $script:AppDataPath = Join-Path $TestDrive 'both'
+        & $script:Reset
+        # What the old window does when it closes
+        $old = Get-AppSettings
+        $old.WindowWidth = 1111; $old.WindowHeight = 777; $old.LastScope = 'EX9'
+        Save-AppSettings -Settings $old
+
+        $script:Ui.CmbServer.Text = 'EX1'
+        Save-ShellSettings
+        $s = Get-AppSettings
+        "$($s.WindowWidth)x$($s.WindowHeight) $($s.LastServer) $($s.LastScope)" | Should -Be '1111x777 EX1 EX9' -Because 'disconnected, the scope stays'
+
+        $old = Get-AppSettings
+        $old.WindowWidth = 1212
+        Save-AppSettings -Settings $old
+        (Get-AppSettings).WpfWindow.Width | Should -Be 1500
+    }
+}
+
+Describe 'The real window' -Skip:(-not $script:OnWindows) {
+    BeforeAll {
+        Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+        $script:KeepAppData = $script:AppDataPath
+        $script:AppDataPath = Join-Path $TestDrive 'real'
+    }
+    AfterAll { $script:AppDataPath = $script:KeepAppData }
+
+    It 'every XAML file loads' {
+        foreach ($f in $script:XamlFiles) { Import-Xaml -Path $f.FullName | Should -Not -BeNullOrEmpty -Because $f.Name }
+    }
+
+    It 'an error names the file and the line' {
+        $bad = Join-Path $TestDrive 'bad.xaml'
+        Set-Content -Path $bad -Encoding ASCII -Value "<Grid xmlns=`"http://schemas.microsoft.com/winfx/2006/xaml/presentation`">`r`n  <Button Nonsense=`"1`"/>`r`n</Grid>"
+        { Import-Xaml -Path $bad } | Should -Throw '*bad.xaml, line 2:*Nonsense*'
+    }
+
+    It 'opens with 11 pt, shows the answer of a job, answers a click and closes' {
+        # The functions of the window, not the stand-ins from above
+        & $script:Reset
+        Initialize-Shell -Settings @{ LastServer = 'EX1'; RecentServers = @('EX1', 'EX2') }
+        New-ShellWindow -XamlRoot (Join-Path $script:GuiRoot 'xaml')
+        $ui = $script:App.Ui.Shell
+        $ui.CmbServer.Text | Should -Be 'EX1'
+        $ui.CmbServer.Items.Count | Should -Be 2
+        $ui.CmbScope.SelectedIndex | Should -Be 0
+
+        $grid = New-Object System.Windows.Controls.DataGrid
+        $grid.SetResourceReference([System.Windows.FrameworkElement]::StyleProperty, 'Table')
+        Add-ShellTab -Title 'Sample' -Root $grid -Actions @{}
+        $script:Seen = @{}
+        $script:SampleGrid = $grid
+        $script:App.Window.Add_ContentRendered({
+            $null = Start-AsyncJob -Name 'sample' -ScriptBlock { 'answer' } -OnComplete {
+                param($r)
+                $u = $script:App.Ui.Shell
+                $script:Seen.Answer = "$r"
+                $script:Seen.Font = [math]::Round($script:App.Window.FontSize * 0.75, 2)
+                $script:Seen.TableFont = [math]::Round($script:SampleGrid.FontSize * 0.75, 2)
+                $script:Seen.Row = $script:SampleGrid.RowHeight
+                Show-ShellConnection -View (Get-ConnectionView -Step Failed -Server 'bad' -Reason 'r')
+                $script:Seen.Color = "$($u.LblConn.Foreground.Color)"
+                $u.BtnDisconnect.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+                $script:Seen.Label = $u.LblConn.Text
+                $script:App.Window.Close()
+            }
+        })
+        # A window that never answers must not hold up the test run
+        $guard = New-Object System.Windows.Threading.DispatcherTimer
+        $guard.Interval = [timespan]::FromSeconds(60)
+        $guard.Add_Tick({ $script:App.Window.Close() })
+        $guard.Start()
+        try { Show-ShellWindow } finally { $guard.Stop() }
+        $script:Seen.Answer | Should -Be 'answer'
+        $script:Seen.Font | Should -Be 11
+        $script:Seen.TableFont | Should -Be 10.5
+        $script:Seen.Row | Should -Be 28
+        $script:Seen.Color | Should -Be '#FFC00000'
+        $script:Seen.Label | Should -Be 'Disconnected'
+        $script:App.Poller | Should -BeNullOrEmpty
+        (Get-AppSettings).WpfWindow.Width | Should -BeGreaterThan 0
+    }
+}

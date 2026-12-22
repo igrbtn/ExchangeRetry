@@ -10,7 +10,7 @@
     shown (B2). An action takes a stamp when the operator clicks, so it cannot
     reach a server connected while its confirmation was open.
 .NOTES
-    Version: 0.7.12
+    Version: 0.8.0
 #>
 
 $script:AppState = $null
