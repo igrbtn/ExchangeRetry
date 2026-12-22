@@ -234,6 +234,7 @@ ExchangeRetry/
 |   +-- MailFlow.Tests.ps1      # Delivery figures on lab events, reports, queue actions
 |   +-- Review077.Tests.ps1     # 0.7.7 review findings: statistics, alerts, CLI
 |   +-- Partial078.Tests.ps1    # 0.7.8 partial delivery, rate over recipients
+|   +-- Review079.Tests.ps1     # 0.7.9 review findings: forwards, partial reads, CLI session
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -258,6 +259,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.7.9** - Findings of the 0.7.7 and 0.7.8 review (T-33). Statistics fold the tracking events once instead of five times. Delivery figures: a mailbox that forwards (REDIRECT) or a group is replaced by the addresses the mail went to, in any order of the events; the DROP that Exchange logs for it ("250 ... Expanded / Forwarded") is no failure; POISONMESSAGE is Failed; an NDR received by a second server is not a message. A server that did not answer is named in the Dashboard, its alerts, the Queues tab and the Queues report instead of looking healthy. CLI session: closed also on Ctrl+C while connecting, commands of the same name in the console are kept, only the needed cmdlets are loaded; the server must be a plain host name. Message Tracking: the Recipient field works, a reached limit is shown (GUI and CLI). Protocol logging toggle reads the state first, lists the connectors, and is written to the operator log. Failed reads of errors, rules, certificates and statistics are shown as unavailable instead of as empty data. Auto-refresh keeps the selected queue. Single connectors are counted, hop delays over a minute are highlighted, the queue filter looks at values only.
 
 **0.7.8** - Partial delivery (owner decision A, T-32). A message with some recipients delivered and the others failed is Partial instead of Failed; Pending while a recipient has no outcome. The delivery rate is over recipients (1 failure of 10 = 90%) in the Dashboard, Summary report, Statistics, CLI and the 95% alert, and its text says "of recipients". Summary report, Dashboard, CLI and the Statistics status bar show Partial and recipient counts; By Sender and By Hour have a Partial column.
 

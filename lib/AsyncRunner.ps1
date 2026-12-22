@@ -337,7 +337,7 @@ function Update-AsyncProgress {
     .SYNOPSIS
         Update the progress bar based on running jobs count.
     #>
-    $running = ($script:AsyncJobs | Where-Object { $_.Status -eq 'Running' }).Count
+    $running = Get-RunningJobCount
     if ($script:ProgressBar) {
         if ($running -gt 0) {
             $script:ProgressBar.Style = 'Marquee'
@@ -360,7 +360,8 @@ function Update-AsyncProgress {
 }
 
 function Get-RunningJobCount {
-    return ($script:AsyncJobs | Where-Object { $_.Status -eq 'Running' }).Count
+    # @(): a job is a hashtable, .Count of a single one is its number of keys (B8)
+    return @($script:AsyncJobs | Where-Object { $_.Status -eq 'Running' }).Count
 }
 
 function Clear-CompletedJobs {
@@ -368,7 +369,7 @@ function Clear-CompletedJobs {
     .SYNOPSIS
         Remove completed/failed jobs from the tracker (keep last 50).
     #>
-    $completed = $script:AsyncJobs | Where-Object { $_.Status -ne 'Running' }
+    $completed = @($script:AsyncJobs | Where-Object { $_.Status -ne 'Running' })
     if ($completed.Count -gt 50) {
         $toRemove = $completed | Select-Object -First ($completed.Count - 50)
         foreach ($j in $toRemove) { $script:AsyncJobs.Remove($j) }
