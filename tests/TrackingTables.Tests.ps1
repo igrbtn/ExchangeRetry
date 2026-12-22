@@ -38,6 +38,16 @@ Describe 'Table of tracking events' {
         $next[1..7] | Should -Be $keys
     }
 
+    It 'events of one second that differ in <Column> have keys that differ in more than their number' -TestCases @(
+        'EventId', 'Source', 'ServerHostname', 'InternalMessageId', 'MessageId', 'ConnectorId', 'Recipients', 'RecipientStatus' | ForEach-Object { @{ Column = $_ } }
+    ) {
+        $a = & $script:NewEvent
+        $b = & $script:NewEvent
+        $b.$Column = '8'
+        # Alone, neither gets a number: equal keys here would swap when the order changes
+        (ConvertTo-TrackingTable @($a)).Rows[0].RowKey | Should -Not -Be (ConvertTo-TrackingTable @($b)).Rows[0].RowKey
+    }
+
     It 'takes events without a status, as a cross-server trace brings them' {
         $t = ConvertTo-TrackingTable @(& $script:NewEvent | Select-Object Timestamp, EventId, MessageId)
         $t.Columns.Contains('RecipientStatus') | Should -BeFalse
@@ -58,6 +68,22 @@ Describe 'Requests with a table' {
         $read = & $r.ScriptBlock @p
         "$(@($read.Events).Count) $($read.Table.Rows.Count) $($read.Errors) $($read.LimitedServers) $($read.ResultSize)" | Should -Be '2 2 EX2: down EX1 1000'
         Should -Invoke Get-MessageTrackingRead -ParameterFilter { $Sender -eq 's@x' } -Times 1 -Exactly
+    }
+
+    It 'RowIndex of the table is the place of the event in the answer' {
+        Mock Get-MessageTrackingRead { [PSCustomObject]@{ Events = @(foreach ($n in 3, 1, 2) { & $script:NewEvent -MessageId "<$n>" -Second $n }); Errors = @(); LimitedServers = @(); ResultSize = 1000 } }
+        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22' -WithTable
+        $p = $r.Parameters
+        $read = & $r.ScriptBlock @p
+        $read.Table.Rows.Count | Should -Be 3
+        foreach ($row in $read.Table.Rows) { $read.Events[$row.RowIndex].MessageId | Should -Be $row.MessageId }
+    }
+
+    It 'a search that fails fails the job' {
+        Mock Get-MessageTrackingRead { throw 'service stopped' }
+        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22' -WithTable
+        $p = $r.Parameters
+        { & $r.ScriptBlock @p } | Should -Throw '*service stopped*'
     }
 
     It 'a trace brings all rows, and a table without the servers that did not answer' {
@@ -111,7 +137,7 @@ Describe 'Period of a search' {
 
     It 'the search for one message starts well before it' {
         Get-MessageSearchStart -Time ([datetime]'2026-12-22T09:00:00') | Should -Be ([datetime]'2026-12-19T09:00:00')
-        foreach ($none in $null, '', [System.DBNull]::Value) { Get-MessageSearchStart -Time $none -Now '2026-12-31' | Should -Be ([datetime]'2026-12-01') }
+        foreach ($none in $null, '', [System.DBNull]::Value, [datetime]::MinValue) { Get-MessageSearchStart -Time $none -Now '2026-12-31' | Should -Be ([datetime]'2026-12-01') }
     }
 
     It 'the answer says which search it belongs to' {
@@ -176,6 +202,7 @@ Describe 'Trace and export' {
 
     It 'the list of events begins with all of them' {
         (Get-TrackingEventName)[0] | Should -Be 'All'
-        @(Get-TrackingEventName).Count | Should -Be 13
+        # The names of Exchange: a wrong one finds nothing and says nothing
+        (Get-TrackingEventName) -join ' ' | Should -Be 'All RECEIVE SEND DELIVER SUBMIT FAIL DSN DEFER EXPAND REDIRECT RESOLVE TRANSFER POISONMESSAGE'
     }
 }

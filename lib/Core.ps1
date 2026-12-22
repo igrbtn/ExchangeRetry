@@ -1360,7 +1360,8 @@ function Get-MessageSearchStart {
     [CmdletBinding()]
     param($Time, [datetime]$Now = (Get-Date))
     $at = $Time -as [datetime]
-    if ($at) { $at.AddDays(-3) } else { $Now.AddDays(-30) }
+    # An empty .NET date is year 1, there is nothing before it
+    if ($at -and $at.Year -gt 2000) { $at.AddDays(-3) } else { $Now.AddDays(-30) }
 }
 
 function Get-TrackingEndView {
