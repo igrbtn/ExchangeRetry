@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.2 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.8.3 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.8.2
+    Version: 0.8.3
 #>
 
 #Requires -Version 5.1
@@ -320,7 +320,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.8.2 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.8.3 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)

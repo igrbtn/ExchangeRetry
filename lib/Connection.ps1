@@ -8,7 +8,7 @@
     colours. Callbacks run after the function that started the job has returned, so
     everything they need travels in the state of the job.
 .NOTES
-    Version: 0.8.2
+    Version: 0.8.3
 #>
 
 function Get-ConnectionView {
