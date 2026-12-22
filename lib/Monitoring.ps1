@@ -363,6 +363,18 @@ function Clear-OperatorLog {
 
 #region Alert Thresholds
 
+function Get-AlertThreshold {
+    # Limits of the alerts from the settings, for everything that judges by them
+    [CmdletBinding()]
+    param()
+
+    $thresholds = (Get-AppSettings).AlertThresholds
+    @{
+        MaxQueueDepth   = if ($thresholds.MaxQueueDepth)   { $thresholds.MaxQueueDepth }   else { 100 }
+        MinDeliveryRate = if ($thresholds.MinDeliveryRate) { $thresholds.MinDeliveryRate } else { 95 }
+    }
+}
+
 function Test-TransportAlerts {
     <#
     .SYNOPSIS
@@ -387,10 +399,9 @@ function Test-TransportAlerts {
     $alerts = [System.Collections.ArrayList]::new()
 
     try {
-        $settings = Get-AppSettings
-        $thresholds = $settings.AlertThresholds
-        $maxQueueDepth  = if ($thresholds.MaxQueueDepth)   { $thresholds.MaxQueueDepth }   else { 100 }
-        $minDeliveryRate = if ($thresholds.MinDeliveryRate) { $thresholds.MinDeliveryRate } else { 95 }
+        $limits = Get-AlertThreshold
+        $maxQueueDepth = $limits.MaxQueueDepth
+        $minDeliveryRate = $limits.MinDeliveryRate
 
         if ($QueueError) {
             [void]$alerts.Add(@{
