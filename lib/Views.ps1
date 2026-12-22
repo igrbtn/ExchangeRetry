@@ -1,0 +1,575 @@
+<#
+.SYNOPSIS
+    Views: data -> texts, table rows and level names for a window.
+.DESCRIPTION
+    No controls and no Exchange calls here: every function takes data and returns
+    text, rows or a level (Error, Warning, Notice, Ok or empty). The window
+    chooses the color of a level. Loaded by the GUI and by every job runspace.
+.NOTES
+    Version: 0.7.11
+#>
+
+# --- Row levels --------------------------------------------------------------
+
+function Get-RowLevel {
+    <#
+    .SYNOPSIS
+        Level of a table row by the value of its status column: Error, Warning,
+        Notice, Ok, or empty when the row has no highlight.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Queue', 'Message', 'Event', 'Certificate', 'Hop')][string]$Kind,
+        $Value
+    )
+
+    $text = "$Value"
+    switch ($Kind) {
+        'Queue' {
+            if ($text -match 'Retry') { 'Error' }
+            elseif ($text -match 'Suspended') { 'Warning' }
+            elseif ($text -match 'Active|Ready') { 'Ok' }
+            else { '' }
+        }
+        'Message' { if ($text -match 'Retry|Suspended') { 'Error' } else { '' } }
+        'Event' {
+            if ($text -match 'FAIL|POISONMESSAGE') { 'Error' }
+            elseif ($text -match 'DEFER') { 'Warning' }
+            elseif ($text -match 'DSN') { 'Notice' }
+            elseif ($text -eq 'DELIVER') { 'Ok' }
+            else { '' }
+        }
+        'Certificate' {
+            switch ($text) { 'Expired' { 'Error' } 'Expiring' { 'Warning' } 'Valid' { 'Ok' } default { '' } }
+        }
+        'Hop' {
+            switch (Get-HopDelayLevel -Delay $Value) { 'High' { 'Error' } 'Medium' { 'Warning' } default { 'Ok' } }
+        }
+    }
+}
+
+# --- Failed reads ------------------------------------------------------------
+
+function Get-ReadFailureView {
+    <#
+    .SYNOPSIS
+        What a tab shows instead of its data when the read or its display failed:
+        Short for a counter, Text with the reason.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Label, [string]$Reason, [datetime]$At = (Get-Date))
+
+    $short = "$Label at $($At.ToString('HH:mm:ss'))"
+    [PSCustomObject]@{ Short = $short; Text = "${short}: $Reason"; Level = 'Error' }
+}
+
+# --- Dashboard ---------------------------------------------------------------
+
+function Get-AlertsView {
+    <#
+    .SYNOPSIS
+        Alert panel content: label, level of the worst alert, text of all alerts.
+    #>
+    [CmdletBinding()]
+    param([array]$Alerts = @())
+
+    $levels = @($Alerts | ForEach-Object { $_.Level })
+    $view = if ($levels -contains 'Critical') { @{ Label = 'ALERTS: CRITICAL'; Level = 'Error' } }
+        elseif ($levels -contains 'Warning') { @{ Label = 'ALERTS: Warning'; Level = 'Warning' } }
+        else { @{ Label = 'ALERTS: All clear'; Level = 'Ok' } }
+    [PSCustomObject]@{
+        Label = $view.Label
+        Level = $view.Level
+        Text  = Format-AlertText -Alerts $Alerts
+    }
+}
+
+# --- Queues ------------------------------------------------------------------
+
+function Get-QueueStateView {
+    <#
+    .SYNOPSIS
+        Label and status text of a queue read: complete, or with the servers that
+        were not read (R3).
+    #>
+    [CmdletBinding()]
+    param(
+        [array]$Errors = @(),
+        # Rows shown, after the filter
+        [int]$Count,
+        [datetime]$At = (Get-Date)
+    )
+
+    $asOf = $At.ToString('HH:mm:ss')
+    $missing = @($Errors | Where-Object { $_ }) -join '; '
+    if ($missing) {
+        return [PSCustomObject]@{
+            Text   = "INCOMPLETE at $asOf, servers not read: $missing"
+            Level  = 'Error'
+            Status = "Queues: $Count loaded, INCOMPLETE, servers not read: $missing"
+        }
+    }
+    [PSCustomObject]@{ Text = "As of $asOf"; Level = ''; Status = "Queues: $Count loaded" }
+}
+
+function Get-QueuesUnavailableView {
+    <#
+    .SYNOPSIS
+        Label of the Queues tab when the read failed (N7).
+    .PARAMETER LastRead
+        Time of the last good read, or nothing when there was none.
+    #>
+    [CmdletBinding()]
+    param([string]$Reason, $LastRead, [datetime]$At = (Get-Date))
+
+    $last = if ($LastRead) { "last good read $(([datetime]$LastRead).ToString('HH:mm:ss'))" } else { 'no good read yet' }
+    [PSCustomObject]@{
+        Text   = "QUEUES UNAVAILABLE at $($At.ToString('HH:mm:ss')) ($last): $Reason"
+        Level  = 'Error'
+        Status = "Queue error: $Reason"
+    }
+}
+
+function Get-QueueActionView {
+    <#
+    .SYNOPSIS
+        Outcome of Retry / Suspend / Resume Queue: Done, Skipped (nothing was
+        changed on the server, N2) or Failed, with the operator log details and
+        the status text. Label is set only for a skipped action.
+    #>
+    [CmdletBinding()]
+    param([string]$Action, [string]$Identity, $Result)
+
+    $res = @($Result) | Select-Object -First 1
+    if (-not $res) { $res = [PSCustomObject]@{ Success = $false; Skipped = $false; Error = 'no result returned' } }
+    if ($res.Success) {
+        [PSCustomObject]@{ Outcome = 'Done'; LogDetails = 'OK'; Label = ''; Status = "$Action '$Identity': done" }
+    } elseif ($res.Skipped) {
+        [PSCustomObject]@{
+            Outcome    = 'Skipped'
+            LogDetails = "SKIPPED: $($res.Error)"
+            Label      = "$Action not done: $($res.Error)"
+            Status     = "$Action '$Identity' not done: $($res.Error)"
+        }
+    } else {
+        [PSCustomObject]@{ Outcome = 'Failed'; LogDetails = "FAILED: $($res.Error)"; Label = ''; Status = "$Action '$Identity' failed: $($res.Error)" }
+    }
+}
+
+function Get-MessageActionView {
+    <#
+    .SYNOPSIS
+        Outcome of an action over queue messages: one operator log entry (Target,
+        Details) per message and one status text.
+    #>
+    [CmdletBinding()]
+    param([string]$Action, [array]$Results = @())
+
+    $failed = @($Results | Where-Object { -not $_.Success })
+    $ok = $Results.Count - $failed.Count
+    [PSCustomObject]@{
+        LogEntries = @(foreach ($item in $Results) {
+            [PSCustomObject]@{
+                Target  = "$($item.Identity)"
+                Details = if ($item.Success) { 'OK' } else { "FAILED: $($item.Error)" }
+            }
+        })
+        Status     = if ($failed.Count -gt 0) { "${Action}: $ok ok, $($failed.Count) failed - $($failed[0].Error)" }
+            else { "${Action}: $ok message(s) processed" }
+    }
+}
+
+# --- Message Tracking --------------------------------------------------------
+
+function Get-TrackingResultView {
+    <#
+    .SYNOPSIS
+        Counter of a tracking search with what is missing from it: servers that
+        were not read, servers that reached the result limit (R10).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Read)
+
+    $text = "$(@($Read.Events).Count) results"
+    $level = ''
+    if (@($Read.Errors).Count -gt 0) { $text += " | INCOMPLETE, servers not read: $(@($Read.Errors) -join '; ')"; $level = 'Error' }
+    $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
+    if ($note) { $text += " | $note"; $level = 'Error' }
+    [PSCustomObject]@{ Text = $text; Level = $level }
+}
+
+function Format-MessagePath {
+    <#
+    .SYNOPSIS
+        Path of one message, step by step, from the events of a tracking search.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$MessageId, [array]$Events = @())
+
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine("Message Path for: $MessageId")
+    [void]$sb.AppendLine('=' * 70)
+    $step = 1
+    foreach ($entry in @($Events | Where-Object { $_.MessageId -eq $MessageId } | Sort-Object Timestamp)) {
+        [void]$sb.AppendLine("Step $step`: [$($entry.EventId)] $($entry.Timestamp)")
+        [void]$sb.AppendLine("  Server: $($entry.ServerHostname)  Source: $($entry.Source)")
+        [void]$sb.AppendLine("  Sender: $($entry.Sender)  Recipients: $($entry.Recipients)")
+        if ($entry.PSObject.Properties['ConnectorId'] -and $entry.ConnectorId) {
+            [void]$sb.AppendLine("  Connector: $($entry.ConnectorId)")
+        }
+        [void]$sb.AppendLine('')
+        $step++
+    }
+    $sb.ToString()
+}
+
+function Get-CrossTraceView {
+    <#
+    .SYNOPSIS
+        Result of Trace-CrossServerMessage: the events, and the servers that did
+        not answer by name with the reason.
+    #>
+    [CmdletBinding()]
+    param([array]$Rows = @(), [string]$ScopeError)
+
+    $events = @($Rows | Where-Object { $_ -and $_.EventId -ne 'QUERY_ERROR' })
+    $failed = @($Rows | Where-Object { $_ -and $_.EventId -eq 'QUERY_ERROR' })
+    $missing = @($failed | ForEach-Object { "$($_.ServerHostname)" })
+    $reasons = @($failed | ForEach-Object { "$($_.ServerHostname): $($_.SourceContext)" })
+    if ($ScopeError) { $missing += 'server list'; $reasons += "server list: $ScopeError" }
+    $text = "$($events.Count) events"
+    # All names first: the reasons may not fit into the line
+    if ($missing.Count -gt 0) { $text += " | INCOMPLETE, not read: $($missing -join ', '). $($reasons -join '; ')" }
+    [PSCustomObject]@{
+        Events = $events
+        Text   = $text
+        Level  = if ($missing.Count -gt 0) { 'Error' } else { '' }
+    }
+}
+
+# --- Transport logs ----------------------------------------------------------
+
+function Get-LogReadView {
+    <#
+    .SYNOPSIS
+        Counter of a log read (Short), and Text when files are missing from it.
+    .PARAMETER Unread
+        Files that could not be read: File, Reason.
+    .PARAMETER Shown
+        Rows left by a filter, when the tab has one.
+    #>
+    [CmdletBinding()]
+    param([int]$Count, [int]$Shown = -1, [array]$Unread = @())
+
+    $short = if ($Shown -ge 0) { "$Shown / $Count entries" } else { "$Count entries" }
+    $files = @($Unread | Where-Object { $_ })
+    if ($files.Count -eq 0) { return [PSCustomObject]@{ Short = $short; Text = ''; Level = '' } }
+
+    $names = @($files | Select-Object -First 5 | ForEach-Object { $_.File }) -join ', '
+    if ($files.Count -gt 5) { $names += " and $($files.Count - 5) more" }
+    [PSCustomObject]@{
+        Short = "$short, INCOMPLETE"
+        Text  = "INCOMPLETE, $($files.Count) log file(s) not read: $names. First reason: $($files[0].Reason)"
+        Level = 'Error'
+    }
+}
+
+function ConvertTo-LogPathTable {
+    <#
+    .SYNOPSIS
+        Result of Get-TransportLogPaths as a hashtable of texts by log key.
+    #>
+    [CmdletBinding()]
+    param($Paths)
+
+    $table = @{}
+    foreach ($key in 'SendProtocolLog', 'ReceiveProtocolLog', 'MessageTrackingLog', 'ConnectivityLog', 'RoutingTableLog', 'PipelineTracingPath', 'ServerName') {
+        $table[$key] = "$($Paths.$key)"
+    }
+    $table
+}
+
+function Get-LogTypePath {
+    <#
+    .SYNOPSIS
+        Path of a log type as the window names it ('Send Protocol', ...). Empty
+        when the paths or the type are not known (for example 'Custom...').
+    #>
+    [CmdletBinding()]
+    param([hashtable]$Paths, [string]$LogType)
+
+    $key = switch ($LogType) {
+        'Send Protocol'    { 'SendProtocolLog' }
+        'Receive Protocol' { 'ReceiveProtocolLog' }
+        'Message Tracking' { 'MessageTrackingLog' }
+        'Connectivity'     { 'ConnectivityLog' }
+        'Routing Table'    { 'RoutingTableLog' }
+        'Pipeline Tracing' { 'PipelineTracingPath' }
+    }
+    if ($Paths -and $key) { "$($Paths[$key])" } else { '' }
+}
+
+function Format-LoggingState {
+    <#
+    .SYNOPSIS
+        One line about the logs of a server: protocol logging per connector type
+        (on/total), connectivity, tracking, pipeline tracing.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Status)
+
+    $parts = @()
+    foreach ($t in 'SendProtocol', 'ReceiveProtocol') {
+        $v = Get-ProtocolLoggingView -Status $Status -LogType $t
+        $name = if ($t -eq 'SendProtocol') { 'Send' } else { 'Recv' }
+        $parts += if ($v.Known) { "${name}: $($v.On)/$($v.Total)" } else { "${name}: ?" }
+    }
+    $parts += if ($Status.ConnectivityLogEnabled) { 'Conn:ON' } else { 'Conn:OFF' }
+    $parts += if ($Status.MessageTrackingLogEnabled) { 'Track:ON' } else { 'Track:OFF' }
+    $parts += if ($Status.PipelineTracingEnabled) { 'Pipe:ON' } else { 'Pipe:OFF' }
+    $parts -join ' | '
+}
+
+# --- Header Analyzer ---------------------------------------------------------
+
+function Format-HeaderSummary {
+    <#
+    .SYNOPSIS
+        Summary text of parsed headers (result of Parse-EmailHeaders).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Result)
+
+    $sb = [System.Text.StringBuilder]::new()
+    if ($Result.MessageId)  { [void]$sb.AppendLine("Message-ID : $($Result.MessageId)") }
+    if ($Result.From)       { [void]$sb.AppendLine("From       : $($Result.From)") }
+    if ($Result.To)         { [void]$sb.AppendLine("To         : $($Result.To)") }
+    if ($Result.Subject)    { [void]$sb.AppendLine("Subject    : $($Result.Subject)") }
+    if ($Result.Date)       { [void]$sb.AppendLine("Date       : $($Result.Date)") }
+    if ($Result.ReturnPath) { [void]$sb.AppendLine("Return-Path: $($Result.ReturnPath)") }
+    [void]$sb.AppendLine('')
+    if ($Result.SPF)        { [void]$sb.AppendLine("SPF        : $($Result.SPF)") }
+    if ($Result.DKIM)       { [void]$sb.AppendLine("DKIM       : $($Result.DKIM)") }
+    if ($Result.DMARC)      { [void]$sb.AppendLine("DMARC      : $($Result.DMARC)") }
+    if ($Result.DKIMSignatures -and $Result.DKIMSignatures.Count -gt 0) {
+        foreach ($ds in $Result.DKIMSignatures) {
+            [void]$sb.AppendLine("DKIM-Sig   : d=$($ds.Domain) s=$($ds.Selector) a=$($ds.Algorithm)")
+        }
+    }
+    if ($Result.ARC) {
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine("ARC        : i=$($Result.ARC.Instance) d=$($Result.ARC.Domain) cv=$($Result.ARC.CV)")
+        if ($Result.ARC.AuthResults) { [void]$sb.AppendLine("ARC-Auth   : $($Result.ARC.AuthResults)") }
+    }
+    if ($Result.Hops) {
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine("Total Hops : $(($Result.Hops | Measure-Object).Count)")
+    }
+    $sb.ToString()
+}
+
+function Get-HopRows {
+    # Table rows of the hops, numbered from the sender on
+    [CmdletBinding()]
+    param([array]$Hops = @())
+
+    $n = 1
+    foreach ($hop in $Hops) {
+        if ($null -eq $hop) { continue }
+        [PSCustomObject]@{
+            '#'       = $n
+            From      = "$($hop.From)"
+            By        = "$($hop.By)"
+            With      = "$($hop.With)"
+            TLS       = "$($hop.TLS)"
+            Timestamp = "$($hop.Timestamp)"
+            Delay     = "$($hop.Delay)"
+        }
+        $n++
+    }
+}
+
+function Get-HeaderRows {
+    <#
+    .SYNOPSIS
+        Table rows (Header, Value): every X- header, then ARC, DKIM and other
+        notable ones. A repeated header gives one row per value.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Result)
+
+    $rowsOf = {
+        param($name, $value)
+        if ($value -is [System.Collections.Generic.List[string]]) {
+            foreach ($v in $value) { [PSCustomObject]@{ Header = $name; Value = $v } }
+        } else {
+            [PSCustomObject]@{ Header = $name; Value = "$value" }
+        }
+    }
+    if ($Result.XHeaders -and $Result.XHeaders.Count -gt 0) {
+        foreach ($key in $Result.XHeaders.Keys) { & $rowsOf $key $Result.XHeaders[$key] }
+    }
+    $notable = @('Arc-Seal', 'Arc-Authentication-Results', 'Arc-Message-Signature',
+                 'Dkim-Signature', 'DKIM-Signature', 'List-Unsubscribe', 'List-Unsubscribe-Post',
+                 'Received-SPF', 'Content-Type', 'Content-Transfer-Encoding', 'Mime-Version')
+    foreach ($name in $notable) {
+        if ($Result.AllHeaders -and $Result.AllHeaders.Contains($name)) { & $rowsOf $name $Result.AllHeaders[$name] }
+    }
+}
+
+# --- Diagnostics -------------------------------------------------------------
+
+function Format-DnsHealthSection {
+    [CmdletBinding()]
+    param($Result, [string]$Title)
+
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine("---------- $Title ----------")
+    if (-not $Result) {
+        [void]$sb.AppendLine('  (no data)')
+        return $sb.ToString()
+    }
+
+    [void]$sb.AppendLine("Health: $("$($Result.Health)".ToUpper())")
+    if ($Result.Issues.Count -gt 0) {
+        [void]$sb.AppendLine("Issues: $($Result.Issues -join '; ')")
+    }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- MX RECORDS ---')
+    if ($Result.MX -and ($Result.MX | Measure-Object).Count -gt 0) {
+        foreach ($mx in $Result.MX) {
+            [void]$sb.AppendLine("  Priority: $($mx.Priority)  Server: $($mx.MailServer)  IP: $($mx.IP)")
+        }
+    } else { [void]$sb.AppendLine('  No MX records found') }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- SPF ---')
+    if ($Result.SPF.Record) {
+        [void]$sb.AppendLine("  Record: $($Result.SPF.Record)")
+        [void]$sb.AppendLine("  Qualifier: $($Result.SPF.Qualifier)")
+    } else { [void]$sb.AppendLine('  No SPF record') }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- DKIM ---')
+    if ($Result.DKIM.Record) {
+        [void]$sb.AppendLine("  Selector: $($Result.DKIM.Selector)")
+        [void]$sb.AppendLine("  Key Type: $($Result.DKIM.KeyType)")
+        [void]$sb.AppendLine("  Record: $($Result.DKIM.Record)")
+    } else { [void]$sb.AppendLine('  No DKIM record found') }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- DMARC ---')
+    if ($Result.DMARC.Record) {
+        [void]$sb.AppendLine("  Record: $($Result.DMARC.Record)")
+        [void]$sb.AppendLine("  Policy: $($Result.DMARC.Policy)")
+        [void]$sb.AppendLine("  Subdomain Policy: $($Result.DMARC.SubdomainPolicy)")
+        [void]$sb.AppendLine("  Percentage: $($Result.DMARC.Percentage)")
+        [void]$sb.AppendLine("  Report URI: $($Result.DMARC.ReportUri)")
+    } else { [void]$sb.AppendLine('  No DMARC record') }
+    [void]$sb.AppendLine('')
+
+    [void]$sb.AppendLine('--- AUTODISCOVER ---')
+    $ad = $Result.Autodiscover
+    if ($ad -and $ad.Found) {
+        if ($ad.CName) {
+            [void]$sb.AppendLine("  $($ad.HostName) CNAME -> $($ad.CName)")
+        }
+        if ($ad.IPAddresses -and @($ad.IPAddresses).Count -gt 0) {
+            [void]$sb.AppendLine("  $($ad.HostName) A: $(@($ad.IPAddresses) -join ', ')")
+        }
+        if ($ad.SRV) {
+            [void]$sb.AppendLine("  SRV _autodiscover._tcp -> $($ad.SRV.Target):$($ad.SRV.Port) (priority $($ad.SRV.Priority))")
+        }
+    } else { [void]$sb.AppendLine('  No Autodiscover records (A/CNAME/SRV)') }
+
+    return $sb.ToString()
+}
+
+function Get-DnsHealthView {
+    <#
+    .SYNOPSIS
+        Text and status of a DNS check: Data has Internal, External, ExternalDns
+        and ExternalError.
+    #>
+    [CmdletBinding()]
+    param([string]$Domain, [Parameter(Mandatory)]$Data)
+
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine('=' * 60)
+    [void]$sb.AppendLine("DOMAIN MAIL HEALTH: $Domain")
+    [void]$sb.AppendLine('=' * 60)
+    [void]$sb.Append((Format-DnsHealthSection -Result $Data.Internal -Title 'INTERNAL VIEW (system DNS)'))
+    if ($Data.External) {
+        [void]$sb.Append((Format-DnsHealthSection -Result $Data.External -Title "EXTERNAL VIEW ($($Data.ExternalDns))"))
+    } elseif ($Data.ExternalDns) {
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine("---------- EXTERNAL VIEW ($($Data.ExternalDns)) ----------")
+        [void]$sb.AppendLine("  Query failed: $($Data.ExternalError)")
+        [void]$sb.AppendLine('  (check firewall: outbound DNS 53/udp+tcp to the external resolver)')
+    }
+    $ih = "$($Data.Internal.Health)".ToUpper()
+    $eh = if ($Data.External) { "$($Data.External.Health)".ToUpper() } else { 'N/A' }
+    [PSCustomObject]@{ Text = $sb.ToString(); Status = "DNS check: internal=$ih, external=$eh" }
+}
+
+function Get-RuleRows {
+    # Table rows of transport rules
+    [CmdletBinding()]
+    param([array]$Rules = @())
+
+    $Rules | Where-Object { $_ } | Select-Object Name, State, Priority, Mode, Conditions, Actions
+}
+
+function Format-RuleCard {
+    # Every property of one rule, one per line
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Rule)
+
+    $sb = [System.Text.StringBuilder]::new()
+    foreach ($prop in $Rule.PSObject.Properties) { [void]$sb.AppendLine("$($prop.Name): $($prop.Value)") }
+    $sb.ToString()
+}
+
+function Get-CertificateRows {
+    # Table rows of Exchange certificates
+    [CmdletBinding()]
+    param([array]$Certificates = @())
+
+    foreach ($c in $Certificates) {
+        if ($null -eq $c) { continue }
+        [PSCustomObject]@{
+            Subject         = $c.Subject
+            Issuer          = $c.Issuer
+            NotAfter        = "$($c.NotAfter)"
+            DaysUntilExpiry = $c.DaysUntilExpiry
+            Status          = $c.Status
+            Services        = "$($c.Services)"
+        }
+    }
+}
+
+function Format-CertificateBindings {
+    <#
+    .SYNOPSIS
+        Certificates bound to connectors, after the reads that failed.
+    #>
+    [CmdletBinding()]
+    param([array]$Bindings = @(), [array]$Failures = @())
+
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine('CONNECTOR CERTIFICATE BINDINGS')
+    [void]$sb.AppendLine('=' * 60)
+    foreach ($f in $Failures) { [void]$sb.AppendLine("ERROR: $f") }
+    foreach ($b in $Bindings) {
+        [void]$sb.AppendLine("[$($b.ConnectorType)] $($b.ConnectorName)")
+        if ($b.CertSubject) {
+            [void]$sb.AppendLine("  Cert: $($b.CertSubject)  Status: $($b.CertStatus)  Expires: $($b.CertExpiry)")
+        } else {
+            [void]$sb.AppendLine('  No certificate bound')
+        }
+        [void]$sb.AppendLine('')
+    }
+    $sb.ToString()
+}

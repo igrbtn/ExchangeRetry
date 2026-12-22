@@ -448,7 +448,8 @@ function Test-TransportAlerts {
         }
     }
     catch {
-        Write-Verbose "Test-TransportAlerts error: $_"
+        # An empty list would read as 'All clear'
+        throw "Alerts not evaluated: $_"
     }
 
     return @($alerts)

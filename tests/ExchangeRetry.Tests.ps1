@@ -3,6 +3,7 @@ BeforeAll {
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
     . (Join-Path $script:RepoRoot 'lib/Diagnostics.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
+    . (Join-Path $script:RepoRoot 'lib/Views.ps1')
 
     $script:AllScripts = @(
         'ExchangeRetry.ps1'
@@ -10,7 +11,9 @@ BeforeAll {
         'lib/Core.ps1'
         'lib/Diagnostics.ps1'
         'lib/Monitoring.ps1'
+        'lib/Views.ps1'
         'lib/AsyncRunner.ps1'
+        'lib/AsyncRunnerWinForms.ps1'
     )
 }
 
@@ -291,10 +294,12 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
     }
 
     It 'a failed queue or message read clears the grids instead of leaving old rows (N7)' {
-        foreach ($name in "-Name 'Queues'", '-Name "Messages ') {
-            $cb = @($script:Callbacks | Where-Object { $_.Kind -eq 'OnError' -and $_.Call.Extent.Text.Contains($name) })
-            $cb.Count | Should -Be 1 -Because $name
-            $text = $cb[0].Block.Extent.Text
+        $gui = [System.IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'ExchangeRetry.ps1'))
+        foreach ($pair in @("-Name 'Queues'", 'showQueueFailure'), @('-Name "Messages ', 'showMessagesFailure')) {
+            $cb = @($script:Callbacks | Where-Object { $_.Kind -eq 'OnError' -and $_.Call.Extent.Text.Contains($pair[0]) })
+            $cb.Count | Should -Be 1 -Because $pair[0]
+            $cb[0].Block.Extent.Text | Should -Match ('& \$' + $pair[1])
+            $text = [regex]::Match($gui, '(?s)\$' + $pair[1] + ' = \{.*?\n    \}').Value
             $text | Should -Match ([regex]::Escape('Set-DGVData -DGV $dgvMessages -Data @()'))
             $text | Should -Match ([regex]::Escape('$script:LastMessageData = @()'))
         }
@@ -777,7 +782,6 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
     Context 'Start-AsyncJob' {
         BeforeEach {
             $script:ExchangeSnapin = $null
-            $script:JobConsole = $null
             $script:AsyncJobs.Clear()
             $script:Seen = [System.Collections.Generic.List[object]]::new()
         }

@@ -2,6 +2,17 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-22, v0.7.11 (T-38)
+
+- A failed read empties the table, the export data and the context of its tab. The reason and the time stand on the tab; the old rows are not kept "for reference", because nothing marks them as old.
+- The three log tabs have a line above the table for the reason. It is hidden while there is nothing to say, so the tabs look as before.
+- Log files that were not read are listed by their path below the folder that was read (five at most) and the counter says INCOMPLETE. When none could be read the load has failed. The CLI is unchanged: it writes one error per file.
+- After a Connect the log path fields are emptied until the paths of the new server arrive. A path typed for `Custom...` in Log Search stays. An answer of the server connected before is dropped, also a failure.
+- Log files are looked for in subfolders on PowerShell 5.1 too. Before, `\*` with `-File -Recurse` found only the top folder there; PowerShell 7 always read the subfolders.
+- A Cross-Server Trace where servers did not answer still opens its window, with their names above the table.
+- When the alert evaluation fails, alerts found before the failure are not shown either: UNAVAILABLE is for the whole list.
+- The job runner calls the window in this order: log line, number of running jobs, callback. A callback may keep a dialog open, and the indicator must not run meanwhile.
+
 ## 2026-12-22, v0.7.10 (T-34)
 
 - SEND is a hand-over, not the end: a later POISONMESSAGE, a DROP without recipients or a DEFER cancels it, a later DELIVER wins again. A DROP that names the recipient and FAIL stay final.

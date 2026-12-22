@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.7.10 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.7.11 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.7.10
+    Version: 0.7.11
 #>
 
 #Requires -Version 5.1
@@ -26,7 +26,7 @@ try {
 } catch {}
 
 # Load libraries; without them the GUI is unusable, so fail fast with a clear message
-foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'AsyncRunner.ps1')) {
+foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1', 'AsyncRunner.ps1', 'AsyncRunnerWinForms.ps1')) {
     $libPath = Join-Path $scriptRoot "lib\$libName"
     try {
         . $libPath
@@ -147,6 +147,27 @@ function New-InlineLabel {
     return $lbl
 }
 
+function New-StateBar {
+    # Own line above a grid for a failed or incomplete read; hidden otherwise
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Dock = 'Top'
+    $lbl.Height = 24
+    $lbl.AutoEllipsis = $true
+    $lbl.TextAlign = 'MiddleLeft'
+    $lbl.Visible = $false
+    return $lbl
+}
+
+function Show-ReadState {
+    # View of Get-LogReadView or Get-ReadFailureView: counter and state bar
+    param([System.Windows.Forms.Label]$Counter, [System.Windows.Forms.Label]$Bar, $View)
+    $Counter.Text = $View.Short
+    $Counter.ForeColor = Get-LevelColor $View.Level
+    $Bar.Text = $View.Text
+    $Bar.ForeColor = Get-LevelColor $View.Level
+    $Bar.Visible = [bool]$View.Text
+}
+
 function Show-Export {
     param([object]$Data, [string]$DefaultName='export')
     if (-not $Data -or ($Data | Measure-Object).Count -eq 0) {
@@ -220,10 +241,11 @@ function Set-DGVData {
         }
     } catch {
         $msg = "Grid binding error: $_"
+        $DGV.DataSource = $null
         Update-StatusBar $msg
-        if ($script:JobConsole) {
-            $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] ERROR  $msg`r`n")
-        }
+        Write-AsyncLog ERROR $msg
+        # The caller shows it on its tab
+        throw $msg
     }
 }
 
@@ -291,71 +313,29 @@ function Protect-GridChoice {
     })
 }
 
-function Format-DnsHealthSection {
-    param($Result, [string]$Title)
-
-    $sb = [System.Text.StringBuilder]::new()
-    [void]$sb.AppendLine('')
-    [void]$sb.AppendLine("---------- $Title ----------")
-    if (-not $Result) {
-        [void]$sb.AppendLine('  (no data)')
-        return $sb.ToString()
+function Get-LevelColor {
+    # Text color of a level returned by lib/Views.ps1
+    param([string]$Level, [System.Drawing.Color]$Default = [System.Drawing.SystemColors]::ControlText)
+    switch ($Level) {
+        'Error'   { [System.Drawing.Color]::Red }
+        'Warning' { [System.Drawing.Color]::FromArgb(200,150,0) }
+        'Ok'      { [System.Drawing.Color]::Green }
+        default   { $Default }
     }
+}
 
-    [void]$sb.AppendLine("Health: $("$($Result.Health)".ToUpper())")
-    if ($Result.Issues.Count -gt 0) {
-        [void]$sb.AppendLine("Issues: $($Result.Issues -join '; ')")
+function Set-RowLevelColor {
+    # Background of a row by the level of its status column; no level, no change
+    param([System.Windows.Forms.DataGridView]$Grid, [int]$RowIndex, [string]$Column, [string]$Kind)
+    if ($RowIndex -lt 0 -or -not $Grid.Columns.Contains($Column)) { return }
+    $row = $Grid.Rows[$RowIndex]
+    $color = switch (Get-RowLevel -Kind $Kind -Value $row.Cells[$Column].Value) {
+        'Error'   { if ($Kind -in 'Queue', 'Message') { [System.Drawing.Color]::FromArgb(255,200,200) } else { [System.Drawing.Color]::FromArgb(255,180,180) } }
+        'Warning' { [System.Drawing.Color]::FromArgb(255,255,180) }
+        'Notice'  { [System.Drawing.Color]::FromArgb(255,210,160) }
+        'Ok'      { [System.Drawing.Color]::FromArgb(200,255,200) }
     }
-    [void]$sb.AppendLine('')
-
-    [void]$sb.AppendLine('--- MX RECORDS ---')
-    if ($Result.MX -and ($Result.MX | Measure-Object).Count -gt 0) {
-        foreach ($mx in $Result.MX) {
-            [void]$sb.AppendLine("  Priority: $($mx.Priority)  Server: $($mx.MailServer)  IP: $($mx.IP)")
-        }
-    } else { [void]$sb.AppendLine('  No MX records found') }
-    [void]$sb.AppendLine('')
-
-    [void]$sb.AppendLine('--- SPF ---')
-    if ($Result.SPF.Record) {
-        [void]$sb.AppendLine("  Record: $($Result.SPF.Record)")
-        [void]$sb.AppendLine("  Qualifier: $($Result.SPF.Qualifier)")
-    } else { [void]$sb.AppendLine('  No SPF record') }
-    [void]$sb.AppendLine('')
-
-    [void]$sb.AppendLine('--- DKIM ---')
-    if ($Result.DKIM.Record) {
-        [void]$sb.AppendLine("  Selector: $($Result.DKIM.Selector)")
-        [void]$sb.AppendLine("  Key Type: $($Result.DKIM.KeyType)")
-        [void]$sb.AppendLine("  Record: $($Result.DKIM.Record)")
-    } else { [void]$sb.AppendLine('  No DKIM record found') }
-    [void]$sb.AppendLine('')
-
-    [void]$sb.AppendLine('--- DMARC ---')
-    if ($Result.DMARC.Record) {
-        [void]$sb.AppendLine("  Record: $($Result.DMARC.Record)")
-        [void]$sb.AppendLine("  Policy: $($Result.DMARC.Policy)")
-        [void]$sb.AppendLine("  Subdomain Policy: $($Result.DMARC.SubdomainPolicy)")
-        [void]$sb.AppendLine("  Percentage: $($Result.DMARC.Percentage)")
-        [void]$sb.AppendLine("  Report URI: $($Result.DMARC.ReportUri)")
-    } else { [void]$sb.AppendLine('  No DMARC record') }
-    [void]$sb.AppendLine('')
-
-    [void]$sb.AppendLine('--- AUTODISCOVER ---')
-    $ad = $Result.Autodiscover
-    if ($ad -and $ad.Found) {
-        if ($ad.CName) {
-            [void]$sb.AppendLine("  $($ad.HostName) CNAME -> $($ad.CName)")
-        }
-        if ($ad.IPAddresses -and @($ad.IPAddresses).Count -gt 0) {
-            [void]$sb.AppendLine("  $($ad.HostName) A: $(@($ad.IPAddresses) -join ', ')")
-        }
-        if ($ad.SRV) {
-            [void]$sb.AppendLine("  SRV _autodiscover._tcp -> $($ad.SRV.Target):$($ad.SRV.Port) (priority $($ad.SRV.Priority))")
-        }
-    } else { [void]$sb.AppendLine('  No Autodiscover records (A/CNAME/SRV)') }
-
-    return $sb.ToString()
+    if ($color) { $row.DefaultCellStyle.BackColor = $color }
 }
 
 # ===============================================================================
@@ -366,7 +346,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.7.10 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.7.11 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -490,7 +470,7 @@ function Show-ExchangeRetryGUI {
     $refreshDashboard = {
         Update-StatusBar 'Refreshing dashboard...'
         $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'Dashboard' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'Dashboard' -ScriptBlock {
             param($Server, $ScopeError)
             $data = Get-DashboardData -Server $Server -ScopeError $ScopeError
             return $data
@@ -499,6 +479,10 @@ function Show-ExchangeRetryGUI {
             try {
                 $data = @($result) | Select-Object -First 1
                 $script:LastDashboardData = $data
+                if (-not $data) {
+                    $txtDashboard.Text = 'Error: the refresh returned no data'
+                    throw 'the refresh returned no data'
+                }
                 if ($data -and $data.PSObject.Properties['Text']) {
                     $txtDashboard.Text = "$($data.Text)"
                 }
@@ -515,19 +499,10 @@ function Show-ExchangeRetryGUI {
                     $stats = $data.DeliveryStats
                 }
                 $alerts = Test-TransportAlerts -QueueData $qd -DeliveryStats $stats -QueueError $qErr -QueueIncomplete $qPart
-                $alertText = Format-AlertText -Alerts $alerts
-                $txtAlerts.Text = $alertText
-
-                $maxLevel = 'Info'
-                foreach ($a in $alerts) {
-                    if ($a.Level -eq 'Critical') { $maxLevel = 'Critical'; break }
-                    if ($a.Level -eq 'Warning') { $maxLevel = 'Warning' }
-                }
-                switch ($maxLevel) {
-                    'Critical' { $lblAlerts.Text = 'ALERTS: CRITICAL'; $lblAlerts.ForeColor = [System.Drawing.Color]::Red }
-                    'Warning'  { $lblAlerts.Text = 'ALERTS: Warning';  $lblAlerts.ForeColor = [System.Drawing.Color]::FromArgb(200,150,0) }
-                    default    { $lblAlerts.Text = 'ALERTS: All clear'; $lblAlerts.ForeColor = [System.Drawing.Color]::Green }
-                }
+                $view = Get-AlertsView -Alerts $alerts
+                $txtAlerts.Text = $view.Text
+                $lblAlerts.Text = $view.Label
+                $lblAlerts.ForeColor = Get-LevelColor $view.Level
                 Update-StatusBar 'Dashboard refreshed'
             } catch {
                 $view = Get-AlertsUnavailableView -Reason "$_"
@@ -606,18 +581,7 @@ function Show-ExchangeRetryGUI {
     # Queue row color coding
     $dgvQueues.Add_CellFormatting({
         param($s, $e)
-        try {
-            if ($e.RowIndex -lt 0) { return }
-            $row = $s.Rows[$e.RowIndex]
-            $statusCol = $null
-            foreach ($c in $s.Columns) { if ($c.Name -eq 'Status') { $statusCol = $c.Index; break } }
-            if ($null -ne $statusCol) {
-                $val = "$($row.Cells[$statusCol].Value)"
-                if ($val -match 'Retry')     { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,200,200) }
-                elseif ($val -match 'Suspended') { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,255,180) }
-                elseif ($val -match 'Active|Ready') { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(200,255,200) }
-            }
-        } catch {}
+        try { Set-RowLevelColor -Grid $s -RowIndex $e.RowIndex -Column 'Status' -Kind 'Queue' } catch {}
     })
 
     $queueTopPanel.Controls.Add($dgvQueues)
@@ -636,7 +600,9 @@ function Show-ExchangeRetryGUI {
     $chkNDR.Text = 'NDR'
     $chkNDR.AutoSize = $true
     $chkNDR.Margin = New-Object System.Windows.Forms.Padding(10,8,3,4)
-    $msgToolbar.Controls.AddRange(@($btnMsgRetry, $btnMsgSuspend, $btnMsgRemove, $chkNDR))
+    # Only that the last load failed
+    $lblMsgState = New-InlineLabel -Text '' -MarginLeft 10
+    $msgToolbar.Controls.AddRange(@($btnMsgRetry, $btnMsgSuspend, $btnMsgRemove, $chkNDR, $lblMsgState))
 
     $dgvMessages = New-StyledDGV -Multi
     Protect-GridChoice $dgvMessages
@@ -666,18 +632,7 @@ function Show-ExchangeRetryGUI {
     # Message row color coding
     $dgvMessages.Add_CellFormatting({
         param($s, $e)
-        try {
-            if ($e.RowIndex -lt 0) { return }
-            $row = $s.Rows[$e.RowIndex]
-            $statusCol = $null
-            foreach ($c in $s.Columns) { if ($c.Name -eq 'Status') { $statusCol = $c.Index; break } }
-            if ($null -ne $statusCol) {
-                $val = "$($row.Cells[$statusCol].Value)"
-                if ($val -match 'Retry|Suspended') {
-                    $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,200,200)
-                }
-            }
-        } catch {}
+        try { Set-RowLevelColor -Grid $s -RowIndex $e.RowIndex -Column 'Status' -Kind 'Message' } catch {}
     })
 
     $msgPanel.Controls.Add($dgvMessages)
@@ -699,18 +654,7 @@ function Show-ExchangeRetryGUI {
     # Error row color coding
     $dgvErrors.Add_CellFormatting({
         param($s, $e)
-        try {
-            if ($e.RowIndex -lt 0) { return }
-            $row = $s.Rows[$e.RowIndex]
-            $eventCol = $null
-            foreach ($c in $s.Columns) { if ($c.Name -eq 'EventId') { $eventCol = $c.Index; break } }
-            if ($null -ne $eventCol) {
-                $val = "$($row.Cells[$eventCol].Value)"
-                if ($val -match 'FAIL')  { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,180,180) }
-                elseif ($val -match 'DEFER') { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,255,180) }
-                elseif ($val -match 'DSN')   { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,210,160) }
-            }
-        } catch {}
+        try { Set-RowLevelColor -Grid $s -RowIndex $e.RowIndex -Column 'EventId' -Kind 'Event' } catch {}
     })
 
     $errorPanel.Controls.Add($dgvErrors)
@@ -722,10 +666,32 @@ function Show-ExchangeRetryGUI {
 
     # --- Queue async actions ---
     $script:LastQueueTime = $null
+    $showQueueFailure = {
+        param([string]$reason)
+        # Rows from an earlier read must not pass for the current state (N7)
+        $script:LastQueueData = @()
+        $script:LastMessageData = @()
+        Set-DGVData -DGV $dgvQueues -Data @()
+        Set-DGVData -DGV $dgvMessages -Data @()
+        $lblMsgState.Text = ''
+        $view = Get-QueuesUnavailableView -Reason $reason -LastRead $script:LastQueueTime
+        $lblQueueState.Text = $view.Text
+        $lblQueueState.ForeColor = Get-LevelColor $view.Level
+        Update-StatusBar $view.Status
+    }
+    $showMessagesFailure = {
+        param([string]$reason)
+        $script:LastMessageData = @()
+        Set-DGVData -DGV $dgvMessages -Data @()
+        $view = Get-ReadFailureView -Label 'MESSAGES UNAVAILABLE' -Reason $reason
+        $lblMsgState.Text = $view.Text
+        $lblMsgState.ForeColor = Get-LevelColor $view.Level
+        Update-StatusBar "Message load error: $reason"
+    }
     $refreshQueues = {
         Update-StatusBar 'Refreshing queues...'
         $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'Queues' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'Queues' -ScriptBlock {
             param($Server, $ScopeError)
             return Get-QueueRead -Server $Server -ScopeError $ScopeError
         } -Parameters @{ Server = $scopeVal; ScopeError = (Get-ScopeError) } -OnComplete {
@@ -733,36 +699,20 @@ function Show-ExchangeRetryGUI {
             try {
                 $read = @($result) | Select-Object -First 1
                 $script:LastQueueData = @($read.Queues)
-                $script:LastQueueTime = Get-Date
                 # The filter box as it is now: it may have changed while the job ran
                 $filtered = @(Select-RowByText -Data $script:LastQueueData -Text $txtQueueFilter.Text)
                 Set-DGVData -DGV $dgvQueues -Data $filtered -KeyColumns 'Identity'
-                $asOf = $script:LastQueueTime.ToString('HH:mm:ss')
-                if (@($read.Errors).Count -gt 0) {
-                    # Some servers answered: their queues are current, the list is not complete (R3)
-                    $missing = @($read.Errors) -join '; '
-                    $lblQueueState.Text = "INCOMPLETE at $asOf, servers not read: $missing"
-                    $lblQueueState.ForeColor = [System.Drawing.Color]::Red
-                    Update-StatusBar "Queues: $($filtered.Count) loaded, INCOMPLETE, servers not read: $missing"
-                } else {
-                    $lblQueueState.Text = "As of $asOf"
-                    $lblQueueState.ForeColor = [System.Drawing.Color]::DimGray
-                    Update-StatusBar "Queues: $($filtered.Count) loaded"
-                }
+                $script:LastQueueTime = Get-Date
+                $view = Get-QueueStateView -Errors $read.Errors -Count $filtered.Count -At $script:LastQueueTime
+                $lblQueueState.Text = $view.Text
+                $lblQueueState.ForeColor = Get-LevelColor $view.Level ([System.Drawing.Color]::DimGray)
+                Update-StatusBar $view.Status
             } catch {
-                Update-StatusBar "Queue UI error: $_"
+                & $showQueueFailure "$_"
             }
         } -OnError {
             param($err, $state)
-            # Rows from an earlier read must not pass for the current state (N7)
-            $script:LastQueueData = @()
-            Set-DGVData -DGV $dgvQueues -Data @()
-            $script:LastMessageData = @()
-            Set-DGVData -DGV $dgvMessages -Data @()
-            $last =if ($script:LastQueueTime) { "last good read $($script:LastQueueTime.ToString('HH:mm:ss'))" } else { 'no good read yet' }
-            $lblQueueState.Text = "QUEUES UNAVAILABLE at $((Get-Date).ToString('HH:mm:ss')) ($last): $err"
-            $lblQueueState.ForeColor = [System.Drawing.Color]::Red
-            Update-StatusBar "Queue error: $err"
+            & $showQueueFailure "$err"
         }
     }
     $btnQueueRefresh.Add_Click($refreshQueues)
@@ -783,7 +733,7 @@ function Show-ExchangeRetryGUI {
         $identity = "$($dgvQueues.SelectedRows[0].Cells['Identity'].Value)"
         $confirm = [System.Windows.Forms.MessageBox]::Show("$Verb queue '$identity'?", 'Confirm', 'YesNo', 'Question')
         if ($confirm -ne 'Yes') { return }
-        Start-AsyncJob -Name "$Action $identity" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "$Action $identity" -ScriptBlock {
             param($Action, $Identity)
             switch ($Action) {
                 'RetryQueue'   { Invoke-QueueRetry -QueueIdentity $Identity }
@@ -792,21 +742,13 @@ function Show-ExchangeRetryGUI {
             }
         } -Parameters @{ Action = $Action; Identity = $identity } -State @{ Action = $Action; Identity = $identity } -OnComplete {
             param($r, $state)
-            $res = @($r) | Select-Object -First 1
-            if (-not $res) { $res = [PSCustomObject]@{ Success = $false; Skipped = $false; Error = 'no result returned' } }
-            if ($res.Success) {
-                Write-OperatorLog -Action $state.Action -Target $state.Identity -Details 'OK'
-                Update-StatusBar "$($state.Action) '$($state.Identity)': done"
-                & $refreshQueues
-            } elseif ($res.Skipped) {
-                # Nothing was changed on the server (Retry on a Suspended queue, N2)
-                Write-OperatorLog -Action $state.Action -Target $state.Identity -Details "SKIPPED: $($res.Error)"
-                $lblQueueState.Text = "$($state.Action) not done: $($res.Error)"
+            $view = Get-QueueActionView -Action $state.Action -Identity $state.Identity -Result @($r)
+            Write-OperatorLog -Action $state.Action -Target $state.Identity -Details $view.LogDetails
+            Update-StatusBar $view.Status
+            if ($view.Outcome -eq 'Done') { & $refreshQueues }
+            if ($view.Label) {
+                $lblQueueState.Text = $view.Label
                 $lblQueueState.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
-                Update-StatusBar "$($state.Action) '$($state.Identity)' not done: $($res.Error)"
-            } else {
-                Write-OperatorLog -Action $state.Action -Target $state.Identity -Details "FAILED: $($res.Error)"
-                Update-StatusBar "$($state.Action) '$($state.Identity)' failed: $($res.Error)"
             }
         } -OnError {
             param($err, $state)
@@ -847,7 +789,7 @@ function Show-ExchangeRetryGUI {
             if ($e.RowIndex -lt 0) { return }
             $identity = "$($dgvQueues.Rows[$e.RowIndex].Cells['Identity'].Value)"
             Update-StatusBar "Loading messages for $identity..."
-            Start-AsyncJob -Name "Messages $identity" -Form $form -ScriptBlock {
+            Start-AsyncJob -Name "Messages $identity" -ScriptBlock {
                 param($Identity)
                 return @(Get-QueueMessages -QueueIdentity $Identity)
             } -Parameters @{ Identity = $identity } -OnComplete {
@@ -855,15 +797,14 @@ function Show-ExchangeRetryGUI {
                 try {
                     $script:LastMessageData = @($result)
                     Set-DGVData -DGV $dgvMessages -Data $script:LastMessageData -KeyColumns 'Identity'
+                    $lblMsgState.Text = ''
                     Update-StatusBar "Messages: $($script:LastMessageData.Count) loaded"
                 } catch {
-                    Update-StatusBar "Message UI error: $_"
+                    & $showMessagesFailure "$_"
                 }
             } -OnError {
                 param($err)
-                $script:LastMessageData = @()
-                Set-DGVData -DGV $dgvMessages -Data @()
-                Update-StatusBar "Message load error: $err"
+                & $showMessagesFailure "$err"
             }
         } catch {}
     })
@@ -893,18 +834,11 @@ function Show-ExchangeRetryGUI {
     # Shared completion handler: per-item results from lib functions -> status + operator log
     $reportMessageOpResults = {
         param($results, $action)
-        $items  = @($results)
-        $ok     = @($items | Where-Object { $_.Success }).Count
-        $failed = @($items | Where-Object { -not $_.Success })
-        foreach ($item in $items) {
-            $details = if ($item.Success) { 'OK' } else { "FAILED: $($item.Error)" }
-            try { Write-OperatorLog -Action $action -Target "$($item.Identity)" -Details $details } catch {}
+        $view = Get-MessageActionView -Action $action -Results @($results)
+        foreach ($entry in $view.LogEntries) {
+            try { Write-OperatorLog -Action $action -Target $entry.Target -Details $entry.Details } catch {}
         }
-        if ($failed.Count -gt 0) {
-            Update-StatusBar "${action}: $ok ok, $($failed.Count) failed - $($failed[0].Error)"
-        } else {
-            Update-StatusBar "${action}: $ok message(s) processed"
-        }
+        Update-StatusBar $view.Status
     }
 
     $btnMsgRetry.Add_Click({
@@ -914,7 +848,7 @@ function Show-ExchangeRetryGUI {
             $ids = @($sel | ForEach-Object { $_.Identity })
             $confirm = [System.Windows.Forms.MessageBox]::Show((Format-MessageActionPrompt -Verb 'Retry' -Messages $sel), 'Confirm', 'YesNo', 'Question')
             if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "RetryMessages ($($ids.Count))" -Form $form -ScriptBlock {
+                Start-AsyncJob -Name "RetryMessages ($($ids.Count))" -ScriptBlock {
                     param($MessageIds)
                     return @(Invoke-MessageRetry -MessageIdentities $MessageIds)
                 } -Parameters @{ MessageIds = $ids } -OnComplete {
@@ -936,7 +870,7 @@ function Show-ExchangeRetryGUI {
             $ids = @($sel | ForEach-Object { $_.Identity })
             $confirm = [System.Windows.Forms.MessageBox]::Show((Format-MessageActionPrompt -Verb 'Suspend' -Messages $sel), 'Confirm', 'YesNo', 'Question')
             if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "SuspendMessages ($($ids.Count))" -Form $form -ScriptBlock {
+                Start-AsyncJob -Name "SuspendMessages ($($ids.Count))" -ScriptBlock {
                     param($MessageIds)
                     return @(Suspend-QueueMessages -MessageIdentities $MessageIds)
                 } -Parameters @{ MessageIds = $ids } -OnComplete {
@@ -960,7 +894,7 @@ function Show-ExchangeRetryGUI {
             $msg = Format-MessageActionPrompt -Verb 'Remove' -Messages $sel -WithNDR:$ndr
             $confirm = [System.Windows.Forms.MessageBox]::Show($msg, 'Confirm', 'YesNo', 'Warning')
             if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "RemoveMessages ($($ids.Count))" -Form $form -ScriptBlock {
+                Start-AsyncJob -Name "RemoveMessages ($($ids.Count))" -ScriptBlock {
                     param($MessageIds, $WithNDR)
                     return @(Remove-QueueMessages -MessageIdentities $MessageIds -WithNDR:$WithNDR)
                 } -Parameters @{ MessageIds = $ids; WithNDR = $ndr } -State @{ WithNDR = [bool]$ndr } -OnComplete {
@@ -997,10 +931,20 @@ function Show-ExchangeRetryGUI {
     })
 
     # --- Error actions (async) ---
+    $showErrorsFailure = {
+        param([string]$reason)
+        # Zero counts would read as 'no errors' (B4)
+        $script:LastErrorData = @()
+        Set-DGVData -DGV $dgvErrors -Data @()
+        $view = Get-ReadFailureView -Label 'ERRORS UNAVAILABLE' -Reason $reason
+        $lblErrorSummary.Text = $view.Text
+        $lblErrorSummary.ForeColor = Get-LevelColor $view.Level
+        Update-StatusBar "Error refresh: $reason"
+    }
     $refreshErrors = {
         Update-StatusBar 'Refreshing errors...'
         $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'RecentErrors' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'RecentErrors' -ScriptBlock {
             param($Server, $ScopeError)
             return Get-RecentErrorRead -Server $Server -ScopeError $ScopeError
         } -Parameters @{ Server = $scopeVal; ScopeError = (Get-ScopeError) } -OnComplete {
@@ -1015,16 +959,11 @@ function Show-ExchangeRetryGUI {
                 $lblErrorSummary.ForeColor = if ($view.Warn) { [System.Drawing.Color]::Red } else { [System.Drawing.SystemColors]::ControlText }
                 Update-StatusBar "Errors: $($script:LastErrorData.Count) loaded"
             } catch {
-                Update-StatusBar "Error UI: $_"
+                & $showErrorsFailure "$_"
             }
         } -OnError {
             param($err)
-            # Zero counts would read as 'no errors' (B4)
-            $script:LastErrorData = @()
-            Set-DGVData -DGV $dgvErrors -Data @()
-            $lblErrorSummary.Text = "ERRORS UNAVAILABLE at $((Get-Date).ToString('HH:mm:ss')): $err"
-            $lblErrorSummary.ForeColor = [System.Drawing.Color]::Red
-            Update-StatusBar "Error refresh: $err"
+            & $showErrorsFailure "$err"
         }
     }
     $btnErrorRefresh.Add_Click($refreshErrors)
@@ -1260,7 +1199,7 @@ function Show-ExchangeRetryGUI {
             -Subject $txtTrackSubject.Text -EventId "$($cmbEventId.SelectedItem)" -Server (Get-ScopeServers)
         $searchParams['ScopeError'] = Get-ScopeError
 
-        Start-AsyncJob -Name 'MessageTracking' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'MessageTracking' -ScriptBlock {
             param($Params)
             return Get-MessageTrackingRead @Params
         } -Parameters @{ Params = $searchParams } -OnComplete {
@@ -1269,14 +1208,10 @@ function Show-ExchangeRetryGUI {
                 $read = @($result) | Select-Object -First 1
                 $script:LastTrackingResults = @($read.Events)
                 Set-DGVData -DGV $dgvTracking -Data $script:LastTrackingResults -KeyColumns 'Timestamp', 'EventId', 'MessageId'
-                $text = "$($script:LastTrackingResults.Count) results"
-                $warn = $false
-                if (@($read.Errors).Count -gt 0) { $text += " | INCOMPLETE, servers not read: $(@($read.Errors) -join '; ')"; $warn = $true }
-                $note = Format-TrackingLimitNote -Servers $read.LimitedServers -ResultSize $read.ResultSize
-                if ($note) { $text += " | $note"; $warn = $true }
-                $lblTrackCount.Text = $text
-                $lblTrackCount.ForeColor = if ($warn) { [System.Drawing.Color]::Red } else { [System.Drawing.SystemColors]::ControlText }
-                Update-StatusBar "Tracking: $text"
+                $view = Get-TrackingResultView -Read $read
+                $lblTrackCount.Text = $view.Text
+                $lblTrackCount.ForeColor = Get-LevelColor $view.Level
+                Update-StatusBar "Tracking: $($view.Text)"
             } catch {
                 & $showTrackFailure "$_"
             }
@@ -1370,27 +1305,12 @@ function Show-ExchangeRetryGUI {
             if ($dgvTracking.SelectedRows.Count -eq 0) { Update-StatusBar 'Select a row in the results first'; return }
             $mid = "$($dgvTracking.SelectedRows[0].Cells['MessageId'].Value)"
             if (-not $mid) { return }
-            $pathData = $script:LastTrackingResults | Where-Object { $_.MessageId -eq $mid } | Sort-Object Timestamp
             $pathForm = New-Object System.Windows.Forms.Form
             $pathForm.Text = "Message Path: $mid"
             $pathForm.Size = New-Object System.Drawing.Size(800, 500)
             $pathForm.StartPosition = 'CenterParent'
             $pathTxt = New-ConsoleTextBox
-            $sb = [System.Text.StringBuilder]::new()
-            [void]$sb.AppendLine("Message Path for: $mid")
-            [void]$sb.AppendLine("=" * 70)
-            $step = 1
-            foreach ($entry in $pathData) {
-                [void]$sb.AppendLine("Step $step`: [$($entry.EventId)] $($entry.Timestamp)")
-                [void]$sb.AppendLine("  Server: $($entry.ServerHostname)  Source: $($entry.Source)")
-                [void]$sb.AppendLine("  Sender: $($entry.Sender)  Recipients: $($entry.Recipients)")
-                if ($entry.PSObject.Properties['ConnectorId'] -and $entry.ConnectorId) {
-                    [void]$sb.AppendLine("  Connector: $($entry.ConnectorId)")
-                }
-                [void]$sb.AppendLine("")
-                $step++
-            }
-            $pathTxt.Text = $sb.ToString()
+            $pathTxt.Text = Format-MessagePath -MessageId $mid -Events $script:LastTrackingResults
             $pathForm.Controls.Add($pathTxt)
             $pathForm.ShowDialog()
         } catch { Update-StatusBar "Path error: $_" }
@@ -1398,6 +1318,28 @@ function Show-ExchangeRetryGUI {
     $btnShowPath.Add_Click($showMessagePath)
     $ctxTrkPath.Add_Click($showMessagePath)
 
+    $showCrossTrace = {
+        param($state, $view)
+        $crossForm = New-Object System.Windows.Forms.Form
+        $crossForm.Text = "Cross-Server Trace: $($state.MessageId) (servers: $($state.Servers))"
+        $crossForm.Size = New-Object System.Drawing.Size(900, 600)
+        $crossForm.StartPosition = 'CenterParent'
+        $crossDGV = New-StyledDGV
+        $crossBar = New-StateBar
+        $crossBar.Text = $view.Text
+        $crossBar.ForeColor = Get-LevelColor $view.Level
+        $crossBar.Visible = $true
+        $crossForm.Controls.Add($crossDGV)
+        $crossForm.Controls.Add($crossBar)
+        Set-DGVData -DGV $crossDGV -Data $view.Events
+        Update-StatusBar "Cross-server trace: $($view.Text)"
+        [void]$crossForm.ShowDialog()
+    }
+    $showCrossTraceFailure = {
+        param($state, [string]$reason)
+        $view = Get-ReadFailureView -Label 'TRACE FAILED' -Reason $reason
+        & $showCrossTrace $state ([PSCustomObject]@{ Events = @(); Text = $view.Text; Level = $view.Level })
+    }
     $btnCrossTrace.Add_Click({
         try {
             if ($dgvTracking.SelectedRows.Count -eq 0) { Update-StatusBar 'Select a row in the results first'; return }
@@ -1409,27 +1351,19 @@ function Show-ExchangeRetryGUI {
                 if (-not $script:ConnectedServer) { Update-StatusBar 'Cross-server trace: connect to a server first'; return }
                 $serverList = @($script:ConnectedServer)
             }
-            Start-AsyncJob -Name "CrossTrace $mid" -Form $form -ScriptBlock {
+            Start-AsyncJob -Name "CrossTrace $mid" -ScriptBlock {
                 param($MessageId, $Servers)
                 return @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers)
             } -Parameters @{ MessageId = $mid; Servers = $serverList } -State @{ MessageId = $mid; Servers = ($serverList -join ', '); ScopeError = (Get-ScopeError) } -OnComplete {
                 param($result, $state)
                 try {
-                    $crossForm = New-Object System.Windows.Forms.Form
-                    $crossForm.Text = "Cross-Server Trace: $($state.MessageId) (servers: $($state.Servers)$(if ($state.ScopeError) { ', INCOMPLETE: server list not read' }))"
-                    $crossForm.Size = New-Object System.Drawing.Size(900, 600)
-                    $crossForm.StartPosition = 'CenterParent'
-                    $crossDGV = New-StyledDGV
-                    Set-DGVData -DGV $crossDGV -Data @($result)
-                    $crossForm.Controls.Add($crossDGV)
-                    $crossForm.ShowDialog()
-                    Update-StatusBar 'Cross-server trace complete'
+                    & $showCrossTrace $state (Get-CrossTraceView -Rows @($result) -ScopeError $state.ScopeError)
                 } catch {
-                    Update-StatusBar "Cross-trace UI error: $_"
+                    & $showCrossTraceFailure $state "$_"
                 }
             } -OnError {
-                param($err)
-                Update-StatusBar "Cross-trace error: $err"
+                param($err, $state)
+                & $showCrossTraceFailure $state "$err"
             }
         } catch { Update-StatusBar "Cross-trace error: $_" }
     })
@@ -1503,8 +1437,7 @@ function Show-ExchangeRetryGUI {
     # Update path when log type changes
     $cmbProtoType.Add_SelectedIndexChanged({
         if ($script:LogPaths) {
-            $key = if ($cmbProtoType.SelectedIndex -eq 0) { 'SendProtocolLog' } else { 'ReceiveProtocolLog' }
-            $txtProtoPath.Text = "$($script:LogPaths[$key])"
+            $txtProtoPath.Text = Get-LogTypePath -Paths $script:LogPaths -LogType "$($cmbProtoType.SelectedItem)"
         }
         # The button describes the selected type, not the one checked last (B6)
         & $showLoggingState
@@ -1521,7 +1454,9 @@ function Show-ExchangeRetryGUI {
     $lblProtoCount = New-InlineLabel -Text '0 entries' -MarginLeft 10
     $protoBottom.Controls.AddRange(@($btnProtoExport, $btnCheckLogging, $btnToggleLogging, $lblLoggingStatus, $lblProtoCount))
 
+    $barProtoState = New-StateBar
     $protoPanel.Controls.Add($dgvProtocol)
+    $protoPanel.Controls.Add($barProtoState)
     $protoPanel.Controls.Add($protoBottom)
     $protoPanel.Controls.Add($protoToolbar)
     $tabProtocol.Controls.Add($protoPanel)
@@ -1533,30 +1468,44 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
+    $showProtoFailure = {
+        param([string]$reason)
+        # Rows of another file or filter would pass for the answer to this load
+        $script:LastProtocolData = @()
+        Set-DGVData -DGV $dgvProtocol -Data @()
+        Show-ReadState -Counter $lblProtoCount -Bar $barProtoState -View (Get-ReadFailureView -Label 'LOAD FAILED' -Reason $reason)
+        Update-StatusBar "Protocol log error: $reason"
+    }
     $btnProtoLoad.Add_Click({
         if (-not $txtProtoPath.Text) { return }
         Update-StatusBar 'Parsing protocol logs...'
         $logPath = $txtProtoPath.Text
         $maxFiles = [int]$nudProtoMax.Value
         $filterText = $txtProtoFilter.Text
-        Start-AsyncJob -Name 'ProtocolLogs' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'ProtocolLogs' -ScriptBlock {
             param($LogPath, $MaxFiles, $Filter)
-            $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles }
+            $unread = New-Object System.Collections.ArrayList
+            $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Unread = $unread }
             if ($Filter) { $p['Filter'] = $Filter }
-            return @(Parse-SmtpProtocolLog @p)
+            # A missing command or parameter ends only its statement: without the
+            # rethrow the tab would show 0 entries as if the logs were read
+            try { $rows = @(Parse-SmtpProtocolLog @p) } catch { throw }
+            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         } -Parameters @{ LogPath = $logPath; MaxFiles = $maxFiles; Filter = $filterText } -OnComplete {
             param($result)
             try {
-                $script:LastProtocolData = @($result)
+                $read = @($result) | Select-Object -First 1
+                $script:LastProtocolData = @($read.Rows)
                 Set-DGVData -DGV $dgvProtocol -Data $script:LastProtocolData
-                $lblProtoCount.Text = "$($script:LastProtocolData.Count) entries"
-                Update-StatusBar "Protocol logs: $($script:LastProtocolData.Count) entries"
+                $view = Get-LogReadView -Count $script:LastProtocolData.Count -Unread $read.Unread
+                Show-ReadState -Counter $lblProtoCount -Bar $barProtoState -View $view
+                Update-StatusBar "Protocol logs: $($view.Short)"
             } catch {
-                Update-StatusBar "Protocol UI error: $_"
+                & $showProtoFailure "$_"
             }
         } -OnError {
             param($err)
-            Update-StatusBar "Protocol log error: $err"
+            & $showProtoFailure "$err"
         }
     })
     $btnProtoExport.Add_Click({ Show-Export -Data $script:LastProtocolData -DefaultName 'protocol-logs' })
@@ -1572,16 +1521,7 @@ function Show-ExchangeRetryGUI {
             elseif ($view.IsOn) { [System.Drawing.Color]::FromArgb(200,50,50) }
             else { [System.Drawing.Color]::FromArgb(50,150,80) }
         if (-not $script:LastLoggingStatus) { return }
-        $parts = @()
-        foreach ($t in 'SendProtocol', 'ReceiveProtocol') {
-            $v = Get-ProtocolLoggingView -Status $script:LastLoggingStatus -LogType $t
-            $name = if ($t -eq 'SendProtocol') { 'Send' } else { 'Recv' }
-            $parts += if ($v.Known) { "${name}: $($v.On)/$($v.Total)" } else { "${name}: ?" }
-        }
-        $parts += if ($script:LastLoggingStatus.ConnectivityLogEnabled) { 'Conn:ON' } else { 'Conn:OFF' }
-        $parts += if ($script:LastLoggingStatus.MessageTrackingLogEnabled) { 'Track:ON' } else { 'Track:OFF' }
-        $parts += if ($script:LastLoggingStatus.PipelineTracingEnabled) { 'Pipe:ON' } else { 'Pipe:OFF' }
-        $lblLoggingStatus.Text = $parts -join ' | '
+        $lblLoggingStatus.Text = Format-LoggingState -Status $script:LastLoggingStatus
         $lblLoggingStatus.ForeColor = if ($view.IsOn) { [System.Drawing.Color]::Green } else { [System.Drawing.Color]::FromArgb(180,0,0) }
     }
     $showLoggingError = {
@@ -1601,7 +1541,7 @@ function Show-ExchangeRetryGUI {
     $refreshLoggingStatus = {
         $serverVal = & $getLoggingServer
         if (-not $serverVal) { return }
-        Start-AsyncJob -Name 'CheckLogging' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'CheckLogging' -ScriptBlock {
             param($Server)
             return Get-TransportLoggingStatus -Server $Server
         } -Parameters @{ Server = $serverVal } -OnComplete {
@@ -1611,7 +1551,7 @@ function Show-ExchangeRetryGUI {
                 & $showLoggingState
                 Update-StatusBar 'Logging status checked'
             } catch {
-                Update-StatusBar "Logging status error: $_"
+                & $showLoggingError "$_"
             }
         } -OnError {
             param($err)
@@ -1627,7 +1567,7 @@ function Show-ExchangeRetryGUI {
         if (-not $serverVal) { return }
         $logType = & $getProtoLogType
         Update-StatusBar "Reading logging state of $serverVal..."
-        Start-AsyncJob -Name 'CheckLogging' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'CheckLogging' -ScriptBlock {
             param($Server)
             return Get-TransportLoggingStatus -Server $Server
         } -Parameters @{ Server = $serverVal } -State @{ Server = $serverVal; LogType = $logType } -OnComplete {
@@ -1673,7 +1613,7 @@ function Show-ExchangeRetryGUI {
         $target = if ($view.Kind -eq 'Send') { 'organization' } else { $server }
         $logState = @{ Action = "$($view.Action)$($type)Logging"; Target = $target; Connectors = ($view.Connectors -join '; ') }
         Update-StatusBar "$($view.Action) $type logging..."
-        Start-AsyncJob -Name "$($view.Action) $type" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "$($view.Action) $type" -ScriptBlock {
             param($Server, $LogType, $Enabled, $Connector)
             Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector
         } -Parameters @{ Server = $server; LogType = $type; Enabled = $view.NewState; Connector = $view.Connectors } -State $logState -OnComplete {
@@ -1722,19 +1662,10 @@ function Show-ExchangeRetryGUI {
     $btnLogSearch = New-Btn -Text 'Search' -W 80 -Color 'Blue'
     $logSearchToolbar.Controls.AddRange(@($lblLogType, $cmbLogType, $lblLogPath, $txtLogPath, $btnLogBrowse, $lblLogPattern, $txtLogPattern, $btnLogSearch))
 
-    # Map log type dropdown to saved paths
-    $script:LogTypeMap = @{
-        0 = 'SendProtocolLog'
-        1 = 'ReceiveProtocolLog'
-        2 = 'MessageTrackingLog'
-        3 = 'ConnectivityLog'
-        4 = 'RoutingTableLog'
-        5 = 'PipelineTracingPath'
-    }
     $cmbLogType.Add_SelectedIndexChanged({
-        if ($script:LogPaths -and $cmbLogType.SelectedIndex -lt 6) {
-            $key = $script:LogTypeMap[$cmbLogType.SelectedIndex]
-            $txtLogPath.Text = "$($script:LogPaths[$key])"
+        # 'Custom...' keeps the path as it is
+        if ($script:LogPaths -and "$($cmbLogType.SelectedItem)" -ne 'Custom...') {
+            $txtLogPath.Text = Get-LogTypePath -Paths $script:LogPaths -LogType "$($cmbLogType.SelectedItem)"
         }
     })
 
@@ -1752,9 +1683,12 @@ function Show-ExchangeRetryGUI {
     $logSearchBottom = New-FlowBar -H 38
     $logSearchBottom.Dock = 'Bottom'
     $btnLogExport = New-Btn -Text 'Export...' -W 80
-    $logSearchBottom.Controls.Add($btnLogExport)
+    $lblLogCount = New-InlineLabel -Text '0 entries' -MarginLeft 10
+    $logSearchBottom.Controls.AddRange(@($btnLogExport, $lblLogCount))
+    $barLogState = New-StateBar
 
     $logSearchPanel.Controls.Add($logSplit)
+    $logSearchPanel.Controls.Add($barLogState)
     $logSearchPanel.Controls.Add($logSearchBottom)
     $logSearchPanel.Controls.Add($logSearchToolbar)
     $tabLogSearch.Controls.Add($logSearchPanel)
@@ -1766,26 +1700,43 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
+    $showLogSearchFailure = {
+        param([string]$reason)
+        $script:LastLogSearchResults = @()
+        Set-DGVData -DGV $dgvLogSearch -Data @()
+        $txtLogContext.Text = ''
+        Show-ReadState -Counter $lblLogCount -Bar $barLogState -View (Get-ReadFailureView -Label 'SEARCH FAILED' -Reason $reason)
+        Update-StatusBar "Log search error: $reason"
+    }
     $btnLogSearch.Add_Click({
         if (-not $txtLogPath.Text -or -not $txtLogPattern.Text) { return }
         Update-StatusBar 'Searching logs...'
         $logPathVal = $txtLogPath.Text
         $patternVal = $txtLogPattern.Text
-        Start-AsyncJob -Name 'LogSearch' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'LogSearch' -ScriptBlock {
             param($LogPath, $Pattern)
-            return @(Search-TransportLogs -LogPath $LogPath -Pattern $Pattern)
+            $unread = New-Object System.Collections.ArrayList
+            # A missing command or parameter ends only its statement: without the
+            # rethrow the tab would show 0 entries as if the logs were read
+            try { $rows = @(Search-TransportLogs -LogPath $LogPath -Pattern $Pattern -Unread $unread) } catch { throw }
+            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         } -Parameters @{ LogPath = $logPathVal; Pattern = $patternVal } -OnComplete {
             param($result)
             try {
-                $script:LastLogSearchResults = @($result)
+                $read = @($result) | Select-Object -First 1
+                $script:LastLogSearchResults = @($read.Rows)
+                # The context belongs to a row of the earlier search
+                $txtLogContext.Text = ''
                 Set-DGVData -DGV $dgvLogSearch -Data $script:LastLogSearchResults
-                Update-StatusBar "Log search: $($script:LastLogSearchResults.Count) results"
+                $view = Get-LogReadView -Count $script:LastLogSearchResults.Count -Unread $read.Unread
+                Show-ReadState -Counter $lblLogCount -Bar $barLogState -View $view
+                Update-StatusBar "Log search: $($view.Short)"
             } catch {
-                Update-StatusBar "Log search UI error: $_"
+                & $showLogSearchFailure "$_"
             }
         } -OnError {
             param($err)
-            Update-StatusBar "Log search error: $err"
+            & $showLogSearchFailure "$err"
         }
     })
 
@@ -1862,18 +1813,7 @@ function Show-ExchangeRetryGUI {
     $dgvHops = New-StyledDGV
     $dgvHops.Add_CellFormatting({
         param($s, $e)
-        try {
-            if ($e.RowIndex -lt 0) { return }
-            $row = $s.Rows[$e.RowIndex]
-            $delayCol = $null
-            foreach ($c in $s.Columns) { if ($c.Name -eq 'Delay') { $delayCol = $c.Index; break } }
-            if ($null -ne $delayCol) {
-                $level = Get-HopDelayLevel -Delay "$($row.Cells[$delayCol].Value)"
-                if ($level -eq 'High') { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,180,180) }
-                elseif ($level -eq 'Medium') { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,255,180) }
-                else { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(200,255,200) }
-            }
-        } catch {}
+        try { Set-RowLevelColor -Grid $s -RowIndex $e.RowIndex -Column 'Delay' -Kind 'Hop' } catch {}
     })
 
     $headerLeftPanel.Controls.Add($dgvHops)
@@ -1887,6 +1827,16 @@ function Show-ExchangeRetryGUI {
     $headerSplit.Panel2.Controls.Add($headerResultSplit)
     $tabHeaders.Controls.Add($headerSplit)
 
+    $showHeaderFailure = {
+        param([string]$label, [string]$reason)
+        # Hops of the earlier message would pass for this one
+        $script:LastHeaderResult = $null
+        Set-DGVData -DGV $dgvHops -Data @()
+        Set-DGVData -DGV $dgvXHeaders -Data @()
+        $view = Get-ReadFailureView -Label $label -Reason $reason
+        $txtHeaderInfo.Text = $view.Text
+        Update-StatusBar $view.Text
+    }
     $btnHeaderLoad.Add_Click({
         try {
             $ofd = New-Object System.Windows.Forms.OpenFileDialog
@@ -1894,7 +1844,7 @@ function Show-ExchangeRetryGUI {
             if ($ofd.ShowDialog() -eq 'OK') {
                 $txtHeaderInput.Text = [System.IO.File]::ReadAllText($ofd.FileName)
             }
-        } catch { Update-StatusBar "File load error: $_" }
+        } catch { & $showHeaderFailure 'FILE NOT LOADED' "$_" }
     })
 
     $btnHeaderAnalyze.Add_Click({
@@ -1905,92 +1855,14 @@ function Show-ExchangeRetryGUI {
             $result = Parse-EmailHeaders -HeaderText $txtHeaderInput.Text
             $script:LastHeaderResult = $result
 
-            # Info textbox
-            $sb = [System.Text.StringBuilder]::new()
-            if ($result.MessageId)  { [void]$sb.AppendLine("Message-ID : $($result.MessageId)") }
-            if ($result.From)       { [void]$sb.AppendLine("From       : $($result.From)") }
-            if ($result.To)         { [void]$sb.AppendLine("To         : $($result.To)") }
-            if ($result.Subject)    { [void]$sb.AppendLine("Subject    : $($result.Subject)") }
-            if ($result.Date)       { [void]$sb.AppendLine("Date       : $($result.Date)") }
-            if ($result.ReturnPath) { [void]$sb.AppendLine("Return-Path: $($result.ReturnPath)") }
-            [void]$sb.AppendLine("")
-            if ($result.SPF)        { [void]$sb.AppendLine("SPF        : $($result.SPF)") }
-            if ($result.DKIM)       { [void]$sb.AppendLine("DKIM       : $($result.DKIM)") }
-            if ($result.DMARC)      { [void]$sb.AppendLine("DMARC      : $($result.DMARC)") }
-            # DKIM Signatures
-            if ($result.DKIMSignatures -and $result.DKIMSignatures.Count -gt 0) {
-                foreach ($ds in $result.DKIMSignatures) {
-                    [void]$sb.AppendLine("DKIM-Sig   : d=$($ds.Domain) s=$($ds.Selector) a=$($ds.Algorithm)")
-                }
-            }
-            # ARC
-            if ($result.ARC) {
-                [void]$sb.AppendLine("")
-                [void]$sb.AppendLine("ARC        : i=$($result.ARC.Instance) d=$($result.ARC.Domain) cv=$($result.ARC.CV)")
-                if ($result.ARC.AuthResults) {
-                    [void]$sb.AppendLine("ARC-Auth   : $($result.ARC.AuthResults)")
-                }
-            }
-            if ($result.Hops) {
-                $hopCount = ($result.Hops | Measure-Object).Count
-                [void]$sb.AppendLine("")
-                [void]$sb.AppendLine("Total Hops : $hopCount")
-            }
-            $txtHeaderInfo.Text = $sb.ToString()
+            $txtHeaderInfo.Text = Format-HeaderSummary -Result $result
 
-            # Hops grid
-            if ($result.Hops) {
-                $hopsForDisplay = @()
-                $hopNum = 1
-                foreach ($hop in $result.Hops) {
-                    $hopsForDisplay += [PSCustomObject]@{
-                        '#'         = $hopNum
-                        From        = "$($hop.From)"
-                        By          = "$($hop.By)"
-                        With        = "$($hop.With)"
-                        TLS         = "$($hop.TLS)"
-                        Timestamp   = "$($hop.Timestamp)"
-                        Delay       = "$($hop.Delay)"
-                    }
-                    $hopNum++
-                }
-                Set-DGVData -DGV $dgvHops -Data $hopsForDisplay
-            }
-
-            # X-Headers (including ARC, DKIM, other non-X headers of interest)
-            $xhData = @()
-            if ($result.XHeaders -and $result.XHeaders.Count -gt 0) {
-                foreach ($key in $result.XHeaders.Keys) {
-                    $val = $result.XHeaders[$key]
-                    if ($val -is [System.Collections.Generic.List[string]]) {
-                        foreach ($v in $val) {
-                            $xhData += [PSCustomObject]@{ Header = $key; Value = $v }
-                        }
-                    } else {
-                        $xhData += [PSCustomObject]@{ Header = $key; Value = "$val" }
-                    }
-                }
-            }
-            # Add other notable headers
-            $notable = @('Arc-Seal','Arc-Authentication-Results','Arc-Message-Signature',
-                         'Dkim-Signature','DKIM-Signature','List-Unsubscribe','List-Unsubscribe-Post',
-                         'Received-SPF','Content-Type','Content-Transfer-Encoding','Mime-Version')
-            foreach ($nh in $notable) {
-                if ($result.AllHeaders -and $result.AllHeaders.Contains($nh)) {
-                    $val = $result.AllHeaders[$nh]
-                    if ($val -is [System.Collections.Generic.List[string]]) {
-                        foreach ($v in $val) {
-                            $xhData += [PSCustomObject]@{ Header = $nh; Value = $v }
-                        }
-                    } else {
-                        $xhData += [PSCustomObject]@{ Header = $nh; Value = "$val" }
-                    }
-                }
-            }
-            if ($xhData.Count -gt 0) { Set-DGVData -DGV $dgvXHeaders -Data $xhData }
+            # Also when there are none: the rows of the earlier message must go
+            Set-DGVData -DGV $dgvHops -Data @(Get-HopRows -Hops $result.Hops)
+            Set-DGVData -DGV $dgvXHeaders -Data @(Get-HeaderRows -Result $result)
 
             Update-StatusBar 'Header analysis complete'
-        } catch { Update-StatusBar "Header error: $_" }
+        } catch { & $showHeaderFailure 'ANALYSIS FAILED' "$_" }
     })
 
     $btnHeaderExport.Add_Click({
@@ -2041,7 +1913,7 @@ function Show-ExchangeRetryGUI {
         $domain = $txtDnsDomain.Text.Trim()
         $extDns = $txtDnsExternal.Text.Trim()
         Update-StatusBar "Checking DNS for $domain (internal + external)..."
-        Start-AsyncJob -Name "DNS $domain" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "DNS $domain" -ScriptBlock {
             param($Domain, $ExternalDns)
             # Internal view: the system resolver (usually AD DNS with the internal zone).
             # External view: a public resolver, i.e. what the rest of the world sees.
@@ -2062,27 +1934,11 @@ function Show-ExchangeRetryGUI {
             param($result, $state)
             try {
                 $data = @($result) | Select-Object -First 1
-                $sb = [System.Text.StringBuilder]::new()
-                [void]$sb.AppendLine('=' * 60)
-                [void]$sb.AppendLine("DOMAIN MAIL HEALTH: $($state.Domain)")
-                [void]$sb.AppendLine('=' * 60)
-
-                [void]$sb.Append((Format-DnsHealthSection -Result $data.Internal -Title 'INTERNAL VIEW (system DNS)'))
-
-                if ($data.External) {
-                    [void]$sb.Append((Format-DnsHealthSection -Result $data.External -Title "EXTERNAL VIEW ($($data.ExternalDns))"))
-                } elseif ($data.ExternalDns) {
-                    [void]$sb.AppendLine('')
-                    [void]$sb.AppendLine("---------- EXTERNAL VIEW ($($data.ExternalDns)) ----------")
-                    [void]$sb.AppendLine("  Query failed: $($data.ExternalError)")
-                    [void]$sb.AppendLine('  (check firewall: outbound DNS 53/udp+tcp to the external resolver)')
-                }
-
-                $txtDnsResults.Text = $sb.ToString()
-                $ih = "$($data.Internal.Health)".ToUpper()
-                $eh = if ($data.External) { "$($data.External.Health)".ToUpper() } else { 'N/A' }
-                Update-StatusBar "DNS check: internal=$ih, external=$eh"
+                $view = Get-DnsHealthView -Domain $state.Domain -Data $data
+                $txtDnsResults.Text = $view.Text
+                Update-StatusBar $view.Status
             } catch {
+                $txtDnsResults.Text = "Error: $_"
                 Update-StatusBar "DNS UI error: $_"
             }
         } -OnError {
@@ -2105,38 +1961,33 @@ function Show-ExchangeRetryGUI {
     $tabRules.Controls.Add($dgvRules)
     $tabRules.Controls.Add($rulesToolbar)
 
+    $showRulesFailure = {
+        param([string]$reason)
+        $script:LastRulesData = @()
+        Set-DGVData -DGV $dgvRules -Data @()
+        $view = Get-ReadFailureView -Label 'RULES UNAVAILABLE' -Reason $reason
+        $lblRulesState.Text = $view.Text
+        $lblRulesState.ForeColor = Get-LevelColor $view.Level
+        Update-StatusBar "Rules error: $reason"
+    }
     $btnLoadRules.Add_Click({
         Update-StatusBar 'Loading transport rules...'
-        Start-AsyncJob -Name 'TransportRules' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'TransportRules' -ScriptBlock {
             return @(Get-ExchangeTransportRules)
         } -OnComplete {
             param($result)
             try {
                 $script:LastRulesData = @($result)
-                $display = $result | ForEach-Object {
-                    [PSCustomObject]@{
-                        Name       = $_.Name
-                        State      = $_.State
-                        Priority   = $_.Priority
-                        Mode       = $_.Mode
-                        Conditions = $_.Conditions
-                        Actions    = $_.Actions
-                    }
-                }
-                Set-DGVData -DGV $dgvRules -Data @($display)
+                Set-DGVData -DGV $dgvRules -Data @(Get-RuleRows -Rules $script:LastRulesData)
                 $lblRulesState.Text = "$($script:LastRulesData.Count) rule(s)"
                 $lblRulesState.ForeColor = [System.Drawing.Color]::DimGray
                 Update-StatusBar "Transport rules: $($script:LastRulesData.Count) loaded"
             } catch {
-                Update-StatusBar "Rules UI error: $_"
+                & $showRulesFailure "$_"
             }
         } -OnError {
             param($err)
-            $script:LastRulesData = @()
-            Set-DGVData -DGV $dgvRules -Data @()
-            $lblRulesState.Text = "RULES UNAVAILABLE: $err"
-            $lblRulesState.ForeColor = [System.Drawing.Color]::Red
-            Update-StatusBar "Rules error: $err"
+            & $showRulesFailure "$err"
         }
     })
 
@@ -2153,11 +2004,7 @@ function Show-ExchangeRetryGUI {
             $detailForm.Size = New-Object System.Drawing.Size(600, 400)
             $detailForm.StartPosition = 'CenterParent'
             $detailTxt = New-ConsoleTextBox
-            $sb = [System.Text.StringBuilder]::new()
-            foreach ($prop in $ruleObj.PSObject.Properties) {
-                [void]$sb.AppendLine("$($prop.Name): $($prop.Value)")
-            }
-            $detailTxt.Text = $sb.ToString()
+            $detailTxt.Text = Format-RuleCard -Rule $ruleObj
             $detailForm.Controls.Add($detailTxt)
             $detailForm.ShowDialog()
         } catch {}
@@ -2180,18 +2027,7 @@ function Show-ExchangeRetryGUI {
     $dgvCerts = New-StyledDGV
     $dgvCerts.Add_CellFormatting({
         param($s, $e)
-        try {
-            if ($e.RowIndex -lt 0) { return }
-            $row = $s.Rows[$e.RowIndex]
-            $statusCol = $null
-            foreach ($c in $s.Columns) { if ($c.Name -eq 'Status') { $statusCol = $c.Index; break } }
-            if ($null -ne $statusCol) {
-                $val = "$($row.Cells[$statusCol].Value)"
-                if ($val -eq 'Expired')  { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,180,180) }
-                elseif ($val -eq 'Expiring') { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(255,255,180) }
-                elseif ($val -eq 'Valid')    { $row.DefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(200,255,200) }
-            }
-        } catch {}
+        try { Set-RowLevelColor -Grid $s -RowIndex $e.RowIndex -Column 'Status' -Kind 'Certificate' } catch {}
     })
     $certSplit.Panel1.Controls.Add($dgvCerts)
 
@@ -2201,9 +2037,19 @@ function Show-ExchangeRetryGUI {
     $tabCerts.Controls.Add($certSplit)
     $tabCerts.Controls.Add($certsToolbar)
 
+    $showCertsFailure = {
+        param([string]$reason)
+        $script:LastCertData = @()
+        Set-DGVData -DGV $dgvCerts -Data @()
+        $view = Get-ReadFailureView -Label 'CERTIFICATES UNAVAILABLE' -Reason $reason
+        $txtCertBindings.Text = $view.Text
+        $lblCertsState.Text = $view.Text
+        $lblCertsState.ForeColor = Get-LevelColor $view.Level
+        Update-StatusBar "Cert error: $reason"
+    }
     $btnLoadCerts.Add_Click({
         Update-StatusBar 'Loading certificates...'
-        Start-AsyncJob -Name 'Certificates' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'Certificates' -ScriptBlock {
             $certs = @(Get-ExchangeCertificates)
             $failures = New-Object System.Collections.ArrayList
             $bindings = @(Get-ConnectorCertificateBindings -Failures $failures)
@@ -2211,49 +2057,19 @@ function Show-ExchangeRetryGUI {
         } -OnComplete {
             param($result)
             try {
-                $certs = $result.Certs
-                $bindings = $result.Bindings
-                $script:LastCertData = @($certs)
-                $display = $certs | ForEach-Object {
-                    [PSCustomObject]@{
-                        Subject         = $_.Subject
-                        Issuer          = $_.Issuer
-                        NotAfter        = "$($_.NotAfter)"
-                        DaysUntilExpiry = $_.DaysUntilExpiry
-                        Status          = $_.Status
-                        Services        = "$($_.Services)"
-                    }
-                }
-                Set-DGVData -DGV $dgvCerts -Data @($display)
-
-                $sb = [System.Text.StringBuilder]::new()
-                [void]$sb.AppendLine("CONNECTOR CERTIFICATE BINDINGS")
-                [void]$sb.AppendLine("=" * 60)
-                foreach ($f in @($result.Failures)) { [void]$sb.AppendLine("ERROR: $f") }
-                foreach ($b in $bindings) {
-                    [void]$sb.AppendLine("[$($b.ConnectorType)] $($b.ConnectorName)")
-                    if ($b.CertSubject) {
-                        [void]$sb.AppendLine("  Cert: $($b.CertSubject)  Status: $($b.CertStatus)  Expires: $($b.CertExpiry)")
-                    } else {
-                        [void]$sb.AppendLine("  No certificate bound")
-                    }
-                    [void]$sb.AppendLine("")
-                }
-                $txtCertBindings.Text = $sb.ToString()
+                $data = @($result) | Select-Object -First 1
+                $script:LastCertData = @($data.Certs)
+                Set-DGVData -DGV $dgvCerts -Data @(Get-CertificateRows -Certificates $script:LastCertData)
+                $txtCertBindings.Text = Format-CertificateBindings -Bindings $data.Bindings -Failures $data.Failures
                 $lblCertsState.Text = "$($script:LastCertData.Count) certificate(s)"
                 $lblCertsState.ForeColor = [System.Drawing.Color]::DimGray
                 Update-StatusBar "Certificates: $($script:LastCertData.Count) loaded"
             } catch {
-                Update-StatusBar "Cert UI error: $_"
+                & $showCertsFailure "$_"
             }
         } -OnError {
             param($err)
-            $script:LastCertData = @()
-            Set-DGVData -DGV $dgvCerts -Data @()
-            $txtCertBindings.Text = "Error: $err"
-            $lblCertsState.Text = "CERTIFICATES UNAVAILABLE: $err"
-            $lblCertsState.ForeColor = [System.Drawing.Color]::Red
-            Update-StatusBar "Cert error: $err"
+            & $showCertsFailure "$err"
         }
     })
 
@@ -2288,33 +2104,44 @@ function Show-ExchangeRetryGUI {
         $btnConnLogLoad, $btnConnLogExport, $lblConnLogCount))
 
     $dgvConnLog = New-StyledDGV
+    $barConnLogState = New-StateBar
     $tabConnLogs.Controls.Add($dgvConnLog)
+    $tabConnLogs.Controls.Add($barConnLogState)
     $tabConnLogs.Controls.Add($connLogToolbar)
 
     $script:LastConnLogData = @()
+    $script:ConnLogUnread = @()
+    $script:ConnLogFailed = $false
 
     # Current filter applied to the already-loaded rows (no re-parse needed)
     $getConnLogFiltered = {
-        $filtered = @($script:LastConnLogData)
-        $f = $txtConnLogFilter.Text
-        if ($f) {
-            $filtered = @($filtered | Where-Object {
-                $match = $false
-                foreach ($prop in $_.PSObject.Properties) {
-                    if ($prop.Value -and "$($prop.Value)" -like "*$f*") { $match = $true; break }
-                }
-                $match
-            })
-        }
-        return ,$filtered
+        return ,@(Select-RowByText -Data $script:LastConnLogData -Text $txtConnLogFilter.Text)
     }
 
+    $showConnLogFailure = {
+        param([string]$reason)
+        $script:LastConnLogData = @()
+        $script:ConnLogUnread = @()
+        $script:ConnLogFailed = $true
+        Set-DGVData -DGV $dgvConnLog -Data @()
+        Show-ReadState -Counter $lblConnLogCount -Bar $barConnLogState -View (Get-ReadFailureView -Label 'LOAD FAILED' -Reason $reason)
+        Update-StatusBar "Connectivity log error: $reason"
+    }
     $applyConnLogFilter = {
+        # Typing in the filter must not turn 'failed' into '0 / 0 entries'
+        if ($script:ConnLogFailed) { return }
         try {
             $filtered = & $getConnLogFiltered
             Set-DGVData -DGV $dgvConnLog -Data $filtered
-            $lblConnLogCount.Text = "$(@($filtered).Count) / $(@($script:LastConnLogData).Count) entries"
-        } catch {}
+            $view = Get-LogReadView -Count $script:LastConnLogData.Count -Shown @($filtered).Count -Unread $script:ConnLogUnread
+            if (-not $view.Text -and $barConnLogState.Text -like 'LOG PATHS*') {
+                $view.Text = $barConnLogState.Text
+                $view.Level = 'Error'
+            }
+            Show-ReadState -Counter $lblConnLogCount -Bar $barConnLogState -View $view
+        } catch {
+            & $showConnLogFailure "$_"
+        }
     }
     $txtConnLogFilter.Add_TextChanged($applyConnLogFilter)
 
@@ -2330,21 +2157,29 @@ function Show-ExchangeRetryGUI {
         $connPath = $txtConnLogPath.Text
         $maxFiles = [int]$nudConnLogMax.Value
         Update-StatusBar 'Parsing connectivity logs...'
-        Start-AsyncJob -Name 'ConnectivityLogs' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'ConnectivityLogs' -ScriptBlock {
             param($LogPath, $MaxFiles)
-            return @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles)
+            $unread = New-Object System.Collections.ArrayList
+            # A missing command or parameter ends only its statement: without the
+            # rethrow the tab would show 0 entries as if the logs were read
+            try { $rows = @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles -Unread $unread) } catch { throw }
+            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         } -Parameters @{ LogPath = $connPath; MaxFiles = $maxFiles } -OnComplete {
             param($result)
             try {
-                $script:LastConnLogData = @($result)
+                $read = @($result) | Select-Object -First 1
+                $script:LastConnLogData = @($read.Rows)
+                $script:ConnLogUnread = @($read.Unread)
+                $script:ConnLogFailed = $false
+                $barConnLogState.Text = ''
                 & $applyConnLogFilter
-                Update-StatusBar "Connectivity logs: $(@($result).Count) entries loaded"
+                if (-not $script:ConnLogFailed) { Update-StatusBar "Connectivity logs: $($lblConnLogCount.Text)" }
             } catch {
-                Update-StatusBar "Connectivity log UI error: $_"
+                & $showConnLogFailure "$_"
             }
         } -OnError {
             param($err)
-            Update-StatusBar "Connectivity log error: $err"
+            & $showConnLogFailure "$err"
         }
     })
 
@@ -2453,7 +2288,7 @@ function Show-ExchangeRetryGUI {
         $statsParams['ScopeError'] = Get-ScopeError
 
         # Every event of the period, the same reader as the Dashboard and Summary (W1)
-        Start-AsyncJob -Name "Statistics ($periodText)" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "Statistics ($periodText)" -ScriptBlock {
             param($Params)
             return Get-StatisticsData @Params
         } -Parameters @{ Params = $statsParams } -State @{ Period = $periodText } -OnComplete {
@@ -2534,11 +2369,18 @@ function Show-ExchangeRetryGUI {
     $reportsPanel.Controls.Add($reportsToolbar)
     $tabReports.Controls.Add($reportsPanel)
 
+    $showReportFailure = {
+        param([string]$reason)
+        # Save must not write the earlier report under a new name
+        $script:LastReportText = $null
+        $txtReport.Text = (Get-ReadFailureView -Label 'REPORT FAILED' -Reason $reason).Text
+        Update-StatusBar "Report error: $reason"
+    }
     $btnRunReport.Add_Click({
         $reportType = $cmbReportType.SelectedItem.ToString()
         Update-StatusBar "Running $reportType report..."
         $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name "Report: $reportType" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "Report: $reportType" -ScriptBlock {
             param($ReportType, $Server, $ScopeError)
             $p = @{ ReportType = $ReportType; ScopeError = $ScopeError }
             if (@($Server).Count -gt 0) { $p['Server'] = $Server }
@@ -2551,12 +2393,11 @@ function Show-ExchangeRetryGUI {
                 Write-OperatorLog -Action 'RunReport' -Target $state.ReportType
                 Update-StatusBar "$($state.ReportType) report generated"
             } catch {
-                Update-StatusBar "Report UI error: $_"
+                & $showReportFailure "$_"
             }
         } -OnError {
             param($err)
-            $txtReport.Text = "Error: $err"
-            Update-StatusBar "Report error: $err"
+            & $showReportFailure "$err"
         }
     })
 
@@ -2590,11 +2431,33 @@ function Show-ExchangeRetryGUI {
         param([string]$path)
         if (-not $path) { return }
         try { Remove-ExchangeRemoteModule -Path $path }
-        catch {
-            if ($script:JobConsole) {
-                $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   $_`r`n")
-            }
+        catch { Write-AsyncLog WARN "$_" }
+    }
+
+    # Helper: put the log paths of the connected server into the tabs. Without
+    # paths the fields are emptied: those of the previous server would be read
+    # as if they were of this one. 'Custom...' keeps what the operator typed.
+    $setLogPaths = {
+        param($paths)
+        $script:LogPaths = $paths
+        $txtProtoPath.Text = Get-LogTypePath -Paths $paths -LogType "$($cmbProtoType.SelectedItem)"
+        $txtConnLogPath.Text = Get-LogTypePath -Paths $paths -LogType 'Connectivity'
+        if ("$($cmbLogType.SelectedItem)" -ne 'Custom...') {
+            $txtLogPath.Text = Get-LogTypePath -Paths $paths -LogType "$($cmbLogType.SelectedItem)"
         }
+    }
+    $showLogPathsFailure = {
+        param([string]$reason)
+        # The fields are empty since the Connect; a path typed meanwhile stays
+        $view = Get-ReadFailureView -Label 'LOG PATHS UNAVAILABLE' -Reason $reason
+        foreach ($bar in $barProtoState, $barLogState, $barConnLogState) {
+            # The state of the rows on the tab matters more
+            if ($bar.Text -and $bar.Text -notlike 'LOG PATHS*') { continue }
+            $bar.Text = $view.Text
+            $bar.ForeColor = Get-LevelColor $view.Level
+            $bar.Visible = $true
+        }
+        Update-StatusBar "Log paths: $reason"
     }
 
     # Helper: finish connect UI (shared by EMS and remote paths)
@@ -2610,7 +2473,7 @@ function Show-ExchangeRetryGUI {
         if ($serversError) {
             $lblConnStatus.Text += ' (server list not read)'
             $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
-            $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   Transport server list not read, (All Servers) covers $server only: $serversError`r`n")
+            Write-AsyncLog WARN "Transport server list not read, (All Servers) covers $server only: $serversError"
         }
         $btnConnect.Enabled = $true
         $btnDisconnect.Visible = $true
@@ -2636,48 +2499,33 @@ function Show-ExchangeRetryGUI {
         Update-StatusBar "Connected to $server"
 
         # Fetch log paths from transport config
-        Start-AsyncJob -Name 'LogPaths' -Form $form -ScriptBlock {
+        & $setLogPaths $null
+        Start-AsyncJob -Name 'LogPaths' -ScriptBlock {
             param($Server)
             return Get-TransportLogPaths -Server $Server
-        } -Parameters @{ Server = $server } -OnComplete {
-            param($result)
+        } -Parameters @{ Server = $server } -State @{ Server = $server } -OnComplete {
+            param($result, $state)
+            # An answer of the server connected before must not touch the paths of this one
+            if (-not (Test-ConnectedTo $state.Server)) { return }
             try {
-                # Build hashtable from PSCustomObject properties for easy lookup
-                $lp = @{
-                    SendProtocolLog    = "$($result.SendProtocolLog)"
-                    ReceiveProtocolLog = "$($result.ReceiveProtocolLog)"
-                    MessageTrackingLog = "$($result.MessageTrackingLog)"
-                    ConnectivityLog    = "$($result.ConnectivityLog)"
-                    RoutingTableLog    = "$($result.RoutingTableLog)"
-                    PipelineTracingPath = "$($result.PipelineTracingPath)"
-                    ServerName         = "$($result.ServerName)"
+                $paths = ConvertTo-LogPathTable -Paths (@($result) | Select-Object -First 1)
+                if (-not $paths['ServerName']) { throw 'the server returned no transport service' }
+                & $setLogPaths $paths
+                foreach ($bar in $barProtoState, $barLogState, $barConnLogState) {
+                    if ($bar.Text -like 'LOG PATHS*') { $bar.Text = ''; $bar.Visible = $false }
                 }
-                $script:LogPaths = $lp
-
-                # Auto-populate Protocol Logs path (Send by default)
-                $sendPath = $lp['SendProtocolLog']
-                if ($sendPath) { $txtProtoPath.Text = $sendPath }
-
-                # Auto-populate Log Search path based on current dropdown
-                $logTypeIdx = $cmbLogType.SelectedIndex
-                if ($logTypeIdx -lt 6) {
-                    $key = $script:LogTypeMap[$logTypeIdx]
-                    $p = $lp[$key]
-                    if ($p) { $txtLogPath.Text = $p }
-                }
-
-                # Auto-populate Diagnostics > Connectivity Logs path
-                $connPath = $lp['ConnectivityLog']
-                if ($connPath) { $txtConnLogPath.Text = $connPath }
-
-                Update-StatusBar "Log paths loaded from $($lp['ServerName'])"
+                Update-StatusBar "Log paths loaded from $($paths['ServerName'])"
             } catch {
-                Update-StatusBar "Log paths error: $_"
+                & $showLogPathsFailure "$_"
             }
-        } -OnError { param($err) Update-StatusBar "Log paths: $err" }
+        } -OnError {
+            param($err, $state)
+            if (-not (Test-ConnectedTo $state.Server)) { return }
+            & $showLogPathsFailure "$err"
+        }
 
         # Populate the DNS check dropdown with the organization's accepted domains
-        Start-AsyncJob -Name 'AcceptedDomains' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'AcceptedDomains' -ScriptBlock {
             return @(Get-ExchangeAcceptedDomains)
         } -OnComplete {
             param($result)
@@ -2762,16 +2610,14 @@ function Show-ExchangeRetryGUI {
             # the job fails and OnError reports why; nothing is marked Connected.
             # With a registered snap-in the jobs load Exchange cmdlets from it, so a
             # failed export is only a warning there (V4).
-            Start-AsyncJob -Name "Connect $server" -Form $form -ScriptBlock {
+            Start-AsyncJob -Name "Connect $server" -ScriptBlock {
                 param($Server, $AllowMissingModule)
                 return Open-ExchangeRemoteModule -Server $Server -AllowMissingModule:$AllowMissingModule
             } -Parameters @{ Server = $server; AllowMissingModule = [bool]$script:ExchangeSnapin } -State @{ Server = $server } -OnComplete {
                 param($result, $state)
                 $switched = $false
                 try {
-                    if ($result.ModuleWarning -and $script:JobConsole) {
-                        $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   $($result.ModuleWarning); jobs use snap-in $($script:ExchangeSnapin)`r`n")
-                    }
+                    if ($result.ModuleWarning) { Write-AsyncLog WARN "$($result.ModuleWarning); jobs use snap-in $($script:ExchangeSnapin)" }
                     # The module was exported in the Connect job's runspace; register it
                     # before completeConnect starts the first background jobs
                     $oldModule = Get-AsyncExchangeModule
@@ -2932,9 +2778,7 @@ function Show-ExchangeRetryGUI {
     # --- Leftovers of instances that crashed or closed during Connect (V3) -----
     try {
         $stale = Remove-StaleExchangeRemoteModules
-        foreach ($f in @($stale.Failed)) {
-            $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   $f`r`n")
-        }
+        foreach ($f in @($stale.Failed)) { Write-AsyncLog WARN "$f" }
     } catch {}
 
     # --- Auto-connect when running inside EMS --------------------------------

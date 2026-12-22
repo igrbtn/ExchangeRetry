@@ -1784,6 +1784,7 @@ function Trace-CrossServerMessage {
     )
 
     $allResults = [System.Collections.Generic.List[PSObject]]::new()
+    $failures = [System.Collections.Generic.List[PSObject]]::new()
 
     foreach ($srv in $Servers) {
         try {
@@ -1810,20 +1811,18 @@ function Trace-CrossServerMessage {
             }
         }
         catch {
-            # Skip servers that error; include a diagnostic entry
-            $allResults.Add([PSCustomObject]@{
-                Timestamp       = [datetime]::MinValue
-                ServerHostname  = $srv
-                EventId         = 'QUERY_ERROR'
-                Source           = 'CrossServerTrace'
-                SourceContext    = $_.Exception.Message
-                ClientIp        = $null; ClientHostname = $null; OriginalClientIp = $null
-                ServerIp        = $null; ConnectorId = $null
-                InternalMessageId = $null; MessageId = $MessageId
-                Recipients      = $null; RecipientStatus = $null
-                Sender          = $null; ReturnPath = $null; Directionality = $null
-                MessageSubject  = $null; TotalBytes = $null; RecipientCount = $null
-                MessageLatency  = $null; MessageLatencyType = $null
+            # Same columns as an event: a table takes its columns from the first row
+            $failures.Add([PSCustomObject]@{
+                Timestamp      = $null
+                ClientIp       = $null; ClientHostname = $null; ServerIp = $null
+                ServerHostname = $srv
+                ConnectorId    = $null
+                Source         = 'CrossServerTrace'
+                EventId        = 'QUERY_ERROR'
+                InternalMessageId = $null; MessageId = $MessageId; Recipients = $null
+                Sender         = $null; ReturnPath = $null; Directionality = $null
+                Subject        = $null; TotalBytes = $null; RecipientCount = $null
+                SourceContext  = $_.Exception.Message
             })
         }
     }
@@ -1832,7 +1831,8 @@ function Trace-CrossServerMessage {
     $unique = $allResults |
         Sort-Object Timestamp, ServerHostname, EventId, Source -Unique
 
-    return ($unique | Sort-Object Timestamp)
+    # Servers that did not answer go last
+    return @($unique | Sort-Object Timestamp) + @($failures)
 }
 
 function Get-RecentErrorRead {
@@ -2236,6 +2236,23 @@ function Read-LogLines {
     finally { $fs.Dispose() }
 }
 
+function Get-LogDisplayName {
+    # Path below the folder that was read: the same file name may be in several subfolders
+    param([System.IO.FileInfo]$File, [string]$LogPath)
+    $root = (Get-Item $LogPath).FullName.TrimEnd('\', '/')
+    if ($File.FullName.Length -gt $root.Length + 1 -and $File.FullName.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+        return $File.FullName.Substring($root.Length + 1)
+    }
+    $File.Name
+}
+
+function Assert-LogFileRead {
+    # An empty table must not stand for logs nobody could open
+    param([array]$Files, [System.Collections.ArrayList]$Unread)
+    if ($null -eq $Unread -or $Unread.Count -lt $Files.Count) { return }
+    throw "none of the $($Files.Count) log file(s) could be read, first $($Unread[0].File): $($Unread[0].Reason)"
+}
+
 function Parse-SmtpProtocolLog {
     [CmdletBinding()]
     param(
@@ -2244,7 +2261,11 @@ function Parse-SmtpProtocolLog {
 
         [string]$Filter,
 
-        [int]$MaxFiles = 50
+        [int]$MaxFiles = 50,
+
+        # Files that could not be read go here (File, Reason) instead of the error
+        # stream; when none could be read the call throws
+        [System.Collections.ArrayList]$Unread
     )
 
     try {
@@ -2254,7 +2275,8 @@ function Parse-SmtpProtocolLog {
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
-                Get-ChildItem -Path "$LogPath\*" -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                # No \* here: with it PowerShell 5.1 leaves out the subfolders
+                Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
@@ -2273,8 +2295,9 @@ function Parse-SmtpProtocolLog {
             $lines = $null
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
-                # Active log may be exclusively locked; skip it, surface as warning
-                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                # Active log may be exclusively locked
+                if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
 
@@ -2319,6 +2342,7 @@ function Parse-SmtpProtocolLog {
             }
         }
 
+        Assert-LogFileRead -Files $files -Unread $Unread
         return $results
     }
     catch {
@@ -2337,7 +2361,11 @@ function Search-TransportLogs {
 
         [int]$ContextLines = 2,
 
-        [int]$MaxFiles = 50
+        [int]$MaxFiles = 50,
+
+        # Files that could not be read go here (File, Reason) instead of the error
+        # stream; when none could be read the call throws
+        [System.Collections.ArrayList]$Unread
     )
 
     try {
@@ -2354,7 +2382,8 @@ function Search-TransportLogs {
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
-                Get-ChildItem -Path "$LogPath\*" -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                # No \* here: with it PowerShell 5.1 leaves out the subfolders
+                Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
@@ -2371,7 +2400,8 @@ function Search-TransportLogs {
             $lines = $null
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
-                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
             for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -2395,6 +2425,7 @@ function Search-TransportLogs {
             }
         }
 
+        Assert-LogFileRead -Files $files -Unread $Unread
         return $results
     }
     catch {
@@ -2410,7 +2441,11 @@ function Parse-ConnectivityLog {
 
         [string]$Filter,
 
-        [int]$MaxFiles = 50
+        [int]$MaxFiles = 50,
+
+        # Files that could not be read go here (File, Reason) instead of the error
+        # stream; when none could be read the call throws
+        [System.Collections.ArrayList]$Unread
     )
 
     try {
@@ -2420,7 +2455,8 @@ function Parse-ConnectivityLog {
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
-                Get-ChildItem -Path "$LogPath\*" -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                # No \* here: with it PowerShell 5.1 leaves out the subfolders
+                Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
@@ -2439,7 +2475,8 @@ function Parse-ConnectivityLog {
             $lines = $null
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
-                Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)"
+                if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
 
@@ -2480,6 +2517,7 @@ function Parse-ConnectivityLog {
             }
         }
 
+        Assert-LogFileRead -Files $files -Unread $Unread
         return $results
     }
     catch {
@@ -2967,12 +3005,15 @@ function Get-DashboardData {
         }
     }
 
-    [void](& $buildStats '1 hour' 1)
+    $stats1 = & $buildStats '1 hour' 1
     $stats24 = & $buildStats '24 hours' 24
 
     # -- Connector Health --
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('CONNECTOR HEALTH')
+    # No numbers for connectors that were not read: 0 would read as 'none exist'
+    $sendInfo = @{ Total = $null; Enabled = $null; Disabled = $null; Error = $null }
+    $receiveInfo = $sendInfo.Clone()
     try {
         # @(): a single connector comes back as a scalar without .Count (B11)
         $sendConn = @(Get-SendConnector -ErrorAction Stop)
@@ -2980,8 +3021,10 @@ function Get-DashboardData {
         $enabledSend = @($sendConn | Where-Object { $_.Enabled }).Count
         [void]$sb.AppendLine("    Enabled  : $enabledSend")
         [void]$sb.AppendLine("    Disabled : $($sendConn.Count - $enabledSend)")
+        $sendInfo = @{ Total = $sendConn.Count; Enabled = $enabledSend; Disabled = $sendConn.Count - $enabledSend; Error = $null }
     }
     catch {
+        $sendInfo.Error = "$_"
         [void]$sb.AppendLine("  Send Connectors: ERROR - $_")
     }
 
@@ -2996,14 +3039,19 @@ function Get-DashboardData {
         $enabledRcv = @($rcvConn | Where-Object { $_.Enabled }).Count
         [void]$sb.AppendLine("    Enabled  : $enabledRcv")
         [void]$sb.AppendLine("    Disabled : $($rcvConn.Count - $enabledRcv)")
+        $receiveInfo = @{ Total = $rcvConn.Count; Enabled = $enabledRcv; Disabled = $rcvConn.Count - $enabledRcv; Error = $null }
     }
     catch {
+        $receiveInfo.Error = "$_"
         [void]$sb.AppendLine("  Receive Connectors: ERROR - $_")
     }
 
     return [PSCustomObject]@{
         Text          = $sb.ToString()
         DeliveryStats = $stats24
+        DeliveryStats1h = $stats1
+        SendConnectors  = [PSCustomObject]$sendInfo
+        ReceiveConnectors = [PSCustomObject]$receiveInfo
         QueueData     = $queueData
         QueueError    = $queueError
         QueueIncomplete = $queueIncomplete
