@@ -5,7 +5,7 @@
     Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
     builds the message route across servers, generates reports.
 .NOTES
-    Version: 0.7.8
+    Version: 0.7.9
     Without the Exchange Management Shell, -Server opens a Kerberos session to
     http://<Server>/PowerShell/ and closes it at the end.
     Exit code: 0 - done (also when nothing was found), 1 - an error.
@@ -498,11 +498,16 @@ $script:ReportFailures = 0
 
 function Invoke-TrackSearch {
     param([hashtable]$TraceParams)
-    $traceErrors = @()
-    $results = @(Trace-ExchangeMessage @TraceParams -ErrorVariable traceErrors | Sort-Object Timestamp)
-    # A server of several that failed is a non-terminating error (already shown): still an error
-    if ($traceErrors.Count -gt 0) { $script:ExitCode = 1 }
+    $read = Get-MessageTrackingRead @TraceParams
+    $results = @($read.Events)
+    if ($read.Errors.Count -gt 0) {
+        Write-Error -Message "Some servers failed: $($read.Errors -join '; ')" -ErrorAction Continue
+        $script:ExitCode = 1
+    }
     Format-MessageTrace -TrackingResults $results
+    # Not an error: the events shown are right, there may be more of them (R10)
+    $note = Format-TrackingLimitNote -Servers $read.LimitedServers -ResultSize $read.ResultSize
+    if ($note) { Write-Host $note -ForegroundColor Yellow }
     if ($OutputFile) {
         Export-Results -Data $results -FilePath $OutputFile -Format $OutputFormat
     }

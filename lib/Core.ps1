@@ -51,6 +51,32 @@ function Get-LocalExchangeServer {
     return $null
 }
 
+function Assert-ExchangeServerName {
+    <#
+    .SYNOPSIS
+        Throws unless the value is a plain host name, FQDN or IPv4 address (R15).
+        It goes into http://<Server>/PowerShell/, so a slash, port, '@' or space
+        would send the Kerberos logon somewhere else than the operator thinks.
+    #>
+    [CmdletBinding()]
+    param([string]$Server)
+
+    $label = '[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?'
+    if ($Server.Length -gt 253 -or $Server -notmatch "\A$label(\.$label)*\z") {
+        throw "'$Server' is not a server name: use a host name or FQDN such as ex01.contoso.com, without http://, port or path"
+    }
+}
+
+function New-ExchangeRemoteModulePath {
+    # One folder per process and connection: a second instance connected to another
+    # server must not overwrite the module the first one uses. PID and process start
+    # time in the name let a later start tell leftovers of a dead process from
+    # folders of a live one (Remove-StaleExchangeRemoteModules).
+    Join-Path ([System.IO.Path]::GetTempPath()) (
+        'ExchangeRetryRemote-{0}-{1}-{2}' -f $PID, (Get-ProcessStartStamp -Id $PID),
+        [guid]::NewGuid().ToString('N').Substring(0, 12))
+}
+
 function Connect-ExchangeRemote {
     [CmdletBinding()]
     param(
@@ -62,7 +88,9 @@ function Connect-ExchangeRemote {
         [string]$ConfigurationName = 'Microsoft.Exchange'
     )
 
+    Assert-ExchangeServerName -Server $Server
     $session = $null
+    $module = $null
     try {
         $sessionParams = @{
             ConfigurationName = $ConfigurationName
@@ -76,7 +104,7 @@ function Connect-ExchangeRemote {
 
         $session = New-PSSession @sessionParams
 
-        $null = Import-PSSession -Session $session -DisableNameChecking -AllowClobber -ErrorAction Stop
+        $module = Import-PSSession -Session $session -DisableNameChecking -AllowClobber -ErrorAction Stop
 
         # Export an implicit-remoting module for async runspaces: without Exchange
         # installed locally they cannot Add-PSSnapin, and the session imported above
@@ -85,13 +113,7 @@ function Connect-ExchangeRemote {
         # of Get-ExchangeRemoteModule back to the UI runspace (Set-AsyncExchangeModule).
         $script:ExchangeRemoteModule = $null
         $script:ExchangeRemoteModuleError = $null
-        # One folder per process and connection: a second GUI instance connected to
-        # another server must not overwrite the module the first one uses. PID and
-        # process start time in the name let a later start tell leftovers of a dead
-        # process from folders of a live one (Remove-StaleExchangeRemoteModules).
-        $modPath = Join-Path ([System.IO.Path]::GetTempPath()) (
-            'ExchangeRetryRemote-{0}-{1}-{2}' -f $PID, (Get-ProcessStartStamp -Id $PID),
-            [guid]::NewGuid().ToString('N').Substring(0, 12))
+        $modPath = New-ExchangeRemoteModulePath
         try {
             $cmdNames = @(
                 'Get-ExchangeServer', 'Get-TransportService', 'Set-TransportService',
@@ -114,8 +136,7 @@ function Connect-ExchangeRemote {
         return $session
     }
     catch {
-        # The caller never gets a session it could close
-        # Import-PSSession already loaded the proxy module: a failed -Global import must not leave it behind
+        # The caller never gets a session or proxy commands it could remove
         if ($module) { Remove-Module -ModuleInfo $module -Force -ErrorAction SilentlyContinue }
         if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
         throw "Failed to connect to Exchange server '$Server': $_"
@@ -275,45 +296,69 @@ function Open-ExchangeCliSession {
     <#
     .SYNOPSIS
         Remote Exchange session for the CLI on a machine without EMS (D3):
-        Kerberos to http://<Server>/PowerShell/, cmdlets imported globally so the
-        library functions see them. No module export (that is for GUI jobs).
-        Returns Session and Module: the caller removes both (Close-ExchangeCliSession).
+        Kerberos to http://<Server>/PowerShell/, and a proxy module on disk with
+        only the cmdlets the CLI calls. Fills Session and ModulePath of
+        -Connection as soon as each exists, so the caller's finally can remove
+        them also when Ctrl+C stops this function half way (R4).
+        Import-PSSession is not used: it always puts its proxies into the global
+        scope, and unloading them deletes the user's own commands of the same
+        name, e.g. those of a loaded Exchange Online module (R5).
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)]
-        [string]$Server
+        [Parameter(Mandatory)][string]$Server,
+        [Parameter(Mandatory)][hashtable]$Connection
     )
 
-    $session = $null
-    $module = $null
+    Assert-ExchangeServerName -Server $Server
     try {
-        $session = New-PSSession -ConfigurationName 'Microsoft.Exchange' -ConnectionUri "http://$Server/PowerShell/" `
+        $Connection.Session = New-PSSession -ConfigurationName 'Microsoft.Exchange' -ConnectionUri "http://$Server/PowerShell/" `
             -Authentication Kerberos -ErrorAction Stop
-        $module = Import-PSSession -Session $session -DisableNameChecking -AllowClobber -ErrorAction Stop
-        Import-Module $module -Global -DisableNameChecking -ErrorAction Stop
-        return [PSCustomObject]@{ Session = $session; Module = $module }
+        $Connection.ModulePath = New-ExchangeRemoteModulePath
+        $null = Export-PSSession -Session $Connection.Session -OutputModule $Connection.ModulePath -CommandName @(
+            'Get-Queue', 'Get-MessageTrackingLog', 'Get-SendConnector', 'Get-ReceiveConnector',
+            'Get-AgentLog', 'Get-TransportConfig', 'Get-TransportService'
+        ) -AllowClobber -Force -ErrorAction Stop
     }
     catch {
-        # Import-PSSession already loaded the proxy module: a failed -Global import must not leave it behind
-        if ($module) { Remove-Module -ModuleInfo $module -Force -ErrorAction SilentlyContinue }
-        if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
         throw "Failed to connect to Exchange server '$Server': $_"
     }
+}
+
+function Get-RemoteModuleFile {
+    # The module file, not the folder: Import-Module treats a folder path as a
+    # wildcard pattern, so a TEMP path with [ ] would never resolve
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $leaf = Split-Path -Path $Path -Leaf
+    foreach ($ext in '.psd1', '.psm1') {
+        $file = Join-Path $Path ($leaf + $ext)
+        if (Test-Path -LiteralPath $file -PathType Leaf) { return $file }
+    }
+    throw "no $leaf.psd1 or .psm1 in the module folder"
 }
 
 function Close-ExchangeCliSession {
     <#
     .SYNOPSIS
-        Closes what Open-ExchangeCliSession opened. The imported proxy commands
-        go too: left in a console they look like EMS to the next run, and implicit
-        remoting would silently open a new session that nobody closes.
+        Removes what Open-ExchangeCliSession made: the loaded proxy module, the
+        session and the module folder. Every step runs even when another fails.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Connection)
+    param([Parameter(Mandatory)][hashtable]$Connection)
 
-    if ($Connection.Module) { Remove-Module -ModuleInfo $Connection.Module -Force -ErrorAction SilentlyContinue }
-    if ($Connection.Session) { Remove-PSSession -Session $Connection.Session -ErrorAction SilentlyContinue }
+    if ($Connection.ModulePath) {
+        # By name: a stopped Import-Module may have loaded it without returning it
+        try { Remove-Module -Name (Split-Path -Path $Connection.ModulePath -Leaf) -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    if ($Connection.Session) {
+        try { Remove-PSSession -Session $Connection.Session -ErrorAction SilentlyContinue } catch {}
+    }
+    if ($Connection.ModulePath) {
+        try { Remove-ExchangeRemoteModule -Path $Connection.ModulePath }
+        catch { Write-Warning "$_" }
+    }
 }
 
 function Invoke-WithExchangeSession {
@@ -321,8 +366,8 @@ function Invoke-WithExchangeSession {
     .SYNOPSIS
         Runs a CLI action with Exchange cmdlets available: as is inside EMS,
         otherwise through a Kerberos session to -Server that is closed in the
-        end whatever the action did (D3). Without EMS and without -Server it
-        throws with what to do instead.
+        end whatever happened, Ctrl+C while connecting included (D3, R4).
+        Without EMS and without -Server it throws with what to do instead.
     #>
     [CmdletBinding()]
     param(
@@ -334,8 +379,13 @@ function Invoke-WithExchangeSession {
     if (-not $Server) {
         throw 'Exchange cmdlets are not available here: run in the Exchange Management Shell or pass -Server <Exchange server FQDN>'
     }
-    $connection = Open-ExchangeCliSession -Server $Server
+    $connection = @{ Session = $null; ModulePath = $null }
     try {
+        Open-ExchangeCliSession -Server $Server -Connection $connection
+        # Into the scope of this function: the action below sees the proxies, the
+        # user's commands of the same name are only shadowed until it returns (R5)
+        Import-Module -Name (Get-RemoteModuleFile -Path $connection.ModulePath) -Scope Local `
+            -ArgumentList $connection.Session -DisableNameChecking -ErrorAction Stop
         & $ScriptBlock
     }
     finally {
@@ -468,6 +518,8 @@ function Get-TransportLoggingStatus {
         $params = @{ ErrorAction = 'Stop' }
         if ($Server) { $params['Identity'] = $Server }
         $ts = Get-TransportService @params | Select-Object -First 1
+        # A connector list that cannot be read is not 'no connectors' (B6)
+        $connectorErrors = @{ Send = $null; Receive = $null }
 
         return [PSCustomObject]@{
             ServerName                  = "$($ts.Name)"
@@ -484,7 +536,7 @@ function Get-TransportLoggingStatus {
                             ProtocolLoggingLevel = "$($_.ProtocolLoggingLevel)"
                         }
                     }
-                } catch { }
+                } catch { $connectorErrors.Send = "$_" }
             )
             # Receive connectors logging
             ReceiveConnectors = @(
@@ -497,13 +549,68 @@ function Get-TransportLoggingStatus {
                             ProtocolLoggingLevel = "$($_.ProtocolLoggingLevel)"
                         }
                     }
-                } catch { }
+                } catch { $connectorErrors.Receive = "$_" }
             )
+            ConnectorErrors = $connectorErrors
         }
     }
     catch {
         throw "Failed to get logging status: $_"
     }
+}
+
+function Get-ProtocolLoggingView {
+    <#
+    .SYNOPSIS
+        Protocol logging of one connector type as Get-TransportLoggingStatus read
+        it, and what the toggle button would do (B6): Disable when any connector
+        logs, otherwise Enable. Connectors lists those the action changes. Known
+        is $false when the state could not be read; then there is no action.
+    #>
+    [CmdletBinding()]
+    param(
+        $Status,
+        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType
+    )
+
+    $kind = if ($LogType -eq 'SendProtocol') { 'Send' } else { 'Receive' }
+    $view = [PSCustomObject]@{
+        LogType = $LogType; Kind = $kind; Known = $false; On = 0; Total = 0; IsOn = $false
+        Action = $null; NewState = $false; Connectors = @(); ButtonText = 'Change Logging'; Reason = $null
+    }
+    if (-not $Status) { $view.Reason = 'logging status has not been read'; return $view }
+    if ($Status.ConnectorErrors -and $Status.ConnectorErrors[$kind]) {
+        $view.Reason = "$($kind.ToLowerInvariant()) connectors could not be read: $($Status.ConnectorErrors[$kind])"
+        return $view
+    }
+    $all = @($Status."${kind}Connectors" | Where-Object { $_ })
+    $on = @($all | Where-Object { "$($_.ProtocolLoggingLevel)" -eq 'Verbose' })
+    $view.Known = $true
+    $view.On = $on.Count
+    $view.Total = $all.Count
+    $view.IsOn = $on.Count -gt 0
+    $view.NewState = -not $view.IsOn
+    $view.Action = if ($view.IsOn) { 'Disable' } else { 'Enable' }
+    $view.ButtonText = "$($view.Action) Logging"
+    $change = if ($view.IsOn) { $on } else { $all }
+    $view.Connectors = @($change | ForEach-Object { "$($_.Name)" })
+    $view
+}
+
+function Format-ProtocolLoggingPrompt {
+    <#
+    .SYNOPSIS
+        Confirmation text of the protocol logging toggle (B6): action, server and
+        every connector it changes. Send connectors belong to the organization,
+        not to the connected server, and the text says so.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$View, [Parameter(Mandatory)][string]$Server)
+
+    $scope = if ($View.Kind -eq 'Send') { 'of the whole organization (send connectors are not per server)' } else { "on $Server" }
+    $lines = @("$($View.Action) protocol logging for $($View.Connectors.Count) of $($View.Total) $($View.Kind.ToLowerInvariant()) connector(s) ${scope}?", '')
+    $lines += $View.Connectors
+    $lines -join "`r`n"
 }
 
 function Set-TransportLogging {
@@ -556,12 +663,17 @@ function Set-TransportLogging {
 # Queue Operations
 # ------------------------------------------------------------------------------
 
-function Get-ExchangeQueues {
+function Get-QueueRead {
     <#
     .SYNOPSIS
-        Get queues from one, several or the local server.
+        Queues of one, several or the local server, and the servers that did not
+        answer. The one reader behind the Dashboard, the Queues tab and the
+        Queues report: a caller that shows Queues must also show Errors (R3).
         Get-Queue without -Server only reads the local server, so an "all servers"
         scope must iterate the transport servers and aggregate.
+        Throws when servers failed and nothing was read.
+    .OUTPUTS
+        Queues: the queues; Errors: 'server: reason' per server that failed.
     #>
     [CmdletBinding()]
     param(
@@ -591,15 +703,48 @@ function Get-ExchangeQueues {
         }
     }
 
-    if ($failures.Count -gt 0) {
-        if ($all.Count -eq 0) {
-            throw "Failed to get queues: $($failures -join '; ')"
-        }
-        # Partial result: surface as non-terminating so callers still get data
-        Write-Error "Some servers failed: $($failures -join '; ')"
+    if ($failures.Count -gt 0 -and $all.Count -eq 0) {
+        throw "Failed to get queues: $($failures -join '; ')"
     }
 
-    return $all
+    [PSCustomObject]@{
+        Queues = $all.ToArray()
+        Errors = @($failures)
+    }
+}
+
+function Get-ExchangeQueues {
+    <#
+    .SYNOPSIS
+        Queues only (Get-QueueRead); servers that failed are a non-terminating error.
+    #>
+    [CmdletBinding()]
+    param(
+        [string[]]$Server,
+        [string]$Filter
+    )
+
+    $read = Get-QueueRead -Server $Server -Filter $Filter
+    if ($read.Errors.Count -gt 0) { Write-Error "Some servers failed: $($read.Errors -join '; ')" }
+    return $read.Queues
+}
+
+function Select-RowByText {
+    <#
+    .SYNOPSIS
+        Rows with the text in any value (not in a property name, B12),
+        case-insensitive and literal. Empty text keeps every row.
+    #>
+    [CmdletBinding()]
+    param([array]$Data = @(), [string]$Text)
+
+    foreach ($row in $Data) {
+        if ($null -eq $row) { continue }
+        if (-not $Text) { $row; continue }
+        foreach ($prop in $row.PSObject.Properties) {
+            if ("$($prop.Value)".IndexOf($Text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $row; break }
+        }
+    }
 }
 
 function Get-QueueMessages {
@@ -833,12 +978,16 @@ function Remove-QueueMessages {
 # Message Tracking
 # ------------------------------------------------------------------------------
 
-function Trace-ExchangeMessage {
+function Get-MessageTrackingRead {
     <#
     .SYNOPSIS
         Message tracking query. Accepts multiple servers: Get-MessageTrackingLog
         only reads one server's logs per call, so an "all servers" scope iterates
-        and aggregates.
+        and aggregates. Throws when servers failed and nothing was read.
+    .OUTPUTS
+        Events: the events; Errors: 'server: reason' per server that failed;
+        LimitedServers: servers that returned ResultSize events, so more may
+        exist (R10); ResultSize: the limit used.
     #>
     [CmdletBinding()]
     param(
@@ -882,8 +1031,10 @@ function Trace-ExchangeMessage {
 
     $all = [System.Collections.Generic.List[PSObject]]::new()
     $failures = @()
+    $limited = @()
 
     foreach ($srv in $targets) {
+        $before = $all.Count
         try {
             $params = $baseParams.Clone()
             if ($srv) { $params['Server'] = $srv }
@@ -898,6 +1049,9 @@ function Trace-ExchangeMessage {
                               @{N='Subject';E={$_.MessageSubject}},
                               TotalBytes, RecipientCount, RelatedRecipientAddress |
                 ForEach-Object { $all.Add($_) }
+            if ("$ResultSize" -ne 'Unlimited' -and ($all.Count - $before) -ge [int]"$ResultSize") {
+                $limited += "$(if ($srv) { $srv } else { 'local' })"
+            }
         }
         catch {
             $failures += "$(if ($srv) { $srv } else { 'local' }): $_"
@@ -907,18 +1061,84 @@ function Trace-ExchangeMessage {
     if ($failures.Count -gt 0 -and $all.Count -eq 0) {
         throw "Message tracking query failed: $($failures -join '; ')"
     }
-    if ($failures.Count -gt 0) {
-        Write-Error "Some servers failed: $($failures -join '; ')"
-    }
 
-    $logs = $all | Sort-Object Timestamp
+    $logs = @($all | Sort-Object Timestamp)
 
     # Get-MessageTrackingLog has no -ConnectorId parameter (Exchange 2013-2019/SE): filter client-side
     if ($ConnectorId) {
-        $logs = $logs | Where-Object { "$($_.ConnectorId)" -like "*$ConnectorId*" }
+        $logs = @($logs | Where-Object { "$($_.ConnectorId)" -like "*$ConnectorId*" })
     }
 
-    return $logs
+    [PSCustomObject]@{
+        Events         = $logs
+        Errors         = @($failures)
+        LimitedServers = @($limited)
+        ResultSize     = $ResultSize
+    }
+}
+
+function Trace-ExchangeMessage {
+    <#
+    .SYNOPSIS
+        Events of Get-MessageTrackingRead only; servers that failed are a
+        non-terminating error, a reached limit is a warning.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$MessageId,
+        [string]$Sender,
+        [string]$Recipient,
+        [string[]]$Server,
+        [string]$EventId,
+        [string]$ConnectorId,
+        [string]$Source,
+        [string]$Subject,
+        [datetime]$Start,
+        [datetime]$End,
+        [object]$ResultSize = 1000
+    )
+
+    $read = Get-MessageTrackingRead @PSBoundParameters
+    if ($read.Errors.Count -gt 0) { Write-Error "Some servers failed: $($read.Errors -join '; ')" }
+    $note = Format-TrackingLimitNote -Servers $read.LimitedServers -ResultSize $read.ResultSize
+    if ($note) { Write-Warning $note }
+    return $read.Events
+}
+
+function Format-TrackingLimitNote {
+    <#
+    .SYNOPSIS
+        Text for a tracking read that stopped at its limit (R10), or nothing.
+    #>
+    [CmdletBinding()]
+    param([string[]]$Servers = @(), $ResultSize)
+
+    $names = @($Servers | Where-Object { $_ })
+    if ($names.Count -eq 0) { return }
+    "LIMIT REACHED: only $ResultSize events were read from $($names -join ', '), more may exist - narrow the period or the filter"
+}
+
+function New-TrackingSearchParams {
+    <#
+    .SYNOPSIS
+        Parameters of Get-MessageTrackingRead from the Message Tracking fields.
+        Empty fields and EventId 'All' set no filter.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$MessageId, [string]$Sender, [string]$Recipient, [string]$Subject, [string]$EventId,
+        [string[]]$Server, [Parameter(Mandatory)][datetime]$Start, [Parameter(Mandatory)][datetime]$End
+    )
+
+    $p = @{ Start = $Start; End = $End }
+    foreach ($name in 'MessageId', 'Sender', 'Recipient', 'Subject') {
+        $value = "$($PSBoundParameters[$name])".Trim()
+        if ($value) { $p[$name] = $value }
+    }
+    if ($EventId -and $EventId -ne 'All') { $p['EventId'] = $EventId }
+    $servers = @($Server | Where-Object { $_ })
+    if ($servers.Count -gt 0) { $p['Server'] = $servers }
+    $p
 }
 
 function Get-TrackingEventsForPeriod {
@@ -996,9 +1216,9 @@ function Get-TrackingEndView {
     )
 
     if ($UserSet) {
-        [PSCustomObject]@{ Fixed = $true; Text = "End fixed at $($End.ToString('yyyy-MM-dd HH:mm')) - 'Now' follows the clock again" }
+        [PSCustomObject]@{ Fixed = $true; Text = 'End is fixed' }
     } else {
-        [PSCustomObject]@{ Fixed = $false; Text = 'End follows the current time' }
+        [PSCustomObject]@{ Fixed = $false; Text = 'End follows clock' }
     }
 }
 
@@ -1006,9 +1226,14 @@ function Split-RecipientList {
     # Recipients come as an array (Get-MessageTrackingLog) or as one '; '-joined
     # string (Trace-ExchangeMessage output)
     param($Value)
-    if ($null -eq $Value) { return @() }
-    $items = if ($Value -is [string]) { $Value -split ';' } else { @($Value) }
-    @($items | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    # No pipeline here and in Get-MessageSummary: they run for every event, and
+    # Windows PowerShell 5.1 needs a minute per 100,000 events with them (R1)
+    if ($null -eq $Value) { return }
+    if ($Value -is [string]) { $Value = $Value.Split(';') }
+    foreach ($item in $Value) {
+        $text = "$item".Trim()
+        if ($text) { $text }
+    }
 }
 
 function Get-RecipientStatusText {
@@ -1033,15 +1258,23 @@ function Get-MessageSummary {
         Fold message tracking events into one object per message.
     .DESCRIPTION
         A message is a MessageId with a RECEIVE event in the data: it was accepted
-        by transport inside the window. NDRs that Exchange generates (DSN event,
-        no RECEIVE) and events of messages accepted before the window are not
-        messages here; NDRs are counted by Get-DeliveryStats separately.
+        by transport inside the window. Events of messages accepted before the
+        window are not messages here, nor are NDRs that Exchange generates: their
+        MessageId has a DSN event, also when a second server logs a RECEIVE for
+        it (R8). NDRs are counted by Get-DeliveryStats separately.
         Per recipient: FAIL or DROP -> Failed (wins), DELIVER, SEND,
-        DUPLICATEDELIVER or PROCESS -> Delivered, otherwise Pending. DROP and
-        PROCESS without recipients apply to every recipient still pending.
-        EXPAND (group -> members) and RESOLVE (address as sent -> resolved
-        address) replace the address named in RelatedRecipientAddress with the
-        addresses of the event, so a group or an alias is not left Pending.
+        DUPLICATEDELIVER or PROCESS -> Delivered, otherwise Pending. A recipient
+        whose last word is POISONMESSAGE is Failed: the message sits in the
+        poison queue; a later delivery after a release counts as Delivered.
+        DROP, PROCESS and POISONMESSAGE without recipients apply to every
+        recipient still pending.
+        EXPAND (group -> members), RESOLVE (address as sent -> resolved address)
+        and REDIRECT (mailbox -> forwarding address) replace the address named in
+        RelatedRecipientAddress with the addresses of the event. Replaced
+        addresses are collected first, so the order of the events does not matter
+        (R6). Exchange then logs a DROP with '250 ... Expanded' or '... Forwarded'
+        for them, which is not a failure. A mailbox that forwards and keeps a copy
+        has a REDIRECT to itself and stays a recipient (R2).
         Events with neither MessageId nor InternalMessageId are not merged.
         Message Status (owner decision A, T-32): Pending while any recipient
         has no outcome yet; otherwise Delivered when every recipient got it,
@@ -1053,6 +1286,8 @@ function Get-MessageSummary {
         [array]$TrackingData = @()
     )
 
+    $replaceEvents = @('EXPAND', 'DUPLICATEEXPAND', 'RESOLVE', 'REDIRECT', 'DUPLICATEREDIRECT')
+    $outcomeEvents = @('DELIVER', 'SEND', 'DUPLICATEDELIVER', 'PROCESS', 'FAIL', 'DROP', 'DEFER', 'POISONMESSAGE')
     $groups = [ordered]@{}
     $n = 0
     foreach ($e in $TrackingData) {
@@ -1067,9 +1302,39 @@ function Get-MessageSummary {
     }
 
     foreach ($key in $groups.Keys) {
-        $events = @($groups[$key] | Sort-Object { [datetime]$_.Timestamp })
-        $receives = @($events | Where-Object { "$($_.EventId)" -eq 'RECEIVE' })
-        if ($receives.Count -eq 0) { continue }
+        $receives = [System.Collections.Generic.List[object]]::new()
+        $isNdr = $false
+        $replaced = @{}
+        $kept = @{}
+        # Usually in order already: the server returns events by time
+        $events = $groups[$key]
+        for ($i = 1; $i -lt $events.Count; $i++) {
+            if ([datetime]$events[$i].Timestamp -lt [datetime]$events[$i - 1].Timestamp) {
+                $events = @($events | Sort-Object { [datetime]$_.Timestamp })
+                break
+            }
+        }
+        foreach ($e in $events) {
+            $eid = "$($e.EventId)"
+            if ($eid -eq 'RECEIVE') { $receives.Add($e) }
+            elseif ($eid -eq 'DSN') { $isNdr = $true }
+            elseif ($replaceEvents -contains $eid) {
+                $related = "$($e.RelatedRecipientAddress)".Trim().ToLowerInvariant()
+                if ($related) {
+                    if (@(Split-RecipientList $e.Recipients) -contains $related) { $kept[$related] = $true } else { $replaced[$related] = $true }
+                }
+            }
+            elseif ($eid -eq 'DROP') {
+                # Also when the EXPAND/REDIRECT itself is on a server that was not read
+                $why = @($e.RecipientStatus) -join ' '
+                $codes = [regex]::Matches($why, '\{LED=').Count
+                if ($codes -gt 0 -and [regex]::Matches($why, '\{LED=250 [^}]*RESOLVER\.(GRP\.Expanded|FWD\.Forwarded)').Count -eq $codes) {
+                    foreach ($addr in (Split-RecipientList $e.Recipients)) { $replaced[$addr.ToLowerInvariant()] = $true }
+                }
+            }
+        }
+        if ($receives.Count -eq 0 -or $isNdr) { continue }
+        foreach ($k in $kept.Keys) { $replaced.Remove($k) }
 
         $state = [ordered]@{}
         $deferred = $false
@@ -1077,44 +1342,53 @@ function Get-MessageSummary {
         foreach ($r in $receives) {
             foreach ($addr in (Split-RecipientList $r.Recipients)) {
                 $k = $addr.ToLowerInvariant()
-                if (-not $state.Contains($k)) { $state[$k] = 'Pending' }
+                if (-not $state.Contains($k) -and -not $replaced.ContainsKey($k)) { $state[$k] = 'Pending' }
             }
         }
         foreach ($e in $events) {
             $eid = "$($e.EventId)"
-            if ($eid -notin @('DELIVER', 'SEND', 'DUPLICATEDELIVER', 'PROCESS', 'FAIL', 'DROP', 'DEFER', 'EXPAND', 'RESOLVE')) { continue }
-            $addrs = @(Split-RecipientList $e.Recipients | ForEach-Object { $_.ToLowerInvariant() })
+            if ($outcomeEvents -notcontains $eid -and $replaceEvents -notcontains $eid) { continue }
+            $named = $false
+            $addrs = @(foreach ($addr in (Split-RecipientList $e.Recipients)) {
+                $named = $true
+                $k = $addr.ToLowerInvariant()
+                # A real failure of a replaced address still counts
+                if ($eid -eq 'FAIL' -or -not $replaced.ContainsKey($k)) { $k }
+            })
 
-            if ($eid -in @('EXPAND', 'RESOLVE')) {
-                $related = "$($e.RelatedRecipientAddress)".Trim().ToLowerInvariant()
-                if ($related -and $addrs.Count -gt 0 -and $state.Contains($related) -and $state[$related] -eq 'Pending') {
-                    $state.Remove($related)
-                }
+            if ($replaceEvents -contains $eid) {
                 foreach ($k in $addrs) { if (-not $state.Contains($k)) { $state[$k] = 'Pending' } }
                 continue
             }
-            if ($addrs.Count -eq 0 -and $eid -in @('DROP', 'PROCESS')) {
+            if (-not $named -and $eid -in @('DROP', 'PROCESS', 'POISONMESSAGE')) {
                 $addrs = @($state.Keys | Where-Object { $state[$_] -eq 'Pending' })
             }
             foreach ($k in $addrs) {
                 switch ($eid) {
                     { $_ -in @('FAIL', 'DROP') } { $state[$k] = 'Failed' }
+                    'POISONMESSAGE' { if (-not $state.Contains($k) -or $state[$k] -eq 'Pending') { $state[$k] = 'Poison' } }
                     'DEFER' { $deferred = $true; $deferredTo[$k] = $true; if (-not $state.Contains($k)) { $state[$k] = 'Pending' } }
                     default { if ($state[$k] -ne 'Failed') { $state[$k] = 'Delivered' } }
                 }
             }
         }
+        foreach ($k in @($state.Keys)) { if ($state[$k] -eq 'Poison') { $state[$k] = 'Failed' } }
 
-        $values = @($state.Values)
-        $rDelivered = @($values | Where-Object { $_ -eq 'Delivered' }).Count
-        $rFailed    = @($values | Where-Object { $_ -eq 'Failed' }).Count
-        $rPending   = $values.Count - $rDelivered - $rFailed
-        $status = if ($rPending -gt 0 -or $values.Count -eq 0) { 'Pending' }
+        $rDelivered = 0; $rFailed = 0
+        foreach ($v in $state.Values) {
+            if ($v -eq 'Delivered') { $rDelivered++ } elseif ($v -eq 'Failed') { $rFailed++ }
+        }
+        $rPending = $state.Count - $rDelivered - $rFailed
+        # No recipient left after replacement: an empty group, nothing to wait for
+        $status = if ($rPending -gt 0 -or ($state.Count -eq 0 -and $replaced.Count -eq 0)) { 'Pending' }
                   elseif ($rFailed -eq 0) { 'Delivered' }
                   elseif ($rDelivered -eq 0) { 'Failed' }
                   else { 'Partial' }
-        $bytes = ($receives | ForEach-Object { [long]("0$($_.TotalBytes)" -replace '[^0-9]', '') } |
-                  Measure-Object -Maximum).Maximum
+        $bytes = [long]0
+        foreach ($r in $receives) {
+            $size = [long]("0$($r.TotalBytes)" -replace '[^0-9]', '')
+            if ($size -gt $bytes) { $bytes = $size }
+        }
 
         [PSCustomObject]@{
             MessageId       = $key
@@ -1154,15 +1428,19 @@ function Get-DeliveryStats {
         Dashboard, the Summary report, Statistics, alerts and the CLI.
         Messages are counted by status (Get-MessageSummary); DeliveryRate is
         over recipients with an outcome (T-32: 1 failed of 10 = 90%).
+        -Messages takes the Get-MessageSummary result of the same events when the
+        caller already has it (R1).
     #>
     [CmdletBinding()]
     param(
-        [array]$TrackingData = @()
+        [array]$TrackingData = @(),
+        [array]$Messages
     )
 
-    $messages = @(Get-MessageSummary -TrackingData $TrackingData)
-    Get-DeliveryStatsFromSummary -Messages $messages -NDR (@($TrackingData | Where-Object { $_ -and "$($_.EventId)" -eq 'DSN' } |
-        ForEach-Object { "$($_.MessageId)" } | Sort-Object -Unique).Count)
+    if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
+    $ndrIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($e in $TrackingData) { if ($e -and "$($e.EventId)" -eq 'DSN') { [void]$ndrIds.Add("$($e.MessageId)") } }
+    Get-DeliveryStatsFromSummary -Messages $Messages -NDR $ndrIds.Count
 }
 
 function Get-DeliveryStatsFromSummary {
@@ -1317,11 +1595,14 @@ function Trace-CrossServerMessage {
     return ($unique | Sort-Object Timestamp)
 }
 
-function Get-RecentErrors {
+function Get-RecentErrorRead {
     <#
     .SYNOPSIS
-        FAIL/DEFER/DSN tracking events. Accepts multiple servers because
-        Get-MessageTrackingLog only reads one server's logs per call.
+        FAIL/DEFER/DSN tracking events, and the servers that did not answer (B4).
+        Accepts multiple servers because Get-MessageTrackingLog only reads one
+        server's logs per call. Throws when servers failed and nothing was read.
+    .OUTPUTS
+        Events, Errors, LimitedServers, ResultSize as Get-MessageTrackingRead.
     #>
     [CmdletBinding()]
     param(
@@ -1332,11 +1613,14 @@ function Get-RecentErrors {
 
     $since = (Get-Date).AddHours(-$HoursBack)
     $allResults = [System.Collections.Generic.List[PSObject]]::new()
+    $failures = @()
+    $limited = @()
 
     $targets = @($Server | Where-Object { $_ })
     if ($targets.Count -eq 0) { $targets = @($null) }
 
     foreach ($srv in $targets) {
+        $name = if ($srv) { $srv } else { 'local' }
         foreach ($eventType in @('FAIL', 'DEFER', 'DSN')) {
             try {
                 $params = @{
@@ -1347,30 +1631,93 @@ function Get-RecentErrors {
                 }
                 if ($srv) { $params['Server'] = $srv }
 
-                $logs = Get-MessageTrackingLog @params |
+                $logs = @(Get-MessageTrackingLog @params |
                     Select-Object Timestamp, ClientIp, ClientHostname, OriginalClientIp,
                                   ServerHostname, ConnectorId, Source, EventId,
                                   MessageId, Sender,
                                   @{N='Recipients';E={($_.Recipients -join '; ')}},
                                   @{N='RecipientStatus';E={($_.RecipientStatus -join '; ')}},
-                                  MessageSubject, SourceContext, TotalBytes
+                                  MessageSubject, SourceContext, TotalBytes)
 
                 foreach ($entry in $logs) {
                     $allResults.Add($entry)
                 }
+                if ($logs.Count -ge $ResultSize) { $limited += "$name ($eventType)" }
             }
             catch {
-                # Continue to next event type / server
+                # The other event types of this server would fail the same way
+                $failures += "${name}: $_"
+                break
             }
         }
     }
 
-    return ($allResults | Sort-Object Timestamp -Descending)
+    if ($failures.Count -gt 0 -and $allResults.Count -eq 0) {
+        throw "Failed to get recent errors: $($failures -join '; ')"
+    }
+
+    [PSCustomObject]@{
+        Events         = @($allResults | Sort-Object Timestamp -Descending)
+        Errors         = @($failures)
+        LimitedServers = @($limited)
+        ResultSize     = $ResultSize
+    }
+}
+
+function Get-RecentErrors {
+    <#
+    .SYNOPSIS
+        Events of Get-RecentErrorRead only; servers that failed are a
+        non-terminating error.
+    #>
+    [CmdletBinding()]
+    param(
+        [string[]]$Server,
+        [int]$HoursBack = 24,
+        [int]$ResultSize = 1000
+    )
+
+    $read = Get-RecentErrorRead -Server $Server -HoursBack $HoursBack -ResultSize $ResultSize
+    if ($read.Errors.Count -gt 0) { Write-Error "Some servers failed: $($read.Errors -join '; ')" }
+    return $read.Events
+}
+
+function Get-ErrorSummaryView {
+    <#
+    .SYNOPSIS
+        Label of the Recent Errors panel: the counts, and what is missing from
+        them. Warn is $true when something is.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Read)
+
+    $count = { param($id) @($Read.Events | Where-Object { "$($_.EventId)" -eq $id }).Count }
+    $text = "FAIL: $(& $count 'FAIL') | DEFER: $(& $count 'DEFER') | DSN: $(& $count 'DSN')"
+    $warn = $false
+    if (@($Read.Errors).Count -gt 0) { $text += " | INCOMPLETE, not read: $(@($Read.Errors) -join '; ')"; $warn = $true }
+    $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
+    if ($note) { $text += " | $note"; $warn = $true }
+    [PSCustomObject]@{ Text = $text; Warn = $warn }
 }
 
 # ------------------------------------------------------------------------------
 # Header Parsing
 # ------------------------------------------------------------------------------
+
+function Get-HopDelayLevel {
+    <#
+    .SYNOPSIS
+        Highlight level of a hop delay: High over 5 s, Medium over 1 s, else Low.
+        Takes a TimeSpan or its text as the hops grid holds it ('00:05:00', B7).
+    #>
+    [CmdletBinding()]
+    param($Delay)
+
+    $span = [TimeSpan]::Zero
+    if ($Delay -is [TimeSpan]) { $span = $Delay }
+    elseif (-not [TimeSpan]::TryParse("$Delay", [System.Globalization.CultureInfo]::InvariantCulture, [ref]$span)) { return 'Low' }
+    if ($span.TotalSeconds -gt 5) { 'High' } elseif ($span.TotalSeconds -gt 1) { 'Medium' } else { 'Low' }
+}
 
 function Parse-EmailHeaders {
     [CmdletBinding()]
@@ -1931,7 +2278,9 @@ function Get-TransportReportData {
     $buildQueues = {
         & $sep 'QUEUE STATUS'
         try {
-            $queues = @(Get-ExchangeQueues -Server $Server -ErrorAction SilentlyContinue)
+            $read = Get-QueueRead -Server $Server
+            $queues = @($read.Queues)
+            if ($read.Errors.Count -gt 0) { [void]$sb.AppendLine("  INCOMPLETE, servers not read: $($read.Errors -join '; ')") }
 
             # Summary by status
             $byStatus = $queues | Group-Object Status
@@ -2296,9 +2645,15 @@ function Get-DashboardData {
     # Returned with the text so alerts are built from this read, not from a cache
     $queueData = @()
     $queueError = $null
+    $queueIncomplete = $null
     try {
-        $queues = @(Get-ExchangeQueues -Server $Server -ErrorAction SilentlyContinue)
+        $read = Get-QueueRead -Server $Server
+        $queues = @($read.Queues)
         $queueData = $queues
+        if ($read.Errors.Count -gt 0) {
+            $queueIncomplete = $read.Errors -join '; '
+            [void]$sb.AppendLine("  INCOMPLETE, servers not read: $queueIncomplete")
+        }
 
         $totalMessages = ($queues | Measure-Object -Property MessageCount -Sum).Sum
         [void]$sb.AppendLine("  Total Queues   : $($queues.Count)")
@@ -2371,9 +2726,10 @@ function Get-DashboardData {
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('CONNECTOR HEALTH')
     try {
-        $sendConn = Get-SendConnector -ErrorAction Stop
+        # @(): a single connector comes back as a scalar without .Count (B11)
+        $sendConn = @(Get-SendConnector -ErrorAction Stop)
         [void]$sb.AppendLine("  Send Connectors: $($sendConn.Count)")
-        $enabledSend = ($sendConn | Where-Object { $_.Enabled }).Count
+        $enabledSend = @($sendConn | Where-Object { $_.Enabled }).Count
         [void]$sb.AppendLine("    Enabled  : $enabledSend")
         [void]$sb.AppendLine("    Disabled : $($sendConn.Count - $enabledSend)")
     }
@@ -2387,9 +2743,9 @@ function Get-DashboardData {
         $rcvParams = @{ ErrorAction = 'Stop' }
         $srvList = @($Server | Where-Object { $_ })
         if ($srvList.Count -eq 1) { $rcvParams['Server'] = $srvList[0] }
-        $rcvConn = Get-ReceiveConnector @rcvParams
+        $rcvConn = @(Get-ReceiveConnector @rcvParams)
         [void]$sb.AppendLine("  Receive Connectors: $($rcvConn.Count)")
-        $enabledRcv = ($rcvConn | Where-Object { $_.Enabled }).Count
+        $enabledRcv = @($rcvConn | Where-Object { $_.Enabled }).Count
         [void]$sb.AppendLine("    Enabled  : $enabledRcv")
         [void]$sb.AppendLine("    Disabled : $($rcvConn.Count - $enabledRcv)")
     }
@@ -2402,6 +2758,7 @@ function Get-DashboardData {
         DeliveryStats = $stats24
         QueueData     = $queueData
         QueueError    = $queueError
+        QueueIncomplete = $queueIncomplete
     }
 }
 

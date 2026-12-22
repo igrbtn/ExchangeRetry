@@ -267,14 +267,13 @@ Describe 'W5: Message Tracking End indicator' {
     It 'says End follows the clock until the user picks one' {
         $v = Get-TrackingEndView -UserSet $false -End (Get-Date '2026-12-21 09:19')
         $v.Fixed | Should -BeFalse
-        $v.Text | Should -Be 'End follows the current time'
+        $v.Text | Should -Be 'End follows clock'
     }
 
-    It 'says End is fixed and how to follow the clock again' {
+    It 'says End is fixed, short enough for a 1100 px window (R11)' {
         $v = Get-TrackingEndView -UserSet $true -End (Get-Date '2026-12-21 09:19')
         $v.Fixed | Should -BeTrue
-        $v.Text | Should -Match '^End fixed at 2026-12-21 09:19'
-        $v.Text | Should -Match "'Now'"
+        $v.Text | Should -Be 'End is fixed'
     }
 }
 
@@ -295,59 +294,17 @@ Describe 'W6: Retry Queue when the queue is suspended meanwhile' {
     }
 }
 
+# The session itself (open, import, close, Ctrl+C): Review079.Tests.ps1
 Describe 'CLI: own Exchange session (D3)' {
-    BeforeAll {
-        $script:SessionLog = [System.Collections.Generic.List[string]]::new()
-    }
-    BeforeEach { $script:SessionLog.Clear() }
-
     It 'without EMS and without -Server it says what to do' {
         Mock Test-ExchangeManagementShell { $false }
         { Invoke-WithExchangeSession -ScriptBlock { 'x' } } | Should -Throw '*pass -Server*'
-    }
-
-    It 'opens a Kerberos session to -Server and closes it, also when the action fails' {
-        Mock Test-ExchangeManagementShell { $false }
-        Mock Open-ExchangeCliSession { $script:SessionLog.Add("open $Server"); [PSCustomObject]@{ Session = 'SESSION'; Module = 'MODULE' } }
-        Mock Remove-PSSession -RemoveParameterType Session { $script:SessionLog.Add("close $Session") }
-        Mock Remove-Module -RemoveParameterType ModuleInfo { $script:SessionLog.Add("unload $ModuleInfo") }
-        Invoke-WithExchangeSession -Server 'ex01.x.test' -ScriptBlock { $script:SessionLog.Add('work') }
-        { Invoke-WithExchangeSession -Server 'ex01.x.test' -ScriptBlock { throw 'query failed' } } | Should -Throw '*query failed*'
-        $script:SessionLog | Should -Be @('open ex01.x.test', 'work', 'unload MODULE', 'close SESSION', 'open ex01.x.test', 'unload MODULE', 'close SESSION')
     }
 
     It 'inside EMS it opens no session' {
         Mock Test-ExchangeManagementShell { $true }
         Mock Open-ExchangeCliSession { throw 'must not connect' }
         Invoke-WithExchangeSession -Server 'ex01' -ScriptBlock { 'ran' } | Should -Be 'ran'
-    }
-
-    It 'Open-ExchangeCliSession uses Kerberos on /PowerShell/ and imports globally' {
-        Mock New-PSSession { $script:SessionLog.Add("new $ConnectionUri $Authentication $ConfigurationName"); 'S' }
-        Mock Import-PSSession -RemoveParameterType Session { 'MOD' }
-        Mock Import-Module { $script:SessionLog.Add("import global=$Global") }
-        $c = Open-ExchangeCliSession -Server 'ex01.x.test'
-        $c.Session | Should -Be 'S'
-        $c.Module | Should -Be 'MOD'
-        $script:SessionLog | Should -Be @('new http://ex01.x.test/PowerShell/ Kerberos Microsoft.Exchange', 'import global=True')
-    }
-
-    It 'Open-ExchangeCliSession closes the session when the import fails' {
-        Mock New-PSSession { 'S' }
-        Mock Import-PSSession -RemoveParameterType Session { throw 'access denied' }
-        Mock Remove-PSSession -RemoveParameterType Session { $script:SessionLog.Add('closed') }
-        { Open-ExchangeCliSession -Server 'ex01' } | Should -Throw "*Failed to connect to Exchange server 'ex01'*access denied*"
-        $script:SessionLog | Should -Be @('closed')
-    }
-
-    It 'Open-ExchangeCliSession unloads the proxy module when the global import fails' {
-        Mock New-PSSession { 'S' }
-        Mock Import-PSSession -RemoveParameterType Session { 'MOD' }
-        Mock Import-Module { throw 'import failed' }
-        Mock Remove-Module -RemoveParameterType ModuleInfo { $script:SessionLog.Add("unload $ModuleInfo") }
-        Mock Remove-PSSession -RemoveParameterType Session { $script:SessionLog.Add("close $Session") }
-        { Open-ExchangeCliSession -Server 'ex01' } | Should -Throw '*import failed*'
-        $script:SessionLog | Should -Be @('unload MOD', 'close S')
     }
 }
 

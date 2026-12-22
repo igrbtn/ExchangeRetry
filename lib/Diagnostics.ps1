@@ -6,7 +6,7 @@
     Dot-source this file to import DNS mail diagnostics (MX/SPF/DKIM/DMARC),
     transport rule inspection and certificate monitoring.
 .NOTES
-    Version: 0.7.8
+    Version: 0.7.9
 #>
 
 # ===============================================================================
@@ -514,8 +514,8 @@ function Get-ExchangeTransportRules {
         return $results
     }
     catch {
-        Write-Warning "Failed to get transport rules: $_"
-        return @()
+        # An empty list would read as 'no rules' (B4)
+        throw "Failed to get transport rules: $_"
     }
 }
 
@@ -625,18 +625,19 @@ function Get-ExchangeCertificates {
         return $results
     }
     catch {
-        Write-Warning "Failed to get Exchange certificates: $_"
-        return @()
+        # An empty list would read as 'no certificates' (B4)
+        throw "Failed to get Exchange certificates: $_"
     }
 }
 
 function Get-ConnectorCertificateBindings {
     <#
     .SYNOPSIS
-        Show certificate bindings for Send and Receive connectors.
+        Show certificate bindings for Send and Receive connectors. What could not
+        be read is a warning and, when given, added to the -Failures list.
     #>
     [CmdletBinding()]
-    param()
+    param([System.Collections.IList]$Failures)
 
     try {
         $certs = Get-ExchangeCertificate -ErrorAction Stop
@@ -647,6 +648,7 @@ function Get-ConnectorCertificateBindings {
     }
     catch {
         Write-Warning "Failed to get certificates: $_"
+        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get certificates: $_") }
         $certLookup = @{}
     }
 
@@ -692,6 +694,7 @@ function Get-ConnectorCertificateBindings {
     }
     catch {
         Write-Warning "Failed to get send connectors: $_"
+        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get send connectors: $_") }
     }
 
     # Receive connectors
@@ -733,6 +736,7 @@ function Get-ConnectorCertificateBindings {
     }
     catch {
         Write-Warning "Failed to get receive connectors: $_"
+        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get receive connectors: $_") }
     }
 
     return $bindings
