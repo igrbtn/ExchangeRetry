@@ -550,6 +550,13 @@ Describe 'Closing' {
         Close-Shell
         $script:OpLog.Count | Should -Be 1
     }
+
+    It 'settings that cannot be saved do not keep the jobs and the module alive' {
+        Set-AsyncExchangeModule -Path 'mod1'
+        Mock Save-ShellSettings { throw 'disk full' }
+        { & $script:Handlers['Window.Closing'] } | Should -Not -Throw
+        $script:Removed | Should -Be @('mod1')
+    }
 }
 
 Describe 'Size and position' {
