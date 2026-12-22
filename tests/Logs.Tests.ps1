@@ -1118,10 +1118,14 @@ Describe 'Table of a log' {
     }
 
     It 'every table has a column that takes the rest of the width, and none is without a minimum' {
-        foreach ($fields in @('date-time', 'data'), @('a', 'b'), @('File', 'LineNumber', 'MatchLine', 'FilePath')) {
+        foreach ($fields in @('date-time', 'data'), @('a', 'b'), @('File', 'LineNumber', 'MatchLine', 'FilePath'),
+            @('_SourceFile', 'date-time', 'connector-id', 'session-id', 'sequence-number', 'local-endpoint', 'remote-endpoint', 'event', 'data', 'context'),
+            @('_SourceFile', 'date-time', 'session', 'source', 'Destination', 'direction', 'description')) {
             $columns = @(Get-LogColumn -Field $fields)
             @($columns | Where-Object { $_.Width -eq 0 }).Count | Should -BeGreaterThan 0
             @($columns | Where-Object { $_.MinWidth -le 0 }).Count | Should -Be 0
+            # They fit into the small window, scroll bar included
+            ($columns | Measure-Object MinWidth -Sum).Sum | Should -BeLessOrEqual 1210
         }
     }
 

@@ -833,18 +833,28 @@ function Get-LogColumn {
             '_SourceFile'     { 195 }
             'File'            { 190 }
             'LineNumber'      { 100 }
-            'FilePath'        { 320 }
+            'FilePath'        { 240 }
             'date-time'       { 180 }
             'connector-id'    { 170 }
             'session-id'      { 145 }
             'session'         { 145 }
-            'sequence-number' { 120 }
+            'sequence-number' { 125 }
             'event'           { 60 }
             'local-endpoint'  { 150 }
             'remote-endpoint' { 150 }
             default           { if ($wide -contains $f) { 0 } else { 140 } }
         }
-        [PSCustomObject]@{ Field = $f; Name = $name; Width = $width; MinWidth = $(if ($width -eq 0) { 200 } else { 60 }) }
+        # In a window of 1280 all of them shrink, but not until nothing can be read
+        $least = switch ($f) {
+            '_SourceFile'     { 150 }
+            'date-time'       { 180 }
+            'local-endpoint'  { 120 }
+            'remote-endpoint' { 120 }
+            'sequence-number' { 60 }
+            'event'           { 40 }
+            default           { if ($width -eq 0) { 160 } else { 80 } }
+        }
+        [PSCustomObject]@{ Field = $f; Name = $name; Width = $width; MinWidth = $least }
     })
     # One column at least fills the table
     if ($list.Count -gt 0 -and @($list | Where-Object { $_.Width -eq 0 }).Count -eq 0) { $list[-1].Width = 0; $list[-1].MinWidth = 160 }
@@ -955,7 +965,7 @@ function Get-LogTableState {
     $reasons = @()
     if ($unread.Count -gt 0) {
         $parts += "INCOMPLETE, $($unread.Count) log file(s) not read: $(& $names @($unread | ForEach-Object { $_.File }))"
-        $reasons += "First reason: $($unread[0].Reason)"
+        $reasons += "First reason: $("$($unread[0].Reason)".TrimEnd('.'))"
     }
     if ($bare.Count -gt 0) { $parts += "INCOMPLETE, rows without a #Fields line left out in $($bare.Count) file(s): $(& $names $bare)" }
     if ($info.StoppedIn) {
