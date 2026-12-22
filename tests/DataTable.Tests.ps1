@@ -82,6 +82,8 @@ Describe 'ConvertTo-DataTable (T-36)' {
         @{ Name = 'numbers of different types, number and text'; Rows = { [PSCustomObject]@{ A = 1; B = 1 }; [PSCustomObject]@{ A = [long]2; B = 'n/a' }; [PSCustomObject]@{ A = 3; B = 3 } } }
         @{ Name = 'lists of none, one and several'; Rows = { [PSCustomObject]@{ A = @(); B = @(1); C = @('a', 'b'); D = [string[]]@('q') }; [PSCustomObject]@{ A = @('z'); B = @(2); C = @(); D = [string[]]@() } } }
         @{ Name = 'a later object lacks a property or has one more'; Rows = { [PSCustomObject]@{ A = 1; B = 'x' }; [PSCustomObject]@{ B = 'y' }; [PSCustomObject]@{ A = 3; B = 'z'; C = 'new' } } }
+        @{ Name = 'a list of one object'; Rows = { [PSCustomObject]@{ A = @([PSCustomObject]@{ p = 1 }); B = @([System.Management.Automation.PSSerializer]::Deserialize([System.Management.Automation.PSSerializer]::Serialize([version]'15.2.1'))) } } }
+        @{ Name = 'lists in lists'; Rows = { [PSCustomObject]@{ A = @(@(1, 2), @(3, 4)); B = @(, @(5)); C = @(, @()) } } }
         @{ Name = 'values wrapped in PSObject'; Rows = { foreach ($n in @(3, 1, 2 | Sort-Object)) { [PSCustomObject]@{ A = $n; B = (Write-Output $n); C = (Write-Output 'text'); E = (Get-Date '2026-12-22' | Write-Output) } } } }
         @{ Name = 'one row with one column'; Rows = { [PSCustomObject]@{ Only = 7 } } }
         @{ Name = 'enum, version, hashtable and nested object'; Rows = { [PSCustomObject]@{ A = [System.DayOfWeek]::Friday; B = [version]'15.2.1'; C = @{ k = 1 }; D = [PSCustomObject]@{ p = 1 } } } }

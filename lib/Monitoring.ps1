@@ -834,9 +834,10 @@ function ConvertTo-DataTable {
             if ($v -is [psobject]) { $v = $v.PSObject.BaseObject }
             if ($v -is [System.Collections.IEnumerable] -and $v -isnot [string]) {
                 # A list of one is its value, an empty list is no value
-                $v = foreach ($part in $v) { $part }
+                $v = foreach ($part in $v) { ,$part }
                 if ($null -eq $v) { continue }
-                if ($v -is [psobject]) { $v = $v.PSObject.BaseObject }
+                # Only a number, date or flag: an object would lose its text
+                if ($v -is [psobject] -and $sortableTypes -contains $v.GetType()) { $v = $v.PSObject.BaseObject }
             }
             $values[$c] = $v
             if ($asText[$c]) { continue }
