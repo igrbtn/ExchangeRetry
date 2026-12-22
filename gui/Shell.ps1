@@ -66,18 +66,31 @@ function Add-ShellTab {
 }
 
 function Invoke-ShellTab {
-    # Run one action on every tab that has it
+    # Run one action on every tab that has it. A tab that fails must not keep the
+    # others from theirs (one of them would go on showing the earlier server), so its
+    # error is thrown after the last one.
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Action, $Argument)
-    foreach ($tab in $script:App.Tabs) { if ($tab[$Action]) { $null = & $tab[$Action] $Argument } }
+    $failed = @()
+    foreach ($tab in $script:App.Tabs) {
+        if (-not $tab[$Action]) { continue }
+        try { $null = & $tab[$Action] $Argument } catch { $failed += "$_" }
+    }
+    if ($failed) { throw ($failed -join '; ') }
 }
 
 # --- Status line and Jobs ----------------------------------------------------
 
+function ConvertTo-ShellLine {
+    # Exchange errors have several lines; the bars of the window have room for one
+    param([string]$Text)
+    ($Text -replace '\s*[\r\n]+\s*', ' ').Trim()
+}
+
 function Set-ShellStatus {
     [CmdletBinding()]
     param([string]$Text)
-    $script:App.Ui.Shell.LblStatus.Text = $Text
+    $script:App.Ui.Shell.LblStatus.Text = ConvertTo-ShellLine $Text
     $script:App.Ui.Shell.LblStatusTime.Text = "Last: $(Get-Date -Format 'HH:mm:ss')"
 }
 
@@ -103,7 +116,7 @@ function Show-ShellConnection {
     param([Parameter(Mandatory)][hashtable]$View)
 
     $ui = $script:App.Ui.Shell
-    $ui.LblConn.Text = $View.Text
+    $ui.LblConn.Text = ConvertTo-ShellLine $View.Text
     $ui.LblConn.Tag = $View.Level
     $ui.BtnConnect.IsEnabled = $View.CanConnect
     $ui.BtnDisconnect.Visibility = if ($View.CanDisconnect) { 'Visible' } else { 'Collapsed' }
@@ -155,10 +168,13 @@ function Complete-ShellConnect {
     param()
 
     $server = $script:AppState.Server
-    Clear-ShellServer -Text "No data from $server yet"
+    # A tab that cannot be emptied is reported at the end: scope, paths and the other
+    # tabs must belong to the new server all the same
+    $failed = @()
+    Set-ShellScope -LastScope "$($script:App.Settings.LastScope)"
+    try { Clear-ShellServer -Text "No data from $server yet" } catch { $failed += "$_" }
     Show-ShellConnection -View (Get-ConnectionView -Step Connected)
     try { Update-RecentServers -Server $server } catch {}
-    Set-ShellScope -LastScope "$($script:App.Settings.LastScope)"
     Write-OperatorLog -Action 'Connect' -Target $server
 
     $null = Start-Request -Request (New-LogPathsRequest -Server $server) -OnComplete {
@@ -184,7 +200,8 @@ function Complete-ShellConnect {
         Set-ShellStatus "Accepted domains: $err"
     }
 
-    Invoke-ShellTab -Action Connected
+    try { Invoke-ShellTab -Action Connected } catch { $failed += "$_" }
+    if ($failed) { throw ($failed -join '; ') }
 }
 
 function Clear-ShellServer {
@@ -281,12 +298,15 @@ function Invoke-ShellKey {
     .SYNOPSIS
         F5, Ctrl+E, Ctrl+F and Escape for the open tab. Returns whether the key was
         used up; Escape is not, it also closes an open drop-down list.
+    .PARAMETER Repeat
+        The key is being held down: F5 and Ctrl+E would start a job per repetition.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Key, [bool]$Ctrl)
+    param([Parameter(Mandatory)][string]$Key, [bool]$Ctrl, [bool]$Repeat)
 
     $action = if ($Ctrl) { switch ($Key) { 'E' { 'Export' } 'F' { 'Find' } } } else { switch ($Key) { 'F5' { 'Refresh' } 'Escape' { 'Reset' } } }
     if (-not $action) { return $false }
+    if ($Repeat -and $action -in 'Refresh', 'Export') { return $true }
 
     $index = $script:App.Ui.Shell.Tabs.SelectedIndex
     $code = if ($index -ge 0) { $script:App.Tabs[$index][$action] }
@@ -305,35 +325,43 @@ function Get-WindowPlacement {
     .DESCRIPTION
         1680x1000 at first, never below 1280x720, and both never larger than the work
         area (owner decision Q10). A window that does not fit opens maximized. A saved
-        position outside of every screen (other monitor, other RDP session) is dropped:
-        Left and Top are $null then, the window opens in the middle.
+        position whose title bar is on no screen (other monitor, other RDP session) is
+        dropped: Left and Top are $null then, the window opens in the middle of the main
+        screen. Otherwise the screen under the title bar counts, not the main one.
     .PARAMETER Saved
         WpfWindow of the settings.
-    .PARAMETER Work
-        Width and Height of the work area of the main screen.
-    .PARAMETER Screen
-        Left, Top, Width, Height of all screens together.
+    .PARAMETER Screens
+        Left, Top, Width, Height of the work area of each screen, the main one first.
     #>
     [CmdletBinding()]
-    param($Saved, [Parameter(Mandatory)][hashtable]$Work, [Parameter(Mandatory)][hashtable]$Screen)
+    param($Saved, [Parameter(Mandatory)][hashtable[]]$Screens)
 
     # The file may have been edited by hand: a value that is no number is not there
     if ($Saved -isnot [hashtable]) { $Saved = @{} }
     $number = { param($Name) $n = $Saved[$Name] -as [double]; if ($null -ne $Saved[$Name] -and $null -ne $n) { $n } }
-    # Doubles throughout: with a whole number among them Min and Max may round
-    $workWidth = [double]$Work.Width
-    $workHeight = [double]$Work.Height
-    $minWidth = [math]::Min(1280.0, $workWidth)
-    $minHeight = [math]::Min(720.0, $workHeight)
     $width = & $number 'Width'
     $height = & $number 'Height'
     if (-not ($width -gt 0 -and $height -gt 0)) { $width = 1680.0; $height = 1000.0 }
     $left = & $number 'Left'
     $top = & $number 'Top'
-    # The title bar must be within reach
-    $reachable = $null -ne $left -and $null -ne $top -and
-        $left + $width -gt $Screen.Left + 100 -and $left -lt $Screen.Left + $Screen.Width - 100 -and
-        $top -ge $Screen.Top - 10 -and $top -lt $Screen.Top + $Screen.Height - 60
+    # The title bar must be within reach on one of the screens; the one with most of it counts
+    $work = $null
+    $most = 100.0
+    if ($null -ne $left -and $null -ne $top) {
+        foreach ($s in $Screens) {
+            $part = [math]::Min($left + $width, [double]($s.Left + $s.Width)) - [math]::Max($left, [double]$s.Left)
+            if ($part -gt $most -and $top -ge $s.Top - 10 -and $top -lt $s.Top + $s.Height - 60) { $work = $s; $most = $part }
+        }
+    }
+    $reachable = $null -ne $work
+    if (-not $reachable) { $work = $Screens[0] }
+    # Doubles throughout: with a whole number among them Min and Max may round
+    $workWidth = [double]$work.Width
+    $workHeight = [double]$work.Height
+    $minWidth = [math]::Min(1280.0, $workWidth)
+    $minHeight = [math]::Min(720.0, $workHeight)
+    # A window snapped to a side is a little larger than the work area: invisible borders
+    $slack = if ($reachable) { 20 } else { 0 }
 
     @{
         MinWidth  = $minWidth
@@ -342,7 +370,22 @@ function Get-WindowPlacement {
         Height    = [math]::Max($minHeight, [math]::Min($height, $workHeight))
         Left      = if ($reachable) { $left } else { $null }
         Top       = if ($reachable) { $top } else { $null }
-        Maximized = $Saved.Maximized -eq $true -or $width -gt $workWidth -or $height -gt $workHeight
+        Maximized = $Saved.Maximized -eq $true -or $width -gt $workWidth + $slack -or $height -gt $workHeight + $slack
+    }
+}
+
+function Get-ShellScreen {
+    # Work areas of the screens in WPF units, the main one first. WPF itself knows
+    # only the main screen; Windows Forms counts in pixels.
+    [CmdletBinding()]
+    param()
+    Add-Type -AssemblyName System.Windows.Forms
+    $all = [System.Windows.Forms.Screen]::AllScreens
+    $main = [System.Windows.Forms.Screen]::PrimaryScreen
+    $scale = $main.Bounds.Width / [System.Windows.SystemParameters]::PrimaryScreenWidth
+    foreach ($s in @($main) + @($all | Where-Object { -not $_.Primary })) {
+        $a = $s.WorkingArea
+        @{ Left = $a.Left / $scale; Top = $a.Top / $scale; Width = $a.Width / $scale; Height = $a.Height / $scale }
     }
 }
 
@@ -408,10 +451,15 @@ function Initialize-ShellHandlers {
         $script:App.Ui.Shell.TxtJobs.Clear()
         Clear-CompletedJobs
     })
+    # Lines written while the panel was closed did not scroll it
+    $ui.TxtJobs.Add_IsVisibleChanged({
+        $script:App.Ui.Shell.TxtJobs.UpdateLayout()
+        $script:App.Ui.Shell.TxtJobs.ScrollToEnd()
+    })
     $w = $script:App.Window
     $w.Add_PreviewKeyDown({
         param($s, $e)
-        if (Invoke-ShellKey -Key "$($e.Key)" -Ctrl ("$($e.KeyboardDevice.Modifiers)" -eq 'Control')) { $e.Handled = $true }
+        if (Invoke-ShellKey -Key "$($e.Key)" -Ctrl ("$($e.KeyboardDevice.Modifiers)" -eq 'Control') -Repeat ([bool]$e.IsRepeat)) { $e.Handled = $true }
     })
     # Inside the Exchange Management Shell the server is known: connect at once
     $w.Add_ContentRendered({ if ($script:IsEMS -and $script:App.Ui.Shell.CmbServer.Text) { Connect-Shell } })
@@ -435,10 +483,7 @@ function Show-ShellWindow {
     [CmdletBinding()]
     param()
 
-    $area = [System.Windows.SystemParameters]
-    Set-ShellPlacement -Placement (Get-WindowPlacement -Saved $script:App.Settings.WpfWindow `
-        -Work @{ Width = $area::WorkArea.Width; Height = $area::WorkArea.Height } `
-        -Screen @{ Left = $area::VirtualScreenLeft; Top = $area::VirtualScreenTop; Width = $area::VirtualScreenWidth; Height = $area::VirtualScreenHeight })
+    Set-ShellPlacement -Placement (Get-WindowPlacement -Saved $script:App.Settings.WpfWindow -Screens @(Get-ShellScreen))
     Connect-ShellJobs
     Initialize-ShellHandlers
     Clear-LeftoverModule
@@ -457,6 +502,9 @@ function Show-ShellWindow {
         [void]$script:App.Window.ShowDialog()
     } finally {
         Close-Shell
+        # After Ctrl+C in the console the window is still on the screen, but nothing
+        # answers in it any more
+        try { $script:App.Window.Close() } catch {}
         # The dispatcher belongs to the thread: a second start in this console gets the same one
         $dispatcher.remove_UnhandledException($onError)
     }

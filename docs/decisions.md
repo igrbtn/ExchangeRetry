@@ -9,6 +9,9 @@ Small reversible decisions made during development. Owner decisions are marked.
 - A tab gives the window a set of named actions (Clear, Connected, Auto, Refresh, Export, Find, Reset). Keys, auto-refresh and a change of the server know nothing else about a tab.
 - Log paths and accepted domains are read after Connect although no tab shows them yet: the order of the reads is the one of the old window, and steps 11 and 12 find them in `$script:App`.
 - One background thread posts one piece of work every 200 ms: it polls the jobs and starts the auto-refresh when it is due. The next one is posted only after the last one has run.
+- After the independent review: a tab that fails does not keep the others from being emptied or read, its error is shown afterwards. Closing waits at most 5 seconds for running jobs together; a job inside a call that cannot be interrupted is left to end with the process, and its module folder is removed by the next start.
+- Reading and writing `settings.json` is locked between the windows of one user. A file that cannot be read as JSON is kept as `settings.json.bad` before the defaults replace it.
+- The screen under the title bar decides about the size of the window, not the main one.
 - Message boxes are posted, also the one for an empty server name. There is one way to open them, and it never holds up the polling.
 - The running jobs are shown as text without a moving bar: no animations, for RDP (docs/gui-wpf.md, section 5).
 - The Jobs panel is closed at the start; whether it was open is not kept.

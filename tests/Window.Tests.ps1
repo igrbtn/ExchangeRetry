@@ -216,6 +216,25 @@ Describe 'Connect and Disconnect' {
         $script:Questions[0] | Should -Match 'EX1: no answer'
     }
 
+    It 'after Connect the Scope box has the servers and the scope used last' {
+        $script:Settings = @{ LastScope = 'EX2' }
+        $script:ScopeCombo = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@('old'); SelectedItem = 'old' }
+        $showScope = & $script:Assigned 'showScope'
+        & (& $script:Assigned 'showConnection') (Get-ConnectionView -Step Failed -Server 'x' -Reason 'r')
+        $lblConnStatus.Text | Should -Be 'Connection failed'
+        Set-AppConnected -Server 'EX1' -TransportServers 'EX1', 'EX2'
+        & $showScope "$($script:Settings.LastScope)"
+        $script:ScopeCombo.Items | Should -Be @('(All Servers)', 'EX1', 'EX2')
+        $script:ScopeCombo.SelectedItem | Should -Be 'EX2'
+        (& $script:Assigned 'completeConnect').ToString() | Should -Match '& \$showScope "\$\(\$script:Settings\.LastScope\)"'
+    }
+
+    It 'a failed state is red, a connected one green' {
+        $code = ($script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$showConnection' }, $true)).Extent.Text
+        $code | Should -Match "'Error'\s*\{ \[System\.Drawing\.Color\]::Red \}"
+        $code | Should -Match "'Ok'\s*\{ \[System\.Drawing\.Color\]::Green \}"
+    }
+
     It 'the server field starts with Get-InitialServer' {
         $script:Ast.Extent.Text | Should -Match '\$txtServer\.Text = .*Get-InitialServer'
     }
@@ -267,6 +286,55 @@ Describe 'Running jobs' {
         $close = (& $script:Handler 'form' 'Add_FormClosing').ToString()
         $close.IndexOf('$asyncPoller.Stop()') | Should -BeGreaterThan 0
         $close.IndexOf('$asyncPoller.Stop()') | Should -BeLessThan $close.IndexOf('Stop-AppJobs')
+    }
+
+    It 'closing saves the size, the server and, only when connected, the scope' {
+        $form = [PSCustomObject]@{ Width = 1111; Height = 777 }
+        $txtServer = [PSCustomObject]@{ Text = 'EX1' }
+        $script:ScopeCombo = [PSCustomObject]@{ SelectedItem = 'EX2' }
+        $queueSplitOuter = $queueSplitInner = [PSCustomObject]@{ SplitterDistance = 5 }
+        function Get-AppSettings { @{ LastScope = 'before' } }
+        function Save-AppSettings { param($Settings) $script:Saved = $Settings }
+        function Stop-AppJobs { $script:JobsStopped = $true }
+        $script:Saved = $null; $script:JobsStopped = $false
+        $close = & $script:Handler 'form' 'Add_FormClosing'
+        & $close
+        "$($script:Saved.WindowWidth)x$($script:Saved.WindowHeight) $($script:Saved.LastServer) $($script:Saved.LastScope) $($script:JobsStopped)" | Should -Be '1111x777 EX1 before True'
+        Set-AppConnected -Server 'EX1' -TransportServers 'EX1', 'EX2'
+        & $close
+        $script:Saved.LastScope | Should -Be 'EX2'
+    }
+
+    It 'auto-refresh reads only when connected and nothing is awaited' {
+        $script:Read = 0
+        $refreshDashboard = $refreshQueues = $refreshErrors = { $script:Read++ }
+        function Get-AwaitedJobCount { $script:Awaited }
+        $script:Awaited = 0
+        $tick = & $script:Handler 'autoRefreshTimer' 'Add_Tick'
+        & $tick
+        $script:Read | Should -Be 0
+        Set-AppConnected -Server 'EX1'
+        & $tick
+        $script:Read | Should -Be 3
+        $script:Awaited = 1
+        & $tick
+        $script:Read | Should -Be 3
+    }
+
+    It 'the window polls its jobs, removes leftovers and connects at once inside the shell' {
+        $timer = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/AsyncRunnerWinForms.ps1'), [ref]$null, [ref]$null)
+        $timer.Extent.Text | Should -Match '\$timer\.Add_Tick\(\{ Invoke-AsyncPoll \}\)\s+\$timer\.Start\(\)'
+        @($script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Clear-LeftoverModule' }, $true)).Count | Should -Be 1
+        $script:Clicks = 0
+        $btnConnect = New-Object PSObject
+        $btnConnect | Add-Member ScriptMethod PerformClick { $script:Clicks++ }
+        $txtServer = [PSCustomObject]@{ Text = 'EX1' }
+        $shown = & $script:Handler 'form' 'Add_Shown'
+        & $shown
+        $script:Clicks | Should -Be 0
+        $script:IsEMS = $true
+        try { & $shown } finally { $script:IsEMS = $false }
+        $script:Clicks | Should -Be 1
     }
 
     It 'a dropped answer does not hold up the auto-refresh' {

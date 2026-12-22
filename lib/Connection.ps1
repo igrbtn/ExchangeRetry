@@ -199,18 +199,30 @@ function Stop-AppJobs {
     .SYNOPSIS
         The window closes: note the actions that are cut off, stop the jobs, delete
         the module folders. The window must have stopped its polling before.
+    .PARAMETER WaitSec
+        For all jobs together. A job inside a call that cannot be interrupted, such as a
+        Connect to a server that is silent, is left behind then: the window must not
+        hang with it.
     #>
     [CmdletBinding()]
-    param()
+    param([int]$WaitSec = 5)
 
     # An action cut off here must not go without a trace
     try {
         foreach ($e in @(Get-UnfinishedActionEntry -Jobs $script:AsyncJobs)) { Write-OperatorLog -Action $e.Action -Target $e.Target -Details $e.Details }
     } catch {}
 
-    foreach ($job in @($script:AsyncJobs)) {
+    $stopping = foreach ($job in @($script:AsyncJobs)) {
         if ($job.Status -ne 'Running') { continue }
-        try { $job.PowerShell.Stop() } catch {}
+        try { @{ Job = $job; Handle = $job.PowerShell.BeginStop($null, $null) } } catch {}
+    }
+    $until = (Get-Date).AddSeconds($WaitSec)
+    foreach ($s in @($stopping)) {
+        $job = $s.Job
+        $left = [math]::Max(0, [int]($until - (Get-Date)).TotalMilliseconds)
+        # Dispose and Close would wait for the call as well
+        if (-not $s.Handle.AsyncWaitHandle.WaitOne($left)) { continue }
+        try { $job.PowerShell.EndStop($s.Handle) } catch {}
         try { $job.PowerShell.Dispose() } catch {}
         try { $job.Runspace.Close(); $job.Runspace.Dispose() } catch {}
     }

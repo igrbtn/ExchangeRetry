@@ -41,6 +41,8 @@ BeforeAll {
         $log | Add-Member ScriptMethod AppendText { param($t) $this.Text += $t }
         $log | Add-Member ScriptMethod ScrollToEnd {}
         $log | Add-Member ScriptMethod Clear { $this.Text = '' }
+        $log | Add-Member ScriptMethod UpdateLayout {}
+        $log | Add-Member ScriptMethod Add_IsVisibleChanged { param($h) $script:Handlers['TxtJobs.IsVisibleChanged'] = $h }
         $script:App.Ui.Shell = @{
             CmbServer = & $script:NewCombo; CmbScope = & $script:NewCombo; TxtJobs = $log
             BtnConnect    = & $script:NewControl 'BtnConnect' @{ IsEnabled = $true } 'Click'
@@ -90,8 +92,8 @@ BeforeAll {
     $script:Click = { param($Name) & $script:Handlers["$Name.Click"] }
     $script:Answer = { $s = @($script:Started | Where-Object { $_.Request.Slot -eq 'Connect' })[-1]; & $s.OnComplete $script:Reply $s.State }
     $script:Press = {
-        param([string]$Key, [string]$Modifiers = 'None')
-        $e = [PSCustomObject]@{ Key = $Key; KeyboardDevice = [PSCustomObject]@{ Modifiers = $Modifiers }; Handled = $false }
+        param([string]$Key, [string]$Modifiers = 'None', [bool]$Repeat)
+        $e = [PSCustomObject]@{ Key = $Key; IsRepeat = $Repeat; KeyboardDevice = [PSCustomObject]@{ Modifiers = $Modifiers }; Handled = $false }
         & $script:Handlers['Window.PreviewKeyDown'] $null $e
         $e.Handled
     }
@@ -309,6 +311,36 @@ Describe 'Connect and Disconnect' {
         $script:AppState.Server | Should -Be 'EX1'
     }
 
+    It 'a failing tab does not leave the earlier server in the others, nor in the scope' {
+        $script:Did = @()
+        $script:App.Tabs.Add(@{ Clear = { throw 'no grid' }; Auto = { throw 'no read' }; Connected = { throw 'no first read' } })
+        $script:App.Tabs.Add(@{ Clear = { param($t) $script:Did += "clear $t" }; Auto = { $script:Did += 'auto' }; Connected = { $script:Did += 'first read' } })
+        & $script:Click 'BtnConnect'; & $script:Answer
+        $script:Did | Should -Be @('clear No data from EX1 yet', 'first read')
+        $script:Ui.CmbScope.Items | Should -Be @('(All Servers)', 'EX1', 'EX2')
+        @($script:Started | ForEach-Object { $_.Request.Name }) | Should -Contain 'LogPaths'
+        $script:Ui.LblConn.Text | Should -Be 'Connected: EX1 (setup incomplete: no grid; no first read)'
+
+        $script:App.NextRefresh = [datetime]::MinValue
+        Invoke-ShellTick
+        $script:Did[-1] | Should -Be 'auto'
+        $script:JobLog[-1] | Should -Be 'ERROR auto-refresh: no read'
+
+        { & $script:Click 'BtnDisconnect' } | Should -Throw 'no grid'
+        $script:Did[-1] | Should -Be 'clear Disconnected'
+        $script:Ui.CmbScope.Items | Should -Be @('(All Servers)')
+        & $script:Shown | Should -Be 'Disconnected|Idle|True|Collapsed'
+    }
+
+    It 'the module in use stays when a second Connect brings the same one; its warning is logged' {
+        $script:ExchangeSnapin = 'Snap'
+        try {
+            foreach ($i in 1, 2) { & $script:Click 'BtnConnect'; $script:Reply.ModuleWarning = 'no export'; & $script:Answer }
+        } finally { $script:ExchangeSnapin = $null }
+        $script:Removed | Should -BeNullOrEmpty
+        $script:JobLog | Should -Contain 'WARN no export; jobs use snap-in Snap'
+    }
+
     It 'a second Connect removes the module of the first one' {
         foreach ($m in 'mod1', 'mod2') { & $script:Click 'BtnConnect'; $script:Reply.ModulePath = $m; & $script:Answer }
         $script:Removed | Should -Be @('mod1')
@@ -493,6 +525,17 @@ Describe 'Status line, Jobs and keys' {
         $script:Ui.Tabs.SelectedIndex = 1
         & $script:Press $Key $Modifiers | Should -Be $Used
         $script:Ran | Should -Be @(if ($Action) { "two $Action" })
+        # Held down: F5 and Ctrl+E would start a job per repetition
+        $script:Ran = @()
+        & $script:Press $Key $Modifiers $true | Should -Be $Used
+        $script:Ran | Should -Be @(if ($Action -in 'Find', 'Reset') { "two $Action" })
+    }
+
+    It 'an error of several lines takes one line of the status bar and of the label' {
+        Set-ShellStatus "first`r`n   second`n"
+        $script:Ui.LblStatus.Text | Should -Be 'first second'
+        Show-ShellConnection -View (Get-ConnectionView -Step SetupFailed -Server 'EX1' -Reason "a`r`nb")
+        $script:Ui.LblConn.Text | Should -Be 'Connected: EX1 (setup incomplete: a b)'
     }
 
     It 'a tab replaces the note about missing tabs' {
@@ -557,11 +600,22 @@ Describe 'Closing' {
         { & $script:Handlers['Window.Closing'] } | Should -Not -Throw
         $script:Removed | Should -Be @('mod1')
     }
+
+    It 'a job that cannot be interrupted does not hold up the closing; the others are stopped, leftovers removed' {
+        Mock Remove-StaleExchangeRemoteModules {}
+        $null = & $script:RealStartRequest -Request @{ Name = 'silent'; ScriptBlock = { [System.Threading.Thread]::Sleep(8000) }; Parameters = @{} } -Stamp (New-RequestStamp)
+        $null = & $script:RealStartRequest -Request @{ Name = 'other'; ScriptBlock = { Start-Sleep 60 }; Parameters = @{} } -Stamp (New-RequestStamp)
+        Start-Sleep -Milliseconds 500
+        $took = Measure-Command { Stop-AppJobs -WaitSec 1 }
+        $took.TotalSeconds | Should -BeLessThan 4
+        "$($script:AsyncJobs[-1].Runspace.RunspaceStateInfo.State)" | Should -Be 'Closed'
+        Should -Invoke Remove-StaleExchangeRemoteModules -Times 1 -Exactly -ParameterFilter { $IncludeCurrentProcess }
+    }
 }
 
 Describe 'Size and position' {
     BeforeAll {
-        $script:Place = { param($Saved, $W = 1920, $H = 1040) Get-WindowPlacement -Saved $Saved -Work @{ Width = $W; Height = $H } -Screen @{ Left = 0; Top = 0; Width = $W; Height = $H + 40 } }
+        $script:Place = { param($Saved, $W = 1920, $H = 1040) Get-WindowPlacement -Saved $Saved -Screens @{ Left = 0; Top = 0; Width = $W; Height = $H } }
         $script:Size = { param($p) "$($p.Width)x$($p.Height) min $($p.MinWidth)x$($p.MinHeight) max $($p.Maximized) at $($p.Left),$($p.Top)" }
         $script:KeepAppData = $script:AppDataPath
     }
@@ -582,6 +636,9 @@ Describe 'Size and position' {
         @{ Saved = @{ Width = 1400; Height = 800; Left = 30; Top = 40; Maximized = $true }; Want = '1400x800 min 1280x720 max True at 30,40' }
         @{ Saved = @{ Width = 1400; Height = 800; Left = 2500; Top = 40 }; Want = '1400x800 min 1280x720 max False at ,' }
         @{ Saved = @{ Width = 1400; Height = 800; Left = 30; Top = -900 }; Want = '1400x800 min 1280x720 max False at ,' }
+        # Snapped to the left half: its invisible borders reach over the work area
+        @{ Saved = @{ Width = 1294; Height = 1047; Left = -7; Top = 0 }; Want = '1294x1040 min 1280x720 max False at -7,0' }
+        @{ Saved = @{ Width = 2200; Height = 1200; Left = 30; Top = 40 }; Want = '1920x1040 min 1280x720 max True at 30,40' }
         @{ Saved = @{ Width = 900; Height = 300; Left = 30; Top = 40 }; Want = '1280x720 min 1280x720 max False at 30,40' }
         @{ Saved = @{ Width = 'x'; Height = $null; Left = 'y'; Top = 40 }; Want = '1680x1000 min 1280x720 max False at ,' }
         @{ Saved = 'spoiled'; Want = '1680x1000 min 1280x720 max False at ,' }
@@ -590,8 +647,17 @@ Describe 'Size and position' {
     }
 
     It 'a position on a monitor left of the main one is kept' {
-        $p = Get-WindowPlacement -Saved @{ Width = 1400; Height = 800; Left = -1900; Top = 40 } -Work @{ Width = 1920; Height = 1040 } -Screen @{ Left = -1920; Top = 0; Width = 3840; Height = 1080 }
+        $p = Get-WindowPlacement -Saved @{ Width = 1400; Height = 800; Left = -1900; Top = 40 } -Screens @{ Left = 0; Top = 0; Width = 1920; Height = 1040 }, @{ Left = -1920; Top = 0; Width = 1920; Height = 1080 }
         $p.Left | Should -Be -1900
+    }
+
+    It 'on a second, larger monitor its work area counts; <Left>,<Top> of <Width>x<Height>: <Want>' -TestCases @(
+        @{ Left = 2000; Top = 10; Width = 2200; Height = 1200; Want = '2200x1200 min 1280x720 max False at 2000,10' }
+        @{ Left = 1800; Top = 10; Width = 2200; Height = 1200; Want = '2200x1200 min 1280x720 max False at 1800,10' }
+        # Below the main monitor, left of the other: on neither
+        @{ Left = 100; Top = 1250; Width = 1400; Height = 800; Want = '1400x800 min 1280x720 max False at ,' }
+    ) {
+        & $script:Size (Get-WindowPlacement -Saved @{ Width = $Width; Height = $Height; Left = $Left; Top = $Top } -Screens @{ Left = 0; Top = 0; Width = 1920; Height = 1040 }, @{ Left = 1920; Top = 0; Width = 2560; Height = 1400 }) | Should -Be $Want
     }
 
     It 'the window gets the values, in the middle without a position' {
@@ -635,6 +701,129 @@ Describe 'Size and position' {
         $old.WindowWidth = 1212
         Save-AppSettings -Settings $old
         (Get-AppSettings).WpfWindow.Width | Should -Be 1500
+    }
+
+    It 'a damaged settings file is kept beside the new one' {
+        $script:AppDataPath = Join-Path $TestDrive 'bad'
+        $null = New-Item -ItemType Directory -Path $script:AppDataPath -Force
+        $file = Join-Path $script:AppDataPath 'settings.json'
+        Set-Content -Path $file -Value '{ "RefreshIntervalSec": 77, ' -Encoding ASCII
+        $s = Get-AppSettings
+        $s.RefreshIntervalSec | Should -Be (Get-DefaultSettings).RefreshIntervalSec
+        Save-AppSettings -Settings $s
+        Get-Content -Path "$file.bad" -Raw | Should -Match '77'
+        (Get-AppSettings).LastServer | Should -Be $s.LastServer
+    }
+
+    It 'two processes that read and save at the same time do not reset the settings' {
+        $script:AppDataPath = Join-Path $TestDrive 'race'
+        $s = Get-AppSettings
+        $s.RefreshIntervalSec = 77
+        Save-AppSettings -Settings $s
+        $loop = {
+            param($Root, $Data)
+            . (Join-Path $Root 'lib/Monitoring.ps1')
+            $script:AppDataPath = $Data
+            1..60 | ForEach-Object { $x = Get-AppSettings; if ($x.RefreshIntervalSec -ne 77) { 'reset' }; Save-AppSettings -Settings $x }
+        }
+        $jobs = foreach ($i in 1, 2) { Start-Job -ScriptBlock $loop -ArgumentList $script:RepoRoot, $script:AppDataPath }
+        $out = $jobs | Wait-Job -Timeout 60 | Receive-Job
+        $jobs | Remove-Job -Force
+        $out | Should -BeNullOrEmpty
+        (Get-AppSettings).RefreshIntervalSec | Should -Be 77
+    }
+}
+
+Describe 'Show-ShellWindow on stand-ins of the WPF types' -Skip:$script:OnWindows {
+    # The block below opens the real window, on Windows only
+    BeforeAll {
+        Add-Type -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Threading;
+namespace System.Windows.Threading {
+  public class DispatcherOperation { public string Status = "Pending"; public Action Code; }
+  public class DispatcherUnhandledExceptionEventArgs : EventArgs { public Exception Exception { get; set; } public bool Handled { get; set; } }
+  public delegate void DispatcherUnhandledExceptionEventHandler(object s, DispatcherUnhandledExceptionEventArgs e);
+  public class Dispatcher {
+    readonly Queue<DispatcherOperation> queue = new Queue<DispatcherOperation>();
+    public bool HasShutdownStarted { get { return false; } }
+    public event DispatcherUnhandledExceptionEventHandler UnhandledException;
+    public bool HasHandler { get { return UnhandledException != null; } }
+    public DispatcherOperation BeginInvoke(Action code) { var o = new DispatcherOperation { Code = code }; lock (queue) queue.Enqueue(o); return o; }
+    public void Pump() {
+      DispatcherOperation o = null; lock (queue) { if (queue.Count > 0) o = queue.Dequeue(); }
+      if (o == null) { Thread.Sleep(5); return; }
+      o.Status = "Executing"; try { Call(o.Code); } finally { o.Status = "Completed"; }
+    }
+    public void Call(Action code) {
+      try { code(); } catch (Exception ex) {
+        if (UnhandledException == null) throw;
+        var e = new DispatcherUnhandledExceptionEventArgs { Exception = ex }; UnhandledException(this, e); if (!e.Handled) throw;
+      }
+    }
+  }
+}
+public class StandInWindow {
+  readonly System.Windows.Threading.Dispatcher dispatcher = new System.Windows.Threading.Dispatcher();
+  public System.Windows.Threading.Dispatcher Dispatcher { get { return dispatcher; } }
+  public double MinWidth { get; set; } public double MinHeight { get; set; } public double Width { get; set; } public double Height { get; set; }
+  public double Left { get; set; } public double Top { get; set; } public object RestoreBounds { get; set; }
+  public string WindowState { get; set; } public string WindowStartupLocation { get; set; }
+  public bool Open; public DateTime Until;
+  public event EventHandler Closing; public event EventHandler ContentRendered; public event EventHandler PreviewKeyDown;
+  public void Key() { PreviewKeyDown(this, EventArgs.Empty); }
+  public bool ShowDialog() {
+    Open = true; WindowState = WindowState ?? "Normal"; Until = DateTime.Now.AddSeconds(20);
+    dispatcher.Call(() => { if (ContentRendered != null) ContentRendered(this, EventArgs.Empty); });
+    while (Open && DateTime.Now < Until) dispatcher.Pump();
+    return false;
+  }
+  public void Close() { if (!Open) return; if (Closing != null) Closing(this, EventArgs.Empty); Open = false; }
+}
+'@
+        $script:KeepAppData = $script:AppDataPath
+        $script:AppDataPath = Join-Path $TestDrive 'standin'
+        function Get-ShellScreen { @{ Left = 0; Top = 0; Width = 1920; Height = 1040 } }
+        $script:ShowStandIn = {
+            & $script:Reset @{ WpfWindow = @{ Width = 1400; Height = 800; Left = 30; Top = 40 } }
+            $script:App.Window = New-Object StandInWindow
+            Mock Clear-LeftoverModule { $script:Leftovers++ }
+            $script:Leftovers = 0
+            Set-AsyncUi
+        }
+    }
+    AfterAll { $script:AppDataPath = $script:KeepAppData }
+
+    It 'places the window, polls, survives errors, closes and cleans up' {
+        & $script:ShowStandIn
+        $w = $script:App.Window
+        $script:Ticks = 0
+        Mock Invoke-AsyncPoll {
+            $script:Ticks++
+            if ($script:Ticks -eq 1) { $script:Width = $script:App.Window.Width; Show-RunnerLine; throw 'broken tick' }
+            if ($script:Ticks -eq 3) { $script:App.Window.Close() }
+        }
+        # Through the runner, not through Write-AsyncLog: that is noted by the test
+        function Show-RunnerLine { & $script:AsyncWriteLog 'a line' }
+        Show-ShellWindow
+        $script:Ticks | Should -BeGreaterOrEqual 3 -Because 'an error in a handler must not end the window or the polling'
+        $script:Width | Should -Be 1400
+        $script:Ui.TxtJobs.Text | Should -Match 'a line'
+        ($script:JobLog -join '|') | Should -Match 'ERROR window: .*broken tick'
+        $script:Ui.LblStatus.Text | Should -Match '^Error: .*broken tick'
+        $script:Leftovers | Should -Be 1
+        $w.Open | Should -BeFalse
+        $w.Dispatcher.HasHandler | Should -BeFalse
+        $script:App.Poller | Should -BeNullOrEmpty
+    }
+
+    It 'when ShowDialog ends with the window still there, as after Ctrl+C, the window is closed' {
+        & $script:ShowStandIn
+        $w = $script:App.Window
+        Mock Invoke-AsyncPoll { $script:App.Window.Until = [datetime]::MinValue }
+        Show-ShellWindow
+        $w.Open | Should -BeFalse
+        $script:App.Closing | Should -BeTrue
+        $script:App.Poller | Should -BeNullOrEmpty
     }
 }
 

@@ -75,6 +75,27 @@ function Initialize-AppData {
     }
 }
 
+function Invoke-SettingsLocked {
+    # Two windows share settings.json. One of them reading while the other writes gets
+    # half a file, takes the defaults for it and saves those over everything. Without
+    # the lock (a hung window, no right to it) the code runs all the same.
+    param([Parameter(Mandatory)][scriptblock]$Code)
+    $mutex = $null
+    $mine = $false
+    try {
+        $mutex = New-Object System.Threading.Mutex $false, "Global\ExchangeRetry.settings.$([Environment]::UserName)"
+        $mine = $mutex.WaitOne(2000)
+    }
+    # A window died with the lock: it is ours now
+    catch [System.Threading.AbandonedMutexException] { $mine = $true }
+    catch { Write-Verbose "settings lock: $_" }
+    try { & $Code }
+    finally {
+        if ($mine) { try { $mutex.ReleaseMutex() } catch {} }
+        if ($mutex) { $mutex.Dispose() }
+    }
+}
+
 function Get-AppSettings {
     [CmdletBinding()]
     param()
@@ -87,7 +108,13 @@ function Get-AppSettings {
             return $defaults
         }
 
-        $json = Get-Content -Path $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $text = Invoke-SettingsLocked { Get-Content -Path $settingsFile -Raw -Encoding UTF8 -ErrorAction Stop }
+        try { $json = $text | ConvertFrom-Json -ErrorAction Stop }
+        catch {
+            # The next save writes the defaults over it: keep what the file had
+            Copy-Item -Path $settingsFile -Destination "$settingsFile.bad" -Force -ErrorAction SilentlyContinue
+            throw
+        }
 
         $settings = @{}
         foreach ($key in $defaults.Keys) {
@@ -132,7 +159,8 @@ function Save-AppSettings {
     try {
         Initialize-AppData
         $settingsFile = Join-Path $script:AppDataPath 'settings.json'
-        $Settings | ConvertTo-Json -Depth 5 | Set-Content -Path $settingsFile -Encoding UTF8
+        $text = $Settings | ConvertTo-Json -Depth 5
+        Invoke-SettingsLocked { Set-Content -Path $settingsFile -Value $text -Encoding UTF8 -ErrorAction Stop }
     }
     catch {
         Write-Verbose "Save-AppSettings error: $_"
