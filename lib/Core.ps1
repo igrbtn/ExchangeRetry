@@ -177,6 +177,29 @@ function Open-ExchangeRemoteModule {
     }
 }
 
+function Open-ExchangeShellConnection {
+    <#
+    .SYNOPSIS
+        Connect inside the Exchange Management Shell, for the same Connect job as
+        Open-ExchangeRemoteModule and with the same result. No session is needed,
+        but the server must be an Exchange server of the organization: the window
+        used to show Connected for any text.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Server)
+
+    Assert-ExchangeServerName -Server $Server
+    try { $null = Get-ExchangeServer -Identity $Server -ErrorAction Stop }
+    catch { throw "Failed to connect to Exchange server '$Server': $_" }
+    $list = Get-TransportServerList
+    [PSCustomObject]@{
+        ModulePath            = $null
+        ModuleWarning         = $null
+        TransportServers      = $list.Servers
+        TransportServersError = $list.Error
+    }
+}
+
 function Get-ProcessStartStamp {
     <#
     .SYNOPSIS

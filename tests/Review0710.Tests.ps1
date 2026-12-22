@@ -361,19 +361,11 @@ Describe 'S3: protocol logging changes only what was confirmed' {
         $c = & $script:Assigned 'confirmLoggingChange'
         # The request takes the connectors from the view, checked in Requests.Tests.ps1
         $c | Should -Match 'New-LoggingChangeRequest .*-View \$view'
-        $c.IndexOf("'YesNo'") | Should -BeLessThan $c.IndexOf('Test-ConnectedTo $server')
-        $c.IndexOf('Test-ConnectedTo $server') | Should -BeLessThan $c.IndexOf('Start-Request')
+        $c.IndexOf("'YesNo'") | Should -BeLessThan $c.IndexOf('$testSameConnection $stamp')
+        $c.IndexOf('$testSameConnection $stamp') | Should -BeLessThan $c.IndexOf('Start-Request')
+        $c | Should -Match 'Start-Request [^{]*-Stamp \$stamp'
         $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnToggleLogging' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
-        $click.IndexOf('Test-ConnectedTo') | Should -BeLessThan $click.IndexOf('confirmLoggingChange')
-    }
-
-    It 'Test-ConnectedTo is true only for the server the window is connected to' {
-        . (& $script:GuiFunction 'Test-ConnectedTo')
-        $script:Connected = $true; $script:ConnectedServer = 'ex1.x.test'
-        Test-ConnectedTo 'EX1.x.test' | Should -BeTrue
-        Test-ConnectedTo 'ex2.x.test' | Should -BeFalse
-        $script:Connected = $false
-        Test-ConnectedTo 'ex1.x.test' | Should -BeFalse
+        $click | Should -Match 'confirmLoggingChange \$state\.Server \$state\.LogType \$state\.Click'
     }
 }
 
@@ -435,25 +427,11 @@ Describe 'S4: an unread server list is incomplete data' {
         foreach ($p in 'New-DashboardRequest', 'New-QueuesRequest', 'New-RecentErrorsRequest', 'New-ReportRequest') {
             $j = & $script:JobWith $p
             $j.Count | Should -Be 1 -Because $p
-            $j[0].Extent.Text | Should -Match '-ScopeError \(Get-ScopeError\)' -Because $p
+            $j[0].Extent.Text | Should -Match "$p [^{]*@scope" -Because $p
         }
         foreach ($p in 'New-MessageTrackingRequest', 'New-StatisticsRequest') {
-            $script:Ast.Extent.Text | Should -Match "(?s)$p [^{]*?-ScopeError \(Get-ScopeError\)" -Because $p
+            $script:Ast.Extent.Text | Should -Match "(?s)$p [^{]*?@scope" -Because $p
         }
-    }
-
-    It 'Get-ScopeError is silent for one server or a known list only' {
-        foreach ($n in 'Get-ScopeServers', 'Get-ScopeError') { . (& $script:GuiFunction $n) }
-        function Get-SelectedScope { $script:Scope }
-        $script:TransportServersError = 'access denied'
-        $script:TransportServers = @(); $script:Scope = $null
-        Get-ScopeError | Should -Be 'access denied'
-        $script:Scope = 'EX1'
-        Get-ScopeError | Should -BeNullOrEmpty
-        $script:Scope = $null; $script:TransportServers = @('EX1', 'EX2'); $script:TransportServersError = ''
-        Get-ScopeError | Should -BeNullOrEmpty
-        $script:TransportServers = @()
-        Get-ScopeError | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -544,7 +522,7 @@ Describe 'S7, S8: statistics by sender and recipient' {
 Describe 'S9: Cross-Server Trace' {
     It 'takes the servers of the scope' {
         $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnCrossTrace' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
-        $click | Should -Match '\$serverList = Get-ScopeServers'
+        $click | Should -Match '\$serverList = \$scope\.Server'
         $click | Should -Not -Match '\.Name\b'
     }
 

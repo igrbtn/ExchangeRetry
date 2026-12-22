@@ -212,14 +212,7 @@ Describe 'Set-DGVData' {
 }
 
 Describe 'Log paths of the connected server' {
-    BeforeAll {
-        # The check of the window itself, not a copy
-        $f = $script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-ConnectedTo' }, $true)
-        Set-Item -Path function:script:Test-ConnectedTo -Value ([scriptblock]::Create($f.Body.Extent.Text.Trim().TrimStart('{').TrimEnd('}')))
-    }
     BeforeEach {
-        $script:Connected = $true
-        $script:ConnectedServer = 'EX1'
         foreach ($n in 'txtProtoPath', 'txtLogPath', 'txtConnLogPath', 'barProtoState', 'barLogState', 'barConnLogState') { Set-Variable -Name $n -Value (New-FakeLabel); (Get-Variable -Name $n -ValueOnly).Text = '' }
         $cmbProtoType = [PSCustomObject]@{ SelectedItem = 'Receive Protocol' }
         $cmbLogType = [PSCustomObject]@{ SelectedItem = 'Message Tracking' }
@@ -229,44 +222,32 @@ Describe 'Log paths of the connected server' {
     }
 
     It 'follow the selected log type' {
-        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{}
         $txtProtoPath.Text, $txtLogPath.Text, $txtConnLogPath.Text | Should -Be @('R', 'T', 'C')
     }
 
     It 'are emptied when they could not be read, and the tabs say so; a good read takes that away' {
         # Connect does this before it starts the job
         & $setLogPaths $null
-        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{}
         "$($txtProtoPath.Text)$($txtLogPath.Text)$($txtConnLogPath.Text)" | Should -Be ''
         $script:LogPaths | Should -BeNullOrEmpty
         foreach ($b in $barProtoState, $barLogState, $barConnLogState) { $b.Text | Should -Match '^LOG PATHS UNAVAILABLE at .*: no answer$'; $b.Visible | Should -BeTrue }
-        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{}
         $barProtoState.Visible | Should -BeFalse
-    }
-
-    It 'an answer of the server connected before changes nothing: <Kind>' -TestCases @(@{ Kind = 'OnError' }, @{ Kind = 'OnComplete' }) {
-        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
-        $late = if ($Kind -eq 'OnError') { 'timed out' } else { [PSCustomObject]@{ SendProtocolLog = 'S0'; ReceiveProtocolLog = 'R0'; MessageTrackingLog = 'T0'; ConnectivityLog = 'C0'; ServerName = 'EX0' } }
-        & (& $script:Callback 'LogPaths' $Kind) $late @{ Server = 'EX0' }
-        $txtProtoPath.Text, $txtLogPath.Text, $txtConnLogPath.Text | Should -Be @('R', 'T', 'C')
-        $barProtoState.Text | Should -Be ''
-    }
-
-    It 'the job tells its callbacks the server' {
-        (& $script:Assigned 'completeConnect').ToString() | Should -Match 'New-LogPathsRequest -Server \$server\) -State @\{ Server = \$server \} -OnComplete'
     }
 
     It 'a failure keeps a path typed meanwhile and the unread files named on a tab' {
         $txtProtoPath.Text = 'typed'
         $barLogState.Text = 'INCOMPLETE, 1 log file(s) not read: b.LOG'
-        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{}
         $txtProtoPath.Text | Should -Be 'typed'
         $barLogState.Text | Should -Match '^INCOMPLETE'
         $barProtoState.Text | Should -Match '^LOG PATHS'
     }
 
     It 'an answer without a server is a failure' {
-        & (& $script:Callback 'LogPaths' 'OnComplete') ([PSCustomObject]@{ ServerName = '' }) @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnComplete') ([PSCustomObject]@{ ServerName = '' }) @{}
         $barProtoState.Text | Should -Match '^LOG PATHS UNAVAILABLE'
     }
 
@@ -280,8 +261,9 @@ Describe 'Log paths of the connected server' {
 
     It 'are dropped at once on Connect' {
         $text = (& $script:Assigned 'completeConnect').ToString()
-        $text.IndexOf('& $setLogPaths $null') | Should -BeGreaterThan 0
-        $text.IndexOf('& $setLogPaths $null') | Should -BeLessThan $text.IndexOf('New-LogPathsRequest')
+        $text.IndexOf('& $clearServerTabs') | Should -BeGreaterThan 0
+        (& $script:Assigned 'clearServerTabs').ToString() | Should -Match '& \$setLogPaths \$null'
+        $text.IndexOf('& $clearServerTabs') | Should -BeLessThan $text.IndexOf('New-LogPathsRequest')
     }
 }
 

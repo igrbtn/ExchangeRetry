@@ -8,6 +8,10 @@
     scriptblock. The window passes the result to Start-Request with its callbacks.
     The scriptblocks run in a job runspace: they see lib/*.ps1 and Exchange
     cmdlets, nothing of the window.
+    Slot names the place on the screen that shows the answer; a later request of
+    the same slot replaces an earlier one (AppState.ps1). A request without Slot is
+    an action: it changes something on the server, so its outcome always reaches
+    the callbacks, and it runs only on the connection it was confirmed for.
 .NOTES
     Version: 0.7.12
 #>
@@ -15,20 +19,39 @@
 function Start-Request {
     <#
     .SYNOPSIS
-        Run a request in a job.
+        Run a request in a job. The callbacks of a request with a slot run only when
+        its answer is still current, those of an action always.
     .PARAMETER State
-        Values the callbacks need from the caller, their second argument.
+        Values the callbacks need from the caller, their second argument. Stamp is
+        added to them.
+    .PARAMETER Stamp
+        For an action: New-RequestStamp from the moment of the click. Throws when the
+        connection has changed since.
+    .PARAMETER OnStale
+        Runs instead of the other callbacks when the answer is not current any more.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][hashtable]$Request,
         [scriptblock]$OnComplete,
         [scriptblock]$OnError,
-        [hashtable]$State = @{}
+        [scriptblock]$OnStale,
+        [hashtable]$State = @{},
+        [hashtable]$Stamp
     )
 
-    Start-AsyncJob -Name $Request.Name -ScriptBlock $Request.ScriptBlock -Parameters $Request.Parameters `
-        -State $State -OnComplete $OnComplete -OnError $OnError
+    $job = @{ Name = $Request.Name; ScriptBlock = $Request.ScriptBlock; Parameters = $Request.Parameters; OnComplete = $OnComplete; OnError = $OnError }
+    if ($Request.Slot) {
+        $Stamp = New-RequestStamp -Slot $Request.Slot -AnyConnection:([bool]$Request.AnyConnection)
+        $job['StaleReason'] = { param($state) Get-StaleReason -Stamp $state.Stamp }
+        $job['OnStale'] = $OnStale
+    } else {
+        if (-not $Stamp) { throw "$($Request.Name): an action needs the stamp of its click" }
+        $reason = Get-StaleReason -Stamp $Stamp
+        if ($reason) { throw "$($Request.Name) not done: $reason" }
+    }
+    $job['State'] = $State + @{ Stamp = $Stamp }
+    Start-AsyncJob @job
 }
 
 # --- Dashboard, queues, messages ---------------------------------------------
@@ -39,6 +62,7 @@ function New-DashboardRequest {
 
     @{
         Name        = 'Dashboard'
+        Slot        = 'Dashboard'
         ScriptBlock = {
             param($Server, $ScopeError)
             return Get-DashboardData -Server $Server -ScopeError $ScopeError
@@ -53,6 +77,7 @@ function New-QueuesRequest {
 
     @{
         Name        = 'Queues'
+        Slot        = 'Queues'
         ScriptBlock = {
             param($Server, $ScopeError)
             return Get-QueueRead -Server $Server -ScopeError $ScopeError
@@ -67,6 +92,7 @@ function New-RecentErrorsRequest {
 
     @{
         Name        = 'RecentErrors'
+        Slot        = 'RecentErrors'
         ScriptBlock = {
             param($Server, $ScopeError)
             return Get-RecentErrorRead -Server $Server -ScopeError $ScopeError
@@ -81,6 +107,7 @@ function New-QueueMessagesRequest {
 
     @{
         Name        = "Messages $Identity"
+        Slot        = 'Messages'
         ScriptBlock = {
             param($Identity)
             return @(Get-QueueMessages -QueueIdentity $Identity)
@@ -160,6 +187,7 @@ function New-MessageTrackingRequest {
     $search['ScopeError'] = $ScopeError
     @{
         Name        = 'MessageTracking'
+        Slot        = 'MessageTracking'
         ScriptBlock = {
             param($Params)
             return Get-MessageTrackingRead @Params
@@ -174,6 +202,7 @@ function New-CrossTraceRequest {
 
     @{
         Name        = "CrossTrace $MessageId"
+        Slot        = 'CrossTrace'
         ScriptBlock = {
             param($MessageId, $Servers)
             return @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers)
@@ -193,6 +222,7 @@ function New-ProtocolLogRequest {
 
     @{
         Name        = 'ProtocolLogs'
+        Slot        = 'ProtocolLogs'
         ScriptBlock = {
             param($LogPath, $MaxFiles, $Filter)
             $unread = New-Object System.Collections.ArrayList
@@ -211,6 +241,7 @@ function New-LogSearchRequest {
 
     @{
         Name        = 'LogSearch'
+        Slot        = 'LogSearch'
         ScriptBlock = {
             param($LogPath, $Pattern)
             $unread = New-Object System.Collections.ArrayList
@@ -227,6 +258,7 @@ function New-ConnectivityLogRequest {
 
     @{
         Name        = 'ConnectivityLogs'
+        Slot        = 'ConnectivityLogs'
         ScriptBlock = {
             param($LogPath, $MaxFiles)
             $unread = New-Object System.Collections.ArrayList
@@ -238,11 +270,19 @@ function New-ConnectivityLogRequest {
 }
 
 function New-LoggingStatusRequest {
+    <#
+    .SYNOPSIS
+        Read what the server logs now.
+    .PARAMETER ForChange
+        The read before a change of the logging. It has its own slot: a plain check
+        started meanwhile must not cancel the question to the operator.
+    #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Server)
+    param([Parameter(Mandatory)][string]$Server, [switch]$ForChange)
 
     @{
         Name        = 'CheckLogging'
+        Slot        = if ($ForChange) { 'LoggingChange' } else { 'LoggingStatus' }
         ScriptBlock = {
             param($Server)
             return Get-TransportLoggingStatus -Server $Server
@@ -288,6 +328,8 @@ function New-DnsHealthRequest {
 
     @{
         Name        = "DNS $Domain"
+        Slot        = 'Dns'
+        AnyConnection = $true
         ScriptBlock = {
             param($Domain, $ExternalDns)
             $internal = Test-DomainMailHealth -Domain $Domain
@@ -314,6 +356,7 @@ function New-TransportRulesRequest {
 
     @{
         Name        = 'TransportRules'
+        Slot        = 'TransportRules'
         ScriptBlock = { return @(Get-ExchangeTransportRules) }
         Parameters  = @{}
     }
@@ -325,6 +368,7 @@ function New-CertificatesRequest {
 
     @{
         Name        = 'Certificates'
+        Slot        = 'Certificates'
         ScriptBlock = {
             $certs = @(Get-ExchangeCertificates)
             $failures = New-Object System.Collections.ArrayList
@@ -358,6 +402,7 @@ function New-StatisticsRequest {
     # Every event of the period, the same reader as the Dashboard and Summary (W1)
     @{
         Name        = "Statistics ($Period)"
+        Slot        = 'Statistics'
         ScriptBlock = {
             param($Params)
             return Get-StatisticsData @Params
@@ -374,6 +419,7 @@ function New-ReportRequest {
     if ($Server.Count -gt 0) { $p['Server'] = $Server }
     @{
         Name        = "Report: $ReportType"
+        Slot        = 'Report'
         ScriptBlock = {
             param($Params)
             return (Get-TransportReportData @Params)
@@ -387,22 +433,28 @@ function New-ReportRequest {
 function New-ConnectRequest {
     <#
     .SYNOPSIS
-        Remote connect. Open-ExchangeRemoteModule throws when the module was not
-        exported, so the job fails with the reason and nothing is marked connected.
+        Connect to a server: both ways return the same object, and both throw with
+        the reason, so nothing is marked connected when it did not work.
+    .PARAMETER InShell
+        Inside the Exchange Management Shell: the jobs load the Exchange snap-in, a
+        remoting module is not needed.
     .PARAMETER AllowMissingModule
         The jobs load Exchange cmdlets from a registered snap-in, so a failed
         export is only a warning (V4).
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Server, [bool]$AllowMissingModule)
+    param([Parameter(Mandatory)][string]$Server, [bool]$InShell, [bool]$AllowMissingModule)
 
     @{
         Name        = "Connect $Server"
+        Slot        = 'Connect'
+        AnyConnection = $true
         ScriptBlock = {
-            param($Server, $AllowMissingModule)
+            param($Server, $InShell, $AllowMissingModule)
+            if ($InShell) { return Open-ExchangeShellConnection -Server $Server }
             return Open-ExchangeRemoteModule -Server $Server -AllowMissingModule:$AllowMissingModule
         }
-        Parameters  = @{ Server = $Server; AllowMissingModule = $AllowMissingModule }
+        Parameters  = @{ Server = $Server; InShell = $InShell; AllowMissingModule = $AllowMissingModule }
     }
 }
 
@@ -412,6 +464,7 @@ function New-LogPathsRequest {
 
     @{
         Name        = 'LogPaths'
+        Slot        = 'LogPaths'
         ScriptBlock = {
             param($Server)
             return Get-TransportLogPaths -Server $Server
@@ -426,6 +479,7 @@ function New-AcceptedDomainsRequest {
 
     @{
         Name        = 'AcceptedDomains'
+        Slot        = 'AcceptedDomains'
         ScriptBlock = { return @(Get-ExchangeAcceptedDomains) }
         Parameters  = @{}
     }

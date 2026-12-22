@@ -38,7 +38,7 @@ BeforeDiscovery {
 
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
-    foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
+    foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
     $script:RequestsAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/Requests.ps1'), [ref]$null, [ref]$null)
     $script:GuiText = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
     $script:RequestNames = @($script:RequestsAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -like 'New-*Request' }, $true) | ForEach-Object { $_.Name })
@@ -117,7 +117,7 @@ Describe 'Values of a request' {
     It 'a request runs in a job and the state reaches the callback' {
         $script:ExchangeSnapin = $null
         $script:Seen = $null
-        $null = Start-Request -Request @{ Name = 'x'; ScriptBlock = { param($A) "got $A" }; Parameters = @{ A = 1 } } -State @{ B = 2 } -OnComplete { param($r, $state) $script:Seen = "$r $($state.B)" }
+        $null = Start-Request -Request @{ Name = 'x'; ScriptBlock = { param($A) "got $A" }; Parameters = @{ A = 1 } } -Stamp (New-RequestStamp) -State @{ B = 2 } -OnComplete { param($r, $state) $script:Seen = "$r $($state.B)" }
         $until = (Get-Date).AddSeconds(60)
         while (-not $script:Seen -and (Get-Date) -lt $until) { Update-AsyncJobs; Start-Sleep -Milliseconds 50 }
         $script:Seen | Should -Be 'got 1 2'
