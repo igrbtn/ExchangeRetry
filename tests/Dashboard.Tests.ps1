@@ -177,6 +177,7 @@ Describe 'Bindings of Dashboard.xaml' {
         $xml.LoadXml([System.IO.File]::ReadAllText((Join-Path $script:GuiRoot 'xaml/Dashboard.xaml')))
         $data = & $script:NewData
         $data.QueueIncomplete = 'EX2: silent'
+        $data.DeliveryStats.Incomplete = 'EX2: silent'
         $view = Get-DashboardView -Data $data
         $script:Members = @{}
         # Path below the view -> members there; for a list those of its rows
@@ -264,7 +265,7 @@ Describe 'The real Dashboard tab' -Skip:(-not $script:OnWindows) {
         $script:Seen.Busy -replace '<.*' | Should -Contain 'Refreshing...'
         $data = $script:Seen.Data
         $plain = $data -replace '<.*'
-        foreach ($text in 'As of 2026-12-22 10:20:30', 'Scope: EX1', 'ALERTS: CRITICAL', '1 critical, 1 warning', "Retry queue detected: 'EX1\5'", 'Delivery rate, recipients',
+        foreach ($text in 'As of 2026-12-22 10:20:30', 'Scope: EX1', 'ALERTS: CRITICAL', 'Critical: 1, Warning: 1', "Retry queue detected: 'EX1\5'", 'Delivery rate, recipients',
             '1 queue(s), 3 message(s)', 'Retry', 'Retry queues: 1', 'EX1\5', '3', '2026-12-22 12:34:35', '451 4.4.397 no contact', '1: 1 enabled, 0 disabled', '5: 4 enabled, 1 disabled') {
             $plain | Should -Contain $text
         }

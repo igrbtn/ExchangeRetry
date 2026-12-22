@@ -163,7 +163,7 @@ function Get-DashboardAlertPanel {
     $counts = @()
     $rows = foreach ($kind in @{ Name = 'Critical'; Level = 'Error' }, @{ Name = 'Warning'; Level = 'Warning' }) {
         $own = @($Alerts | Where-Object { $_.Level -eq $kind.Name })
-        if ($own) { $counts += "$($own.Count) $($kind.Name.ToLowerInvariant())" }
+        if ($own) { $counts += "$($kind.Name): $($own.Count)" }
         foreach ($a in $own) {
             [PSCustomObject]@{ Time = ([datetime]$a.Timestamp).ToString('HH:mm:ss'); Name = $kind.Name; Level = $kind.Level; Message = "$($a.Message)" }
         }
@@ -205,11 +205,12 @@ function Get-DashboardDeliveryPanel {
         if ($null -ne $p.Stats.DeliveryRate -and $null -ne $MinRate -and $p.Stats.DeliveryRate -lt $MinRate) { $rate."$($p.Key)Level" = 'Error' }
     }
 
-    $say = { param($s) if ($s.Error) { "not read: $($s.Error)" } elseif ($s.Incomplete) { "INCOMPLETE, only the servers that answered. Not read: $($s.Incomplete)" } }
-    $notes = @(& $say $Hour), @(& $say $Day)
-    $note = if ("$($notes[0])" -eq "$($notes[1])") { "$($notes[0])" }
-        else { @(if ($notes[0]) { "Last 1 hour: $($notes[0])" }; if ($notes[1]) { "Last 24 hours: $($notes[1])" }) -join "`r`n" }
-    [PSCustomObject]@{ Note = $note; HasNote = [bool]$note; Rows = [object[]](@($rows) + $rate) }
+    # One line each: a long reason of one period must not push the other one out of sight
+    $notes = foreach ($p in @{ Label = 'Last 1 hour'; Stats = $Hour }, @{ Label = 'Last 24 hours'; Stats = $Day }) {
+        if ($p.Stats.Error) { [PSCustomObject]@{ Text = "$($p.Label): not read: $($p.Stats.Error)" } }
+        elseif ($p.Stats.Incomplete) { [PSCustomObject]@{ Text = "$($p.Label): INCOMPLETE, not read: $($p.Stats.Incomplete)" } }
+    }
+    [PSCustomObject]@{ Notes = [object[]]@($notes); Rows = [object[]](@($rows) + $rate) }
 }
 
 function Get-DashboardQueuePanel {

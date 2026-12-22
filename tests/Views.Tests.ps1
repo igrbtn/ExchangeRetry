@@ -170,7 +170,7 @@ Describe 'Dashboard panels' {
         $d.Text | Should -Match "Generated: $($v.AsOf -replace '^As of ')"
         $v.Scope | Should -Be 'Scope: EX01'
         ($v.Connectors.Rows | ForEach-Object { "$($_.Name) $($_.Text) $($_.Level)" }) | Should -Be @('Send connectors 1: 0 enabled, 1 disabled ', 'Receive connectors 5: 4 enabled, 1 disabled ')
-        "$($v.HasData) $($v.HasAlerts) $($v.Note)|$($v.Status)|$($v.Delivery.HasNote) $($v.Queues.HasNote)" | Should -Be 'True True |Dashboard refreshed|False False'
+        "$($v.HasData) $($v.HasAlerts) $($v.Note)|$($v.Status)|$($v.Delivery.Notes.Count) $($v.Queues.HasNote)" | Should -Be 'True True |Dashboard refreshed|0 False'
     }
 
     It 'queues: total, by status, the retry queues with a short error and the whole one' {
@@ -201,7 +201,7 @@ Describe 'Dashboard panels' {
         $d = Get-DashboardData -Server 'EX01'
         $old = Get-AlertsView -Alerts (Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats)
         $a = (Get-DashboardView -Data $d).Alerts
-        "$($a.Label) $($a.Level) $($a.Summary)" | Should -Be "$($old.Label) $($old.Level) 1 critical, 2 warning"
+        "$($a.Label) $($a.Level) $($a.Summary)" | Should -Be "$($old.Label) $($old.Level) Critical: 1, Warning: 2"
         ($a.Rows | ForEach-Object { "$($_.Name): $($_.Message)" }) | Should -Be @(Get-Lines $old.Text | ForEach-Object { $_ -replace '^\S+ \S+ - ' })[2, 0, 1]
         ($a.Rows | ForEach-Object Level) | Should -Be @('Error', 'Warning', 'Warning')
         $a.Rows[0].Time | Should -Match '^\d\d:\d\d:\d\d$'
@@ -233,8 +233,8 @@ Describe 'Dashboard panels' {
         $d = Get-DashboardData -Server 'EX01', 'EX02'
         $v = Get-DashboardView -Data $d
         $v.Queues.Note | Should -Be 'INCOMPLETE, servers not read: EX02: EX02 is silent'
-        $v.Delivery.Note | Should -Be 'INCOMPLETE, only the servers that answered. Not read: EX02: EX02 is silent'
-        "$($v.Queues.HasNote) $($v.Delivery.HasNote) $($v.Queues.HasStatuses) $($v.Scope)" | Should -Be 'True True True Scope: EX01, EX02'
+        $v.Delivery.Notes.Text | Should -Be @('Last 1 hour: INCOMPLETE, not read: EX02: EX02 is silent', 'Last 24 hours: INCOMPLETE, not read: EX02: EX02 is silent')
+        "$($v.Queues.HasNote) $($v.Queues.HasStatuses) $($v.Scope)" | Should -Be 'True True Scope: EX01, EX02'
         @($v.Alerts.Rows.Message -match 'EX02 is silent').Count | Should -Be 2
         $v.Delivery.Rows[0].Day | Should -Be "$($d.DeliveryStats.Messages)"
     }
@@ -245,7 +245,7 @@ Describe 'Dashboard panels' {
         $v = Get-DashboardView -Data (Get-DashboardData -Server 'EX01')
         $v.Queues.Note | Should -Be 'Not read: Failed to get queues: EX01: EX01 is silent'
         "$($v.Queues.Summary)|$($v.Queues.HasStatuses) $($v.Queues.HasRetry)" | Should -Be '|False False'
-        $v.Delivery.Note | Should -Be 'not read: EX01: EX01 is silent'
+        $v.Delivery.Notes[1].Text | Should -Be 'Last 24 hours: not read: EX01: EX01 is silent'
         & $script:Column $v 'Day' | Should -Be '- - - - - - - - - - - -'
         "$($v.Connectors.Rows[0].Text) $($v.Connectors.Rows[0].Level)" | Should -Be 'not read: access denied Error'
         $v.Alerts.Level | Should -Be 'Error'
@@ -255,7 +255,7 @@ Describe 'Dashboard panels' {
         $d = Get-DashboardData -Server 'EX01'
         $d.DeliveryStats1h = @{ Error = 'timeout' }
         $v = Get-DashboardView -Data $d
-        $v.Delivery.Note | Should -Be 'Last 1 hour: not read: timeout'
+        @($v.Delivery.Notes.Text) | Should -Be @('Last 1 hour: not read: timeout')
         "$($v.Delivery.Rows[0].Hour) $($v.Delivery.Rows[0].Day)" | Should -Be "- $($d.DeliveryStats.Messages)"
     }
 

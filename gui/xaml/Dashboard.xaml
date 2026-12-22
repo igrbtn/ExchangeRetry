@@ -96,8 +96,13 @@
                   <TextBlock Grid.Column="2" Text="Last 24 hours" TextAlignment="Right"/>
                 </Grid>
               </Border>
-              <TextBlock Text="{Binding Delivery.Note}" Style="{DynamicResource PanelNote}"
-                         Visibility="{Binding Delivery.HasNote, Converter={StaticResource BoolToVisibility}}"/>
+              <ItemsControl ItemsSource="{Binding Delivery.Notes}" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Text}" Style="{DynamicResource PanelNote}" TextWrapping="NoWrap"/>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
               <ItemsControl ItemsSource="{Binding Delivery.Rows}" Focusable="False">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>

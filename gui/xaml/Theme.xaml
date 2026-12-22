@@ -109,8 +109,9 @@
     <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
     <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-    <Setter Property="MaxHeight" Value="62"/>
-    <Setter Property="Margin" Value="10,4"/>
+    <!-- Two lines, the whole text is in the tooltip -->
+    <Setter Property="MaxHeight" Value="42"/>
+    <Setter Property="Margin" Value="10,2"/>
     <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
   </Style>
   <Style x:Key="AlertPanel" TargetType="Border" BasedOn="{StaticResource Panel}">
