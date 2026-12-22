@@ -79,3 +79,68 @@ $script:Press = {
     & $script:Handlers['Window.PreviewKeyDown'] $null $e
     $e.Handled
 }
+
+# --- For tabs whose test reads the controls from the XAML file itself ---
+
+# Every named element of a file as a stand-in. A text box tells of every change, also of
+# those the code makes; clearing the list of a combo box clears its text, as in WPF.
+$script:XamlUi = {
+    param([string]$File)
+    $x = 'http://schemas.microsoft.com/winfx/2006/xaml'
+    $ui = @{}
+    $xml = [xml][System.IO.File]::ReadAllText((Join-Path $script:GuiRoot "xaml/$File.xaml"))
+    foreach ($node in $xml.SelectNodes("//*[@*[local-name()='Name' and namespace-uri()='$x']]")) {
+        $name = $node.GetAttribute('Name', $x)
+        $ui[$name] = switch ($node.LocalName) {
+            'DataGrid' { & $script:NewControl $name @{ Name = $name; Items = @(); SelectedItem = $null; SelectedItems = @(); Visibility = 'Visible' } 'MouseDoubleClick' }
+            'TextBox' {
+                $c = & $script:NewControl $name @{ Name = $name; Value = $node.GetAttribute('Text'); Focused = $false; Home = 0; Visibility = 'Visible' } 'TextChanged', 'KeyDown'
+                $c | Add-Member ScriptProperty Text { $this.Value } { param($v) if ($this.Value -ceq $v) { return }; $this.Value = $v; $h = $script:Handlers["$($this.Name).TextChanged"]; if ($h) { & $h } }
+                $c | Add-Member ScriptMethod Focus { $this.Focused = $true }
+                $c | Add-Member ScriptMethod ScrollToHome { $this.Home++ }
+                $c
+            }
+            'ComboBox' {
+                $c = & $script:NewControl $name @{ Text = ''; Items = $null; SelectedItem = $null } 'KeyDown'
+                $items = [PSCustomObject]@{ Owner = $c; List = [System.Collections.ArrayList]@() }
+                $items | Add-Member ScriptMethod Add { param($v) $this.List.Add($v) }
+                $items | Add-Member ScriptMethod Clear { $this.List.Clear(); $this.Owner.Text = '' }
+                $c.Items = $items
+                $c
+            }
+            'ListBox' {
+                $list = @($node.SelectNodes("*[local-name()='ListBoxItem']") | ForEach-Object { [PSCustomObject]@{ Content = $_.GetAttribute('Content'); Tag = $_.GetAttribute('Tag') } })
+                $c = & $script:NewControl $name @{ Items = $list; SelectedIndex = -1 } 'SelectionChanged'
+                $c | Add-Member ScriptProperty SelectedItem { if ($this.SelectedIndex -ge 0) { $this.Items[$this.SelectedIndex] } }
+                $c
+            }
+            'TabControl' { [PSCustomObject]@{ SelectedIndex = 0 } }
+            default { & $script:NewControl $name @{ Text = $node.GetAttribute('Text'); Content = $node.GetAttribute('Content'); Tag = ''; Visibility = 'Collapsed'; DataContext = $null } 'Click' }
+        }
+    }
+    $ui
+}
+# Bodies for the mocks of Set-GridTable and Add-ShellTab: the real ones need WPF
+$script:FillGrid = { param($Grid, $Table) $Grid.Items = @(if ($null -ne $Table) { $v = New-Object System.Data.DataView $Table; $v }) }
+$script:AddTab = {
+    param($Title, $Actions)
+    $script:App.Tabs.Add($Actions)
+    [void]$script:Ui.Tabs.Items.Add([PSCustomObject]@{ Header = $Title })
+    $script:Ui.Tabs.SelectedIndex = 0
+}
+# A head as 'Title|Info|Level|Note', the clock times replaced
+$script:HeadText = { param($Element) $v = $Element.DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$($v.Note)" -replace '\d\d:\d\d:\d\d', 'HH:mm:ss' }
+$script:LastJob = { param([string]$Slot) @($script:Started | Where-Object { $_.Request.Slot -eq $Slot })[-1] }
+$script:Bring = { param([string]$Slot, $Result) $j = & $script:LastJob $Slot; & $j.OnComplete $Result $j.State }
+$script:Fail = { param([string]$Slot, [string]$Text) $j = & $script:LastJob $Slot; & $j.OnError $Text $j.State }
+$script:JobCount = { param([string]$Slot) @($script:Started | Where-Object { $_.Request.Slot -eq $Slot }).Count }
+$script:Connected = { & $script:Click 'BtnConnect'; & $script:Answer }
+# The real Start-Request with its stamps, for mocks of Start-Request and Start-AsyncJob;
+# Deliver gives an answer as the job runner does
+$script:RealRequest = { param($Request, $State, $OnComplete, $OnError) & $script:RealStartRequest -Request $Request -State $State -OnComplete $OnComplete -OnError $OnError }
+$script:Deliver = {
+    param($Job, $Result)
+    if ($Job.StaleReason -and "$(& $Job.StaleReason $Job.State)") { return 'dropped' }
+    $null = & $Job.OnComplete $Result $Job.State
+    'shown'
+}

@@ -832,6 +832,71 @@ function Get-HeaderRows {
     }
 }
 
+function ConvertTo-HopTable {
+    <#
+    .SYNOPSIS
+        Table of the hops for the window: the rows of Get-HopRows with Number for '#',
+        SortTime and SortDelay to sort by (the shown values are texts), RowKey, RowLevel.
+    #>
+    [CmdletBinding()]
+    param([array]$Hops = @())
+
+    $known = @(foreach ($hop in $Hops) { if ($null -ne $hop) { $hop } })
+    ConvertTo-DataTable @(foreach ($row in Get-HopRows -Hops $known) {
+        $hop = $known[$row.'#' - 1]
+        [PSCustomObject]@{
+            RowKey    = "$($row.'#')|$($row.From)|$($row.By)|$($row.Timestamp)"
+            Number    = $row.'#'
+            From      = $row.From
+            By        = $row.By
+            With      = $row.With
+            TLS       = $row.TLS
+            Timestamp = $row.Timestamp
+            SortTime  = if ($hop.Timestamp -is [datetime]) { $hop.Timestamp } else { $null }
+            Delay     = $row.Delay
+            SortDelay = if ($hop.Delay -is [timespan]) { $hop.Delay.TotalSeconds } else { $null }
+            # A delay that is not known is not a short one
+            RowLevel  = if ($row.Delay) { Get-RowLevel -Kind Hop -Value $row.Delay } else { '' }
+        }
+    })
+}
+
+function ConvertTo-HeaderTable {
+    # Table of the rows of Get-HeaderRows
+    [CmdletBinding()]
+    param([array]$Rows = @())
+    $n = 0
+    ConvertTo-DataTable @(foreach ($row in $Rows) {
+        if ($null -eq $row) { continue }
+        $n++
+        [PSCustomObject]@{ RowKey = "$n|$($row.Header)"; Header = "$($row.Header)"; Value = "$($row.Value)" }
+    })
+}
+
+function Get-HeaderAnalysisView {
+    <#
+    .SYNOPSIS
+        What the Header Analyzer tab shows for one result of Parse-EmailHeaders:
+        Summary, HopTable, HeaderTable and the State over them.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Result, [datetime]$At = (Get-Date))
+
+    $hops = @(foreach ($hop in $Result.Hops) { if ($null -ne $hop) { $hop } })
+    $rows = @(Get-HeaderRows -Result $Result)
+    $found = $Result.AllHeaders -and $Result.AllHeaders.Count -gt 0
+    $asOf = "at $($At.ToString('HH:mm:ss'))"
+    [PSCustomObject]@{
+        Summary     = if ($found) { Format-HeaderSummary -Result $Result } else { '' }
+        Hops        = $hops
+        HopTable    = ConvertTo-HopTable $hops
+        HeaderCount = $rows.Count
+        HeaderTable = ConvertTo-HeaderTable $rows
+        State       = if ($found) { [PSCustomObject]@{ Text = "Analyzed $asOf"; Level = '' } }
+            else { [PSCustomObject]@{ Text = "Analyzed ${asOf}: no header was found in this text"; Level = 'Warning' } }
+    }
+}
+
 # --- Diagnostics -------------------------------------------------------------
 
 function Format-DnsHealthSection {
@@ -915,7 +980,11 @@ function Get-DnsHealthView {
     [void]$sb.AppendLine('=' * 60)
     [void]$sb.AppendLine("DOMAIN MAIL HEALTH: $Domain")
     [void]$sb.AppendLine('=' * 60)
-    [void]$sb.Append((Format-DnsHealthSection -Result $Data.Internal -Title 'INTERNAL VIEW (system DNS)'))
+    if (-not $Data.Internal -and $Data.InternalError) {
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('---------- INTERNAL VIEW (system DNS) ----------')
+        [void]$sb.AppendLine("  Query failed: $($Data.InternalError)")
+    } else { [void]$sb.Append((Format-DnsHealthSection -Result $Data.Internal -Title 'INTERNAL VIEW (system DNS)')) }
     if ($Data.External) {
         [void]$sb.Append((Format-DnsHealthSection -Result $Data.External -Title "EXTERNAL VIEW ($($Data.ExternalDns))"))
     } elseif ($Data.ExternalDns) {
@@ -924,9 +993,33 @@ function Get-DnsHealthView {
         [void]$sb.AppendLine("  Query failed: $($Data.ExternalError)")
         [void]$sb.AppendLine('  (check firewall: outbound DNS 53/udp+tcp to the external resolver)')
     }
-    $ih = "$($Data.Internal.Health)".ToUpper()
+    $ih = if ($Data.Internal -or -not $Data.InternalError) { "$($Data.Internal.Health)".ToUpper() } else { 'N/A' }
     $eh = if ($Data.External) { "$($Data.External.Health)".ToUpper() } else { 'N/A' }
     [PSCustomObject]@{ Text = $sb.ToString(); Status = "DNS check: internal=$ih, external=$eh" }
+}
+
+function Get-DnsPageView {
+    <#
+    .SYNOPSIS
+        Get-DnsHealthView with State (Text, Level) for the head of the page: what was
+        asked and when, and in red a view whose resolver did not answer. Throws when
+        there is no view at all.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Domain, [Parameter(Mandatory)]$Data, [datetime]$At = (Get-Date))
+
+    $failed = @(
+        if ($Data.InternalError) { "internal (system DNS): $($Data.InternalError)" }
+        if ($Data.ExternalError) { "external ($($Data.ExternalDns)): $($Data.ExternalError)" }
+    )
+    if (-not $Data.Internal -and -not $Data.External) { throw $(if ($failed) { $failed -join '; ' } else { 'the check returned no data' }) }
+    $view = Get-DnsHealthView -Domain $Domain -Data $Data
+    [PSCustomObject]@{
+        Text   = $view.Text
+        Status = $view.Status
+        Info   = "$($view.Status -replace '^DNS check: '), external DNS: $(if ($Data.ExternalDns) { $Data.ExternalDns } else { 'not asked' }), as of $($At.ToString('HH:mm:ss'))"
+        State  = if ($failed) { [PSCustomObject]@{ Text = "INCOMPLETE, not read: $($failed -join '; ')"; Level = 'Error' } } else { [PSCustomObject]@{ Text = ''; Level = '' } }
+    }
 }
 
 function Get-RuleRows {
@@ -935,6 +1028,19 @@ function Get-RuleRows {
     param([array]$Rules = @())
 
     $Rules | Where-Object { $_ } | Select-Object Name, State, Priority, Mode, Conditions, Actions
+}
+
+function ConvertTo-RuleTable {
+    # Table of the rows of Get-RuleRows; RowIndex is the place of the rule in the list
+    [CmdletBinding()]
+    param([array]$Rules = @())
+    $n = 0
+    ConvertTo-DataTable @(foreach ($row in Get-RuleRows -Rules $Rules) {
+        [PSCustomObject]@{
+            RowKey = "$($row.Name)"; Name = "$($row.Name)"; State = "$($row.State)"; Priority = $row.Priority; Mode = "$($row.Mode)"
+            Conditions = "$($row.Conditions)"; Actions = "$($row.Actions)"; RowIndex = $n++
+        }
+    })
 }
 
 function Format-RuleCard {
@@ -965,6 +1071,23 @@ function Get-CertificateRows {
     }
 }
 
+function ConvertTo-CertificateTable {
+    # Table of the rows of Get-CertificateRows; NotAfter is a text there, SortNotAfter the time
+    [CmdletBinding()]
+    param([array]$Certificates = @())
+    $known = @(foreach ($c in $Certificates) { if ($null -ne $c) { $c } })
+    $n = 0
+    ConvertTo-DataTable @(foreach ($row in Get-CertificateRows -Certificates $known) {
+        $c = $known[$n++]
+        [PSCustomObject]@{
+            RowKey = "$($c.Thumbprint)|$n"; Subject = "$($row.Subject)"; Issuer = "$($row.Issuer)"; NotAfter = $row.NotAfter
+            SortNotAfter = if ($c.NotAfter -is [datetime]) { $c.NotAfter } else { $null }
+            DaysUntilExpiry = $row.DaysUntilExpiry; Status = "$($row.Status)"; Services = $row.Services
+            RowLevel = Get-RowLevel -Kind Certificate -Value $row.Status
+        }
+    })
+}
+
 function Format-CertificateBindings {
     <#
     .SYNOPSIS
@@ -987,4 +1110,90 @@ function Format-CertificateBindings {
         [void]$sb.AppendLine('')
     }
     $sb.ToString()
+}
+
+function Get-ServerReadView {
+    <#
+    .SYNOPSIS
+        State of a read of one server that succeeded.
+    .PARAMETER Missing
+        What could not be read beside it.
+    #>
+    [CmdletBinding()]
+    param([string]$Server, [string]$Missing, [datetime]$At = (Get-Date))
+    [PSCustomObject]@{
+        Info  = "from $Server, as of $($At.ToString('HH:mm:ss'))"
+        Text  = if ($Missing) { "INCOMPLETE, $Missing" } else { '' }
+        Level = if ($Missing) { 'Error' } else { '' }
+    }
+}
+
+# --- Statistics and reports --------------------------------------------------
+
+function Get-StatisticsPeriodName {
+    # What the Period box of the statistics offers (New-StatisticsRequest)
+    'Last 1h', 'Last 6h', 'Last 24h', 'Last 7d'
+}
+
+function Get-ReportPeriodNote {
+    # Which time a report is about: it is fixed in Get-TransportReportData
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$ReportType)
+    switch ($ReportType) {
+        'Summary'  { 'Period: the last 24 hours' }
+        'DSN'      { 'DSN events: the last 24 hours' }
+        'Full'     { 'Current state; delivery summary and DSN events: the last 24 hours' }
+        'AgentLog' { 'Current state and the last 100 log entries' }
+        default    { 'Current state' }
+    }
+}
+
+function ConvertTo-StatisticsTable {
+    # Table of one statistics list. The first column names the row: sender, domain, hour
+    [CmdletBinding()]
+    param([array]$Rows = @())
+    $table = ConvertTo-DataTable $Rows
+    if ($null -eq $table) { return }
+    [void]$table.Columns.Add('RowKey')
+    foreach ($row in $table.Rows) { $row['RowKey'] = "$($row[0])" }
+    return , $table
+}
+
+function Format-RequestScope {
+    # Servers of a scope (Get-AppScope) for a head: their names, or how many
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Scope)
+    $names = @($Scope.Server | Where-Object { $_ })
+    if ($names.Count -gt 4) { "$($names.Count) servers" } else { "servers: $($names -join ', ')" }
+}
+
+function Format-MissingPart {
+    # 'name: reason' of each part that was not read. All names first: the end of the
+    # line may be cut on the screen
+    [CmdletBinding()]
+    param([array]$Errors = @())
+    $parts = @($Errors | Where-Object { $_ } | ForEach-Object { ("$_" -replace '\s*[\r\n]+\s*', ' ').Trim() })
+    $names = @($parts | ForEach-Object { if ($_ -match '^([^:]{1,60}): ') { $Matches[1] } } | Select-Object -Unique)
+    if ($names.Count -gt 1) { "$($names -join ', ') - $($parts -join '; ')" } else { $parts -join '; ' }
+}
+
+function Get-StatisticsStateView {
+    # State of loaded statistics: servers that are missing from the figures
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Data)
+    if ($Data.Complete) { return [PSCustomObject]@{ Text = ''; Level = '' } }
+    [PSCustomObject]@{ Text = "INCOMPLETE, not read: $(Format-MissingPart -Errors $Data.Errors)"; Level = 'Error' }
+}
+
+function Get-ReportStateView {
+    <#
+    .SYNOPSIS
+        State of a report: the parts of it that could not be read, also when they
+        stand far down in the text.
+    #>
+    [CmdletBinding()]
+    param([array]$Failures = @())
+    $count = @($Failures | Where-Object { $_ }).Count
+    if ($count -eq 0) { return [PSCustomObject]@{ Text = ''; Level = '' } }
+    [PSCustomObject]@{ Text = "INCOMPLETE, $count part(s) not read: $(Format-MissingPart -Errors $Failures)"; Level = 'Error' }
 }

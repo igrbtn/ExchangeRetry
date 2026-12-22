@@ -356,6 +356,26 @@ function Get-DnsAutodiscoverRecord {
     }
 }
 
+function Get-DnsFailure {
+    <#
+    .SYNOPSIS
+        Why a resolver gave no answer about a domain, or nothing when it gave one.
+        'No such name' and 'no such record' are answers. The record functions above
+        return the same empty result for them and for a resolver that is silent.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Domain, [string]$DnsServer)
+
+    $dns = @{}
+    if ($DnsServer) { $dns['Server'] = $DnsServer }
+    try { $null = Resolve-DnsName -Name $Domain -Type MX -ErrorAction Stop @dns }
+    catch {
+        # 9003 DNS_ERROR_RCODE_NAME_ERROR, 9501 DNS_INFO_NO_RECORDS
+        if ($_.FullyQualifiedErrorId -match 'RCODE_NAME_ERROR|INFO_NO_RECORDS' -or $_.Exception.NativeErrorCode -in 9003, 9501) { return }
+        if ("$_") { "$_" } else { 'no answer' }
+    }
+}
+
 function Test-DomainMailHealth {
     <#
     .SYNOPSIS

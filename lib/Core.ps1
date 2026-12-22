@@ -2652,10 +2652,14 @@ function Get-TransportReportData {
 
         [string[]]$Server,
 
-        [string]$ScopeError
+        [string]$ScopeError,
+
+        # Gets a line for every part of the report that could not be read
+        [System.Collections.IList]$Failures
     )
 
     $sb = [System.Text.StringBuilder]::new()
+    $now = @{ Section = 'SERVERS' }
 
     # Per-server cmdlets iterate these targets; a single $null means "local"
     $serverTargets = @($Server | Where-Object { $_ })
@@ -2664,10 +2668,17 @@ function Get-TransportReportData {
 
     # -- Helper: section separator --
     $sep = { param($title)
+        $now.Section = $title
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine(('=' * 80))
         [void]$sb.AppendLine("  $title")
         [void]$sb.AppendLine(('=' * 80))
+    }
+
+    # -- Helper: a part that could not be read --
+    $fail = { param($text)
+        [void]$sb.AppendLine($text)
+        if ($null -ne $Failures) { [void]$Failures.Add("$($now.Section): $("$text".Trim())") }
     }
 
     # -- Queues --
@@ -2676,7 +2687,7 @@ function Get-TransportReportData {
         try {
             $read = Get-QueueRead -Server $Server
             $queues = @($read.Queues)
-            if ($read.Errors.Count -gt 0) { [void]$sb.AppendLine("  INCOMPLETE, servers not read: $($read.Errors -join '; ')") }
+            if ($read.Errors.Count -gt 0) { & $fail "  INCOMPLETE, servers not read: $($read.Errors -join '; ')" }
 
             # Summary by status
             $byStatus = $queues | Group-Object Status
@@ -2705,7 +2716,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2726,7 +2737,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
 
         & $sep 'RECEIVE CONNECTORS'
@@ -2748,7 +2759,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2763,7 +2774,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR getting agents: $_")
+            & $fail "  ERROR getting agents: $_"
         }
 
         [void]$sb.AppendLine('')
@@ -2776,7 +2787,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR getting agent logs: $_")
+            & $fail "  ERROR getting agent logs: $_"
         }
     }
 
@@ -2795,7 +2806,7 @@ function Get-TransportReportData {
             [void]$sb.AppendLine("  TLSReceiveDomainSecureList: $(($tc.TLSReceiveDomainSecureList -join ', '))")
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
 
         & $sep 'TRANSPORT SERVICE SETTINGS'
@@ -2822,7 +2833,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2842,7 +2853,7 @@ function Get-TransportReportData {
             [void]$sb.AppendLine("  ExternalDsnSendHtml            : $($tc.ExternalDsnSendHtml)")
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
 
         [void]$sb.AppendLine('')
@@ -2864,7 +2875,7 @@ function Get-TransportReportData {
                     }
                 }
                 catch {
-                    [void]$sb.AppendLine("  ($srv ERROR: $_)")
+                    & $fail "  ($srv ERROR: $_)"
                 }
             }
             if ($dsnCount -eq 0) {
@@ -2872,7 +2883,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2881,7 +2892,7 @@ function Get-TransportReportData {
         & $sep 'DELIVERY SUMMARY (last 24 hours)'
         try {
             $read = Get-TrackingEventsForPeriod -Server $Server -Start (Get-Date).AddHours(-24)
-            foreach ($e in $read.Errors) { [void]$sb.AppendLine("  (INCOMPLETE, not read: $e)") }
+            foreach ($e in $read.Errors) { & $fail "  (INCOMPLETE, not read: $e)" }
             $allLogs = [System.Collections.Generic.List[PSObject]]::new()
             foreach ($entry in @($read.Events)) { $allLogs.Add($entry) }
 
@@ -2939,7 +2950,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2956,7 +2967,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2971,7 +2982,7 @@ function Get-TransportReportData {
                 [void]$sb.AppendLine($diag)
             }
             catch {
-                [void]$sb.AppendLine("  ERROR getting diagnostics ($srvName): $_")
+                & $fail "  ERROR getting diagnostics ($srvName): $_"
             }
         }
 
@@ -2988,7 +2999,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            [void]$sb.AppendLine("  ERROR: $_")
+            & $fail "  ERROR: $_"
         }
     }
 
@@ -2996,7 +3007,7 @@ function Get-TransportReportData {
     [void]$sb.AppendLine("Exchange Transport Report: $ReportType")
     [void]$sb.AppendLine("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
     if ($serverTargets.Count -gt 0) { [void]$sb.AppendLine("Servers: $($serverTargets -join ', ')") }
-    if ($ScopeError) { [void]$sb.AppendLine("INCOMPLETE, not read: $(Format-ScopeError $ScopeError)") }
+    if ($ScopeError) { & $fail "INCOMPLETE, not read: $(Format-ScopeError $ScopeError)" }
 
     switch ($ReportType) {
         'Queues'       { & $buildQueues }

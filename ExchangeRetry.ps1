@@ -2051,7 +2051,7 @@ function Show-ExchangeRetryGUI {
     $cmbStatsPeriod.DropDownStyle = 'DropDownList'
     $cmbStatsPeriod.Width = 100
     $cmbStatsPeriod.Margin = New-Object System.Windows.Forms.Padding(3,6,3,4)
-    @('Last 1h','Last 6h','Last 24h','Last 7d') | ForEach-Object { [void]$cmbStatsPeriod.Items.Add($_) }
+    Get-StatisticsPeriodName | ForEach-Object { [void]$cmbStatsPeriod.Items.Add($_) }
     $cmbStatsPeriod.SelectedIndex = 2
     $btnStatsExport = New-Btn -Text 'Export...' -W 80
     # Which period the grids show, or that the last load failed (R13)

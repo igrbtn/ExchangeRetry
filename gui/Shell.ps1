@@ -51,6 +51,7 @@ function Add-ShellTab {
         Clear     param($text): the server has changed, drop its data and show the text
         Connected first read after a Connect
         Auto      auto-refresh
+        Domains   param($reason): the accepted domains were read, or why not
         Refresh   F5
         Export    Ctrl+E
         Find      Ctrl+F: focus the filter
@@ -217,9 +218,11 @@ function Complete-ShellConnect {
     $null = Start-Request -Request (New-AcceptedDomainsRequest) -OnComplete {
         param($result)
         $script:App.AcceptedDomains = @($result)
+        Invoke-ShellTab -Action Domains
     } -OnError {
         param($err)
         Set-ShellStatus "Accepted domains: $err"
+        Invoke-ShellTab -Action Domains -Argument "$err"
     }
 
     try { Invoke-ShellTab -Action Connected } catch { $failed += "$_" }
