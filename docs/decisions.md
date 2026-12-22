@@ -6,8 +6,8 @@ Small reversible decisions made during development. Owner decisions are marked.
 
 - A failed read empties the table, the export data and the context of its tab. The reason and the time stand on the tab; the old rows are not kept "for reference", because nothing marks them as old.
 - The three log tabs have a line above the table for the reason. It is hidden while there is nothing to say, so the tabs look as before.
-- Log files that were not read are listed by name (five at most) and the counter says INCOMPLETE. When none could be read the load has failed. The CLI is unchanged: it writes one error per file.
-- After a Connect the log path fields are emptied until the paths of the new server arrive. A path typed for `Custom...` in Log Search stays.
+- Log files that were not read are listed by their path below the folder that was read (five at most) and the counter says INCOMPLETE. When none could be read the load has failed. The CLI is unchanged: it writes one error per file.
+- After a Connect the log path fields are emptied until the paths of the new server arrive. A path typed for `Custom...` in Log Search stays. An answer of the server connected before is dropped, also a failure.
 - A Cross-Server Trace where servers did not answer still opens its window, with their names above the table.
 - When the alert evaluation fails, alerts found before the failure are not shown either: UNAVAILABLE is for the whole list.
 - The job runner calls the window in this order: log line, number of running jobs, callback. A callback may keep a dialog open, and the indicator must not run meanwhile.

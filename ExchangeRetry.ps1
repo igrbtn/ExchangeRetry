@@ -1487,7 +1487,9 @@ function Show-ExchangeRetryGUI {
             $unread = New-Object System.Collections.ArrayList
             $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Unread = $unread }
             if ($Filter) { $p['Filter'] = $Filter }
-            $rows = @(Parse-SmtpProtocolLog @p)
+            # A missing command or parameter ends only its statement: without the
+            # rethrow the tab would show 0 entries as if the logs were read
+            try { $rows = @(Parse-SmtpProtocolLog @p) } catch { throw }
             return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         } -Parameters @{ LogPath = $logPath; MaxFiles = $maxFiles; Filter = $filterText } -OnComplete {
             param($result)
@@ -1714,7 +1716,9 @@ function Show-ExchangeRetryGUI {
         Start-AsyncJob -Name 'LogSearch' -ScriptBlock {
             param($LogPath, $Pattern)
             $unread = New-Object System.Collections.ArrayList
-            $rows = @(Search-TransportLogs -LogPath $LogPath -Pattern $Pattern -Unread $unread)
+            # A missing command or parameter ends only its statement: without the
+            # rethrow the tab would show 0 entries as if the logs were read
+            try { $rows = @(Search-TransportLogs -LogPath $LogPath -Pattern $Pattern -Unread $unread) } catch { throw }
             return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         } -Parameters @{ LogPath = $logPathVal; Pattern = $patternVal } -OnComplete {
             param($result)
@@ -1853,10 +1857,9 @@ function Show-ExchangeRetryGUI {
 
             $txtHeaderInfo.Text = Format-HeaderSummary -Result $result
 
-            if ($result.Hops) { Set-DGVData -DGV $dgvHops -Data @(Get-HopRows -Hops $result.Hops) }
-
-            $xhData = @(Get-HeaderRows -Result $result)
-            if ($xhData.Count -gt 0) { Set-DGVData -DGV $dgvXHeaders -Data $xhData }
+            # Also when there are none: the rows of the earlier message must go
+            Set-DGVData -DGV $dgvHops -Data @(Get-HopRows -Hops $result.Hops)
+            Set-DGVData -DGV $dgvXHeaders -Data @(Get-HeaderRows -Result $result)
 
             Update-StatusBar 'Header analysis complete'
         } catch { & $showHeaderFailure 'ANALYSIS FAILED' "$_" }
@@ -2131,6 +2134,10 @@ function Show-ExchangeRetryGUI {
             $filtered = & $getConnLogFiltered
             Set-DGVData -DGV $dgvConnLog -Data $filtered
             $view = Get-LogReadView -Count $script:LastConnLogData.Count -Shown @($filtered).Count -Unread $script:ConnLogUnread
+            if (-not $view.Text -and $barConnLogState.Text -like 'LOG PATHS*') {
+                $view.Text = $barConnLogState.Text
+                $view.Level = 'Error'
+            }
             Show-ReadState -Counter $lblConnLogCount -Bar $barConnLogState -View $view
         } catch {
             & $showConnLogFailure "$_"
@@ -2153,7 +2160,9 @@ function Show-ExchangeRetryGUI {
         Start-AsyncJob -Name 'ConnectivityLogs' -ScriptBlock {
             param($LogPath, $MaxFiles)
             $unread = New-Object System.Collections.ArrayList
-            $rows = @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles -Unread $unread)
+            # A missing command or parameter ends only its statement: without the
+            # rethrow the tab would show 0 entries as if the logs were read
+            try { $rows = @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles -Unread $unread) } catch { throw }
             return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         } -Parameters @{ LogPath = $connPath; MaxFiles = $maxFiles } -OnComplete {
             param($result)
@@ -2162,6 +2171,7 @@ function Show-ExchangeRetryGUI {
                 $script:LastConnLogData = @($read.Rows)
                 $script:ConnLogUnread = @($read.Unread)
                 $script:ConnLogFailed = $false
+                $barConnLogState.Text = ''
                 & $applyConnLogFilter
                 if (-not $script:ConnLogFailed) { Update-StatusBar "Connectivity logs: $($lblConnLogCount.Text)" }
             } catch {
@@ -2438,9 +2448,11 @@ function Show-ExchangeRetryGUI {
     }
     $showLogPathsFailure = {
         param([string]$reason)
-        & $setLogPaths $null
+        # The fields are empty since the Connect; a path typed meanwhile stays
         $view = Get-ReadFailureView -Label 'LOG PATHS UNAVAILABLE' -Reason $reason
         foreach ($bar in $barProtoState, $barLogState, $barConnLogState) {
+            # The state of the rows on the tab matters more
+            if ($bar.Text -and $bar.Text -notlike 'LOG PATHS*') { continue }
             $bar.Text = $view.Text
             $bar.ForeColor = Get-LevelColor $view.Level
             $bar.Visible = $true
@@ -2491,8 +2503,10 @@ function Show-ExchangeRetryGUI {
         Start-AsyncJob -Name 'LogPaths' -ScriptBlock {
             param($Server)
             return Get-TransportLogPaths -Server $Server
-        } -Parameters @{ Server = $server } -OnComplete {
-            param($result)
+        } -Parameters @{ Server = $server } -State @{ Server = $server } -OnComplete {
+            param($result, $state)
+            # An answer of the server connected before must not touch the paths of this one
+            if (-not (Test-ConnectedTo $state.Server)) { return }
             try {
                 $paths = ConvertTo-LogPathTable -Paths (@($result) | Select-Object -First 1)
                 if (-not $paths['ServerName']) { throw 'the server returned no transport service' }
@@ -2505,7 +2519,8 @@ function Show-ExchangeRetryGUI {
                 & $showLogPathsFailure "$_"
             }
         } -OnError {
-            param($err)
+            param($err, $state)
+            if (-not (Test-ConnectedTo $state.Server)) { return }
             & $showLogPathsFailure "$err"
         }
 

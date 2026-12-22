@@ -123,6 +123,36 @@ Describe 'A failed job empties its tab' {
         }
     }
 
+    It 'the filter keeps the reason why there is no path, a good read takes it away' {
+        $script:LastConnLogData = @(); $script:ConnLogUnread = @()
+        $barConnLogState.Text = 'LOG PATHS UNAVAILABLE at 10:00:00: no answer'
+        & $applyConnLogFilter
+        $barConnLogState.Text | Should -Match '^LOG PATHS'
+        & (& $script:Callback 'ConnectivityLogs' 'OnComplete') ([PSCustomObject]@{ Rows = @(); Unread = @() }) @{}
+        $barConnLogState.Text | Should -Be ''
+    }
+
+    It 'the <Job> job fails when its command is not there, instead of returning no rows' -TestCases @(@{ Job = 'ProtocolLogs' }, @{ Job = 'LogSearch' }, @{ Job = 'ConnectivityLogs' }) {
+        $ps = [powershell]::Create()
+        try {
+            $null = $ps.AddScript((& $script:Callback $Job 'ScriptBlock').ToString()).AddParameter('LogPath', 'x')
+            { $ps.Invoke() } | Should -Throw '*is not recognized*'
+        } finally { $ps.Dispose() }
+    }
+
+    It 'headers without hops and X-headers empty the tables of the earlier message' {
+        $code = $script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Expression)" -eq '$btnHeaderAnalyze' }, $true).Arguments[0].ScriptBlock.Extent.Text
+        $dgvHops = 'dgvHops'; $dgvXHeaders = 'dgvXHeaders'; $txtHeaderInfo = New-FakeLabel
+        $showHeaderFailure = { param($l, $r) throw "$l $r" }
+        $click = [scriptblock]::Create($code.Trim().TrimStart('{').TrimEnd('}'))
+        $txtHeaderInput = [PSCustomObject]@{ Text = "Received: from a.example by b.example; Tue, 22 Dec 2026 10:00:00 +0000`r`nX-Test: 1`r`nFrom: a@b.c" }
+        & $click
+        $script:Grids['dgvHops'], $script:Grids['dgvXHeaders'] | Should -Be @(1, 1)
+        $txtHeaderInput.Text = "From: a@b.c`r`nSubject: second"
+        & $click
+        $script:Grids['dgvHops'], $script:Grids['dgvXHeaders'] | Should -Be @(0, 0)
+    }
+
     It 'a file that was not read is named, also after the filter changes' {
         $read = [PSCustomObject]@{ Rows = @([PSCustomObject]@{ a = 'x' }, [PSCustomObject]@{ a = 'y' }); Unread = @([PSCustomObject]@{ File = 'B.LOG'; Reason = 'locked' }) }
         & (& $script:Callback 'ConnectivityLogs' 'OnComplete') $read @{}
@@ -173,8 +203,15 @@ Describe 'Set-DGVData' {
 }
 
 Describe 'Log paths of the connected server' {
+    BeforeAll {
+        # The check of the window itself, not a copy
+        $f = $script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-ConnectedTo' }, $true)
+        Set-Item -Path function:script:Test-ConnectedTo -Value ([scriptblock]::Create($f.Body.Extent.Text.Trim().TrimStart('{').TrimEnd('}')))
+    }
     BeforeEach {
-        foreach ($n in 'txtProtoPath', 'txtLogPath', 'txtConnLogPath', 'barProtoState', 'barLogState', 'barConnLogState') { Set-Variable -Name $n -Value (New-FakeLabel) }
+        $script:Connected = $true
+        $script:ConnectedServer = 'EX1'
+        foreach ($n in 'txtProtoPath', 'txtLogPath', 'txtConnLogPath', 'barProtoState', 'barLogState', 'barConnLogState') { Set-Variable -Name $n -Value (New-FakeLabel); (Get-Variable -Name $n -ValueOnly).Text = '' }
         $cmbProtoType = [PSCustomObject]@{ SelectedItem = 'Receive Protocol' }
         $cmbLogType = [PSCustomObject]@{ SelectedItem = 'Message Tracking' }
         $setLogPaths = & $script:Assigned 'setLogPaths'
@@ -183,26 +220,50 @@ Describe 'Log paths of the connected server' {
     }
 
     It 'follow the selected log type' {
-        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{}
+        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
         $txtProtoPath.Text, $txtLogPath.Text, $txtConnLogPath.Text | Should -Be @('R', 'T', 'C')
     }
 
     It 'are emptied when they could not be read, and the tabs say so; a good read takes that away' {
-        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{}
+        # Connect does this before it starts the job
+        & $setLogPaths $null
+        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{ Server = 'EX1' }
         "$($txtProtoPath.Text)$($txtLogPath.Text)$($txtConnLogPath.Text)" | Should -Be ''
         $script:LogPaths | Should -BeNullOrEmpty
         foreach ($b in $barProtoState, $barLogState, $barConnLogState) { $b.Text | Should -Match '^LOG PATHS UNAVAILABLE at .*: no answer$'; $b.Visible | Should -BeTrue }
-        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{}
+        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
         $barProtoState.Visible | Should -BeFalse
     }
 
+    It 'an answer of the server connected before changes nothing: <Kind>' -TestCases @(@{ Kind = 'OnError' }, @{ Kind = 'OnComplete' }) {
+        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
+        $late = if ($Kind -eq 'OnError') { 'timed out' } else { [PSCustomObject]@{ SendProtocolLog = 'S0'; ReceiveProtocolLog = 'R0'; MessageTrackingLog = 'T0'; ConnectivityLog = 'C0'; ServerName = 'EX0' } }
+        & (& $script:Callback 'LogPaths' $Kind) $late @{ Server = 'EX0' }
+        $txtProtoPath.Text, $txtLogPath.Text, $txtConnLogPath.Text | Should -Be @('R', 'T', 'C')
+        $barProtoState.Text | Should -Be ''
+    }
+
+    It 'the job tells its callbacks the server' {
+        (& $script:Assigned 'completeConnect').ToString() | Should -Match "-Parameters @\{ Server = \`$server \} -State @\{ Server = \`$server \} -OnComplete"
+    }
+
+    It 'a failure keeps a path typed meanwhile and the unread files named on a tab' {
+        $txtProtoPath.Text = 'typed'
+        $barLogState.Text = 'INCOMPLETE, 1 log file(s) not read: b.LOG'
+        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{ Server = 'EX1' }
+        $txtProtoPath.Text | Should -Be 'typed'
+        $barLogState.Text | Should -Match '^INCOMPLETE'
+        $barProtoState.Text | Should -Match '^LOG PATHS'
+    }
+
     It 'an answer without a server is a failure' {
-        & (& $script:Callback 'LogPaths' 'OnComplete') ([PSCustomObject]@{ ServerName = '' }) @{}
+        & (& $script:Callback 'LogPaths' 'OnComplete') ([PSCustomObject]@{ ServerName = '' }) @{ Server = 'EX1' }
         $barProtoState.Text | Should -Match '^LOG PATHS UNAVAILABLE'
     }
 
     It 'leave a custom path alone' {
         $cmbLogType.SelectedItem = 'Custom...'
+        $txtLogPath.Text = 'old'
         & $setLogPaths $null
         $txtLogPath.Text | Should -Be 'old'
         $txtProtoPath.Text | Should -Be ''
@@ -232,6 +293,15 @@ Describe 'Log files that cannot be read' {
         $unread.Count | Should -Be 1
         $unread[0].File | Should -Be 'bad.LOG'
         $unread[0].Reason | Should -Be 'used by another process'
+    }
+
+    It 'a file in a subfolder is named with its folder' {
+        $dir = & $script:NewLogDir @('good.LOG') @()
+        $null = New-Item -ItemType Directory -Path (Join-Path $dir 'EX2')
+        Set-Content -Path (Join-Path (Join-Path $dir 'EX2') 'bad.LOG') -Value 'x'
+        $unread = New-Object System.Collections.ArrayList
+        $null = Search-TransportLogs -LogPath $dir -Pattern 'needle' -Unread $unread
+        $unread[0].File | Should -Be (Join-Path 'EX2' 'bad.LOG')
     }
 
     It '<Name>: no readable file at all is a failure, not an empty table' -TestCases @(

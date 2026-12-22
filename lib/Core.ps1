@@ -2236,6 +2236,16 @@ function Read-LogLines {
     finally { $fs.Dispose() }
 }
 
+function Get-LogDisplayName {
+    # Path below the folder that was read: the same file name may be in several subfolders
+    param([System.IO.FileInfo]$File, [string]$LogPath)
+    $root = (Get-Item $LogPath).FullName.TrimEnd('\', '/')
+    if ($File.FullName.Length -gt $root.Length + 1 -and $File.FullName.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+        return $File.FullName.Substring($root.Length + 1)
+    }
+    $File.Name
+}
+
 function Assert-LogFileRead {
     # An empty table must not stand for logs nobody could open
     param([array]$Files, [System.Collections.ArrayList]$Unread)
@@ -2286,7 +2296,7 @@ function Parse-SmtpProtocolLog {
             catch {
                 # Active log may be exclusively locked
                 if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
-                else { [void]$Unread.Add([PSCustomObject]@{ File = $file.Name; Reason = $_.Exception.GetBaseException().Message }) }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
 
@@ -2389,7 +2399,7 @@ function Search-TransportLogs {
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
                 if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
-                else { [void]$Unread.Add([PSCustomObject]@{ File = $file.Name; Reason = $_.Exception.GetBaseException().Message }) }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
             for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -2463,7 +2473,7 @@ function Parse-ConnectivityLog {
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
                 if ($null -eq $Unread) { Write-Error "Cannot read '$($file.FullName)': $($_.Exception.Message)" }
-                else { [void]$Unread.Add([PSCustomObject]@{ File = $file.Name; Reason = $_.Exception.GetBaseException().Message }) }
+                else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
 

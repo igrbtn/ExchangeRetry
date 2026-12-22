@@ -93,6 +93,15 @@ Describe 'Order of events' {
         $script:Events[-1] | Should -Match '^ERROR  # A callback: bad view'
     }
 
+    It 'what the window returns does not mix into the job' {
+        Set-AsyncUi -WriteLog { 1 } -ShowRunning { 2 }
+        $job = Start-AsyncJob -Name 'Quiet' -ScriptBlock { 'x' }
+        @($job).Count | Should -Be 1
+        $job | Should -BeOfType [hashtable]
+        for ($t = 0; $t -lt 100 -and (Get-RunningJobCount) -gt 0; $t++) { Update-AsyncJobs; Start-Sleep -Milliseconds 50 }
+        Get-RunningJobCount | Should -Be 0
+    }
+
     It 'a window that fails to show the log or the indicator does not stop the job' {
         Set-AsyncUi -WriteLog { throw 'no console' } -ShowRunning { throw 'no bar' }
         $null = Start-AsyncJob -Name 'A' -ScriptBlock { 'x' } -OnComplete { param($r) $script:Events.Add("callback $r") }

@@ -41,7 +41,7 @@ function Write-AsyncLog {
         [Parameter(Mandatory)][AllowEmptyString()][string]$Text
     )
     if (-not $script:AsyncWriteLog) { return }
-    try { & $script:AsyncWriteLog ('[{0}] {1,-6} {2}' -f (Get-Date).ToString('HH:mm:ss'), $Level, $Text) } catch {}
+    try { $null = & $script:AsyncWriteLog ('[{0}] {1,-6} {2}' -f (Get-Date).ToString('HH:mm:ss'), $Level, $Text) } catch {}
 }
 
 # Detect Exchange snap-in name once for runspace initialization
@@ -341,7 +341,7 @@ function Update-AsyncJobs {
 function Update-AsyncProgress {
     # Tell the window how many jobs run now
     if (-not $script:AsyncShowRunning) { return }
-    try { & $script:AsyncShowRunning (Get-RunningJobCount) } catch {}
+    try { $null = & $script:AsyncShowRunning (Get-RunningJobCount) } catch {}
 }
 
 function Get-RunningJobCount {
