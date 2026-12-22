@@ -30,6 +30,8 @@ function Initialize-ReportsTab {
         Results    = @{}
         # Type whose answer is awaited: a second report drops the answer of the first
         Running    = ''
+        # Index of the open line
+        Line       = 1
         # Shown where there is no result
         Idle       = ''
     }
@@ -37,8 +39,14 @@ function Initialize-ReportsTab {
     foreach ($name in Get-StatisticsPeriodName) { [void]$ui.CmbPeriod.Items.Add($name) }
     $ui.CmbPeriod.SelectedItem = 'Last 24h'
     # 0 is the heading
-    $ui.LstReports.SelectedIndex = 1
-    $ui.LstReports.Add_SelectionChanged({ Show-ReportPage })
+    $ui.LstReports.SelectedIndex = $script:App.Reports.Line
+    $ui.LstReports.Add_SelectionChanged({
+        $list = $script:App.Ui.Reports.LstReports
+        # Ctrl+click on the chosen line takes the choice away
+        if ($list.SelectedIndex -lt 0) { $list.SelectedIndex = $script:App.Reports.Line; return }
+        $script:App.Reports.Line = $list.SelectedIndex
+        Show-ReportPage
+    })
     $ui.BtnRun.Add_Click({ Start-ShownReport })
     $ui.BtnSave.Add_Click({ Save-ShownReport })
 
@@ -65,7 +73,7 @@ function Get-ShownReport {
     # Name and Title of the chosen line, and whether it is a slice of the statistics
     [CmdletBinding()]
     param()
-    $item = $script:App.Ui.Reports.LstReports.SelectedItem
+    $item = $script:App.Ui.Reports.LstReports.Items[$script:App.Reports.Line]
     [PSCustomObject]@{ Name = "$($item.Tag)"; Title = "$($item.Content)"; IsSlice = $script:App.Reports.Grids.ContainsKey("$($item.Tag)") }
 }
 
@@ -180,7 +188,8 @@ function Set-Report {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Type, [Parameter(Mandatory)][hashtable]$Result)
     $r = $script:App.Reports
-    $r.Running = ''
+    # A report that could not start leaves the one that runs
+    if ($r.Running -eq $Type) { $r.Running = '' }
     $r.Results[$Type] = $Result
     Show-ReportPage
 }
@@ -192,7 +201,9 @@ function Update-Report {
     $asked = ''
     try {
         $scope = Get-ShellScope
-        $asked = Format-RequestScope -Scope $scope
+        # In the Exchange Management Shell the cmdlets run on this computer
+        $session = if ($script:IsEMS) { $env:COMPUTERNAME } else { $script:AppState.Server }
+        $asked = Format-ReportScope -ReportType $Type -Scope $scope -SessionServer $session
         $null = Start-Request -Request (New-ReportRequest -ReportType $Type @scope -WithFailures) -State @{ Type = $Type; Asked = $asked } -OnComplete {
             param($result, $state)
             try {

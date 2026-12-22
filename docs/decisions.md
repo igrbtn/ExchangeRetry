@@ -6,7 +6,9 @@ Small reversible decisions made during development. Owner decisions are marked.
 
 - Header Analyzer: any change of the text empties the result, not only the next Analyze. Rows of one message can never stand beside the text of another (B10). The old window keeps them until Analyze.
 - Header Analyzer has no Clear action: it asks no server, so Connect and Disconnect leave it alone. The same goes for the DNS result and the typed domain, as in the old window.
-- DNS: the new window first asks whether the resolver answers (one MX query more per resolver). A silent one gave "No MX records, No SPF record..." and the health "Bad", the same as an empty domain. The old window does not ask, so its behaviour stays.
+- DNS, new window only: every query is judged on its own. "No such name" and "no such record" are answers; a time out, a refusal or a server failure is not, and the part is named in the head and in the text as not read, with the health "Incomplete". One MX query comes before the rest, because a silent resolver would let every query wait for its time out. A name the resolver does not know is said in the head: it looked like a domain without mail records. The old window reads and says what it did.
+- Certificates: the new window asks for those of the connected server (`-Server`). In the Exchange Management Shell the cmdlet without it reads the computer it runs on, whatever server was entered. The old window does not pass it.
+- Agents and the agent log have no server parameter and come from the server the session runs on. The head of AgentLog, Pipeline and Full says so.
 - Certificates whose connector bindings could not be read are INCOMPLETE in the head. The old window says so only in the text below.
 - The card of a rule is found by the place of the rule in the read list, not by its name, and says from which server and when it was read, because it stays open over the next read.
 - Reports: one list, 5 slices and 9 reports (Q2). The slices share one job and one failure. Every report keeps its own last text until the server changes, so a text is never shown or saved under the name of another report. The old window has one text field for all.

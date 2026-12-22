@@ -928,20 +928,26 @@ function Format-DnsHealthSection {
         [void]$sb.AppendLine("Issues: $($Result.Issues -join '; ')")
     }
     [void]$sb.AppendLine('')
+    # A part the resolver did not answer about is not missing
+    $none = {
+        param($part, $text)
+        $reason = @($Result.Unread | Where-Object { $_.Part -eq $part } | ForEach-Object { $_.Reason } | Select-Object -Unique)
+        [void]$sb.AppendLine($(if ($reason) { "  NOT READ: $($reason -join '; ')" } else { "  $text" }))
+    }
 
     [void]$sb.AppendLine('--- MX RECORDS ---')
     if ($Result.MX -and ($Result.MX | Measure-Object).Count -gt 0) {
         foreach ($mx in $Result.MX) {
             [void]$sb.AppendLine("  Priority: $($mx.Priority)  Server: $($mx.MailServer)  IP: $($mx.IP)")
         }
-    } else { [void]$sb.AppendLine('  No MX records found') }
+    } else { & $none 'MX' 'No MX records found' }
     [void]$sb.AppendLine('')
 
     [void]$sb.AppendLine('--- SPF ---')
     if ($Result.SPF.Record) {
         [void]$sb.AppendLine("  Record: $($Result.SPF.Record)")
         [void]$sb.AppendLine("  Qualifier: $($Result.SPF.Qualifier)")
-    } else { [void]$sb.AppendLine('  No SPF record') }
+    } else { & $none 'SPF' 'No SPF record' }
     [void]$sb.AppendLine('')
 
     [void]$sb.AppendLine('--- DKIM ---')
@@ -949,7 +955,7 @@ function Format-DnsHealthSection {
         [void]$sb.AppendLine("  Selector: $($Result.DKIM.Selector)")
         [void]$sb.AppendLine("  Key Type: $($Result.DKIM.KeyType)")
         [void]$sb.AppendLine("  Record: $($Result.DKIM.Record)")
-    } else { [void]$sb.AppendLine('  No DKIM record found') }
+    } else { & $none 'DKIM' 'No DKIM record found' }
     [void]$sb.AppendLine('')
 
     [void]$sb.AppendLine('--- DMARC ---')
@@ -959,7 +965,7 @@ function Format-DnsHealthSection {
         [void]$sb.AppendLine("  Subdomain Policy: $($Result.DMARC.SubdomainPolicy)")
         [void]$sb.AppendLine("  Percentage: $($Result.DMARC.Percentage)")
         [void]$sb.AppendLine("  Report URI: $($Result.DMARC.ReportUri)")
-    } else { [void]$sb.AppendLine('  No DMARC record') }
+    } else { & $none 'DMARC' 'No DMARC record' }
     [void]$sb.AppendLine('')
 
     [void]$sb.AppendLine('--- AUTODISCOVER ---')
@@ -1014,8 +1020,8 @@ function Get-DnsPageView {
     <#
     .SYNOPSIS
         Get-DnsHealthView with State (Text, Level) for the head of the page: what was
-        asked and when, and in red a view whose resolver did not answer. Throws when
-        there is no view at all.
+        asked and when, and in red what a resolver did not answer or that it knows no
+        such name. Throws when there is no view at all.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Domain, [Parameter(Mandatory)]$Data, [datetime]$At = (Get-Date))
@@ -1023,6 +1029,14 @@ function Get-DnsPageView {
     $failed = @(
         if ($Data.InternalError) { "internal (system DNS): $($Data.InternalError)" }
         if ($Data.ExternalError) { "external ($($Data.ExternalDns)): $($Data.ExternalError)" }
+        foreach ($side in 'Internal', 'External') {
+            foreach ($part in $Data.$side.Unread | Where-Object { $_ } | Group-Object Part) { "$($side.ToLower()) $($part.Name): $($part.Group[0].Reason)" }
+        }
+    )
+    $unknown = @(foreach ($side in 'Internal', 'External') { if ($Data.$side.Health -eq 'No such name') { $side.ToLower() } })
+    $says = @(
+        if ($failed) { "INCOMPLETE, not read: $(Format-MissingPart -Errors $failed)" }
+        if ($unknown) { "NO SUCH NAME: $Domain is unknown to the $($unknown -join ' and the ') DNS" }
     )
     if (-not $Data.Internal -and -not $Data.External) { throw $(if ($failed) { $failed -join '; ' } else { 'the check returned no data' }) }
     $view = Get-DnsHealthView -Domain $Domain -Data $Data
@@ -1030,7 +1044,7 @@ function Get-DnsPageView {
         Text   = $view.Text
         Status = $view.Status
         Info   = "$($view.Status -replace '^DNS check: '), external DNS: $(if ($Data.ExternalDns) { $Data.ExternalDns } else { 'not asked' }), as of $($At.ToString('HH:mm:ss'))"
-        State  = if ($failed) { [PSCustomObject]@{ Text = "INCOMPLETE, not read: $($failed -join '; ')"; Level = 'Error' } } else { [PSCustomObject]@{ Text = ''; Level = '' } }
+        State  = [PSCustomObject]@{ Text = $says -join '. '; Level = $(if ($says) { 'Error' } else { '' }) }
     }
 }
 
@@ -1177,6 +1191,22 @@ function Format-RequestScope {
     param([Parameter(Mandatory)][hashtable]$Scope)
     $names = @($Scope.Server | Where-Object { $_ })
     if ($names.Count -gt 4) { "$($names.Count) servers" } else { "servers: $($names -join ', ')" }
+}
+
+function Format-ReportScope {
+    <#
+    .SYNOPSIS
+        Format-RequestScope for the head of a report. Agents and the agent log come from
+        the server the session runs on, whatever the scope is (Get-TransportReportData).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$ReportType, [Parameter(Mandatory)][hashtable]$Scope, [string]$SessionServer)
+    $only = "server of the session ($SessionServer)"
+    switch ($ReportType) {
+        { $_ -in 'AgentLog', 'Pipeline' } { "only the $only, not the scope" }
+        'Full'  { "$(Format-RequestScope -Scope $Scope); agents and agent log: only the $only" }
+        default { Format-RequestScope -Scope $Scope }
+    }
 }
 
 function Format-MissingPart {

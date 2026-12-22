@@ -68,6 +68,7 @@ Describe 'Handlers of the Reports tab' {
         }
         $script:Grids = 'GridSender', 'GridRecipient', 'GridDomain', 'GridHourly', 'GridConnector'
         $script:Asked = 'Last 24h (TIME - TIME), servers: EX1, EX2'
+        $script:ScopeOf = { param($Type) Format-ReportScope -ReportType $Type -Scope @{ Server = @('EX1', 'EX2') } -SessionServer 'EX1' }
     }
 
     Context 'The list' {
@@ -88,6 +89,30 @@ Describe 'Handlers of the Reports tab' {
             $script:Tab.LblHint.Text | Should -Be 'Period: the last 24 hours'
             & $script:Head | Should -Be 'Report: Summary|Not connected||'
             @($script:Grids | Where-Object { $script:Tab[$_].Visibility -eq 'Visible' }).Count | Should -Be 0
+        }
+
+        It 'a line whose choice is taken away is chosen again, an answer still arrives' {
+            & $script:Connected
+            & $script:Choose 'By Hour'
+            & $script:Click 'BtnRun'
+            $script:Tab.LstReports.SelectedIndex = -1
+            # An answer in between, before the list has told
+            & $script:Bring 'Statistics' $script:Real
+            & $script:Head | Should -Match '^By Hour \(\d+\)\|.*\|\|$'
+            & $script:Handlers['LstReports.SelectionChanged']
+            $script:Tab.LstReports.SelectedIndex | Should -Be 4
+            $script:Tab.LstReports.SelectedIndex = -1
+            { & $script:Click 'BtnDisconnect' } | Should -Not -Throw
+            & $script:Head | Should -Be 'By Hour|Disconnected||'
+        }
+
+        It 'the headings cannot be chosen; the note says which time a report is about' {
+            $xml = [xml](Get-Content (Join-Path $script:GuiRoot 'xaml/Reports.xaml') -Raw)
+            $heads = @($xml.SelectNodes("//*[local-name()='ListBoxItem' and not(@Tag)]"))
+            @($heads | ForEach-Object { "$($_.Content) $($_.Style)" }) | Should -Be 'Statistics {StaticResource ListHead}', 'Reports {StaticResource ListHead}'
+            $xml.SelectSingleNode("//*[local-name()='Style' and @*[local-name()='Key']='ListHead']/*[@Property='IsEnabled']").Value | Should -Be 'False'
+            & $script:Choose 'AgentLog'
+            $script:Tab.LblHint.Text | Should -Be 'Current state and the last 100 log entries'
         }
 
         It 'without a connection nobody is asked' {
@@ -184,7 +209,7 @@ Describe 'Handlers of the Reports tab' {
             & $script:Bring 'Report' (& $script:NewReport "text of $Type")
             $script:Tab.TxtReport.Text | Should -Be "text of $Type"
             $script:Tab.TxtReport.Home | Should -Be 1
-            & $script:Head | Should -Be "Report: $Type|servers: EX1, EX2, as of HH:mm:ss||"
+            & $script:Head | Should -Be "Report: $Type|$(& $script:ScopeOf $Type), as of HH:mm:ss||"
             "$($script:Ui.LblStatus.Text)|$($script:Tab.LblBusy.Visibility)" | Should -Be "$Type report generated|Collapsed"
             $script:OpLog | Should -Contain "RunReport|$Type|"
             $script:SaveTo = Join-Path $TestDrive "$Type.txt"
@@ -211,6 +236,7 @@ Describe 'Handlers of the Reports tab' {
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
             & $script:Bring 'Report' (& $script:NewReport 'queues text')
             $script:Tab.TxtReport.Text | Should -Be ''
+            @($script:OpLog | Where-Object { $_ -like 'RunReport*' }) | Should -Be 'RunReport|Queues|'
             & $script:Choose 'By Sender'
             & $script:Head | Should -Be 'By Sender|No data from EX1 yet||'
             & $script:Choose 'Queues'
@@ -221,7 +247,7 @@ Describe 'Handlers of the Reports tab' {
             & $script:Connected
             & $script:Choose 'Full'; & $script:Click 'BtnRun'
             & $script:Bring 'Report' (& $script:NewReport 'half a report' @('QUEUE STATUS: ERROR: denied', 'BACK PRESSURE: ERROR: silent'))
-            & $script:Head | Should -Be 'Report: Full|servers: EX1, EX2, as of HH:mm:ss|Error|INCOMPLETE, 2 part(s) not read: QUEUE STATUS, BACK PRESSURE - QUEUE STATUS: ERROR: denied; BACK PRESSURE: ERROR: silent'
+            & $script:Head | Should -Be 'Report: Full|servers: EX1, EX2; agents and agent log: only the server of the session (EX1), as of HH:mm:ss|Error|INCOMPLETE, 2 part(s) not read: QUEUE STATUS, BACK PRESSURE - QUEUE STATUS: ERROR: denied; BACK PRESSURE: ERROR: silent'
             $script:Tab.TxtReport.Text | Should -Be 'half a report'
             $script:Ui.LblStatus.Text | Should -Be 'Full report generated, INCOMPLETE'
         }
@@ -235,6 +261,25 @@ Describe 'Handlers of the Reports tab' {
             & $script:Head | Should -Match '^Report: Queues\|servers: EX1, EX2\|Error\|REPORT FAILED at HH:mm:ss: (boom|the report is empty)$'
             "$($script:Tab.TxtReport.Text)$($script:Tab.LblBusy.Visibility)" | Should -Be 'Collapsed'
             @($script:OpLog | Where-Object { $_ -like 'RunReport*' }).Count | Should -Be 1
+        }
+
+        It 'a report that cannot start leaves the one that runs' {
+            & $script:Connected
+            & $script:Choose 'Full'; & $script:Click 'BtnRun'
+            $script:StartFails = 'boom'
+            & $script:Choose 'DSN'; & $script:Click 'BtnRun'
+            "$(& $script:Head) $($script:Tab.LblBusy.Visibility)" | Should -Match 'REPORT FAILED at HH:mm:ss: boom Collapsed$'
+            & $script:Choose 'Full'
+            $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
+        }
+
+        It 'a saved report keeps letters outside ASCII' {
+            $text = "$([char]0x041E)$([char]0x0442)$([char]0x0447)$([char]0x0435)$([char]0x0442)"
+            & $script:Connected
+            & $script:Choose 'DSN'; & $script:Click 'BtnRun'; & $script:Bring 'Report' (& $script:NewReport $text)
+            $script:SaveTo = Join-Path $TestDrive 'letters.txt'
+            & $script:Click 'BtnSave'
+            [System.IO.File]::ReadAllText($script:SaveTo, [System.Text.Encoding]::UTF8).Trim() | Should -BeExactly $text
         }
 
         It 'a file that cannot be written is an error in the status line' {
@@ -324,6 +369,11 @@ Describe 'Functions behind the Reports tab' {
         (Get-ReportStateView -Failures $r.Failures).Level | Should -Be 'Error'
     }
 
+    It 'the head of <Type> says what comes from the server of the session' -TestCases @(
+        @{ Type = 'Pipeline'; Says = 'only the server of the session (EX1), not the scope' }, @{ Type = 'AgentLog'; Says = 'only the server of the session (EX1), not the scope' }
+        @{ Type = 'Full'; Says = 'servers: EX2; agents and agent log: only the server of the session (EX1)' }, @{ Type = 'Queues'; Says = 'servers: EX2' }
+    ) { Format-ReportScope -ReportType $Type -Scope @{ Server = @('EX2') } -SessionServer 'EX1' | Should -Be $Says }
+
     It 'many servers are a number in the head' {
         Format-RequestScope -Scope @{ Server = @('EX1'); ScopeError = '' } | Should -Be 'servers: EX1'
         Format-RequestScope -Scope @{ Server = @(1..5 | ForEach-Object { "EX$_" }) } | Should -Be '5 servers'
@@ -353,6 +403,8 @@ Describe 'The real Reports tab' -Skip:(-not $script:OnWindows) {
         "$($tab.CmbPeriod.SelectedItem) $($tab.GridSender.Items.Count) $($tab.GridSender.Visibility) $($tab.HeadReport.DataContext.Title)" | Should -Be 'Last 24h 2 Visible By Sender (2)'
         $tab.LstReports.SelectedIndex = 7
         "$($tab.GridSender.Visibility) $($tab.TxtReport.Visibility) $($tab.HeadReport.DataContext.Title)" | Should -Be 'Collapsed Visible Report: Full'
+        $tab.LstReports.UnselectAll()
+        "$($tab.LstReports.SelectedIndex) $($tab.HeadReport.DataContext.Title)" | Should -Be '7 Report: Full'
         $tab.LstReports.SelectedIndex = 4
         "$($tab.GridHourly.Visibility) $($tab.GridHourly.Items.Count)" | Should -Be 'Visible 1'
     }
