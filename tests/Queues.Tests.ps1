@@ -271,6 +271,23 @@ Describe 'Handlers of the Queues tab' {
             (& $script:Reads 'Messages').Count | Should -Be 1
         }
 
+        It 'says how many messages are selected, and Reading only once' {
+            & $script:Connect
+            & $script:Reply1 'Queues' (& $script:NewQueues)
+            & $script:Pick 'GridQueues' 'EX1\4'
+            & $script:Tick
+            $script:Tab.LblMessagesBusy.Visibility | Should -Be 'Collapsed'
+            & $script:Reply1 'Messages' (& $script:NewMessages 'EX1\4')
+            $script:Tab.LblPicked.Text | Should -Be ''
+            & $script:Pick 'GridMessages' 'EX1\4\1', 'EX1\4\3'
+            $script:Tab.LblPicked.Text | Should -Be '2 selected'
+            & $script:Click 'BtnRefresh'
+            & $script:Reply1 'Queues' (& $script:NewQueues)
+            $script:Tab.LblMessagesBusy.Visibility | Should -Be 'Visible'
+            & $script:Pick 'GridQueues' 'EX2\7'
+            $script:Tab.LblPicked.Text | Should -Be ''
+        }
+
         It 'another queue takes the messages away at once, and an answer on its way is out of date' {
             & $script:Open
             & $script:Click 'BtnRefresh'

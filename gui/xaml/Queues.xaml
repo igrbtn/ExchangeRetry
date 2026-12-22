@@ -106,7 +106,7 @@
                 <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
                 <DataGridTextColumn Header="Messages" Binding="{Binding MessageCount}" Width="88" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
                 <DataGridTextColumn Header="Next hop" Binding="{Binding NextHopDomain}" Width="190" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Delivery type" Binding="{Binding DeliveryType}" Width="190" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Delivery type" Binding="{Binding DeliveryType}" Width="210" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
                 <DataGridTextColumn Header="Next retry" Binding="{Binding NextRetryTime, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
                 <DataGridTextColumn Header="Last error" Binding="{Binding LastError}" Width="*" MinWidth="220" ElementStyle="{StaticResource CellError}"/>
               </DataGrid.Columns>
@@ -127,6 +127,7 @@
                   <!-- Apart from the others: this one cannot be taken back -->
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <TextBlock x:Name="LblMessagesBusy" Text="Reading..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
+                    <TextBlock x:Name="LblPicked" Style="{DynamicResource LabelText}" Margin="12,0,0,0"/>
                     <CheckBox x:Name="ChkNdr" Content="Send NDR to senders" Margin="16,0,12,0" VerticalAlignment="Center" VerticalContentAlignment="Center"/>
                     <Button x:Name="BtnRemoveMsg" Content="Remove Selected" IsEnabled="False" Style="{DynamicResource BtnDanger}" Margin="0,3,0,3"/>
                   </StackPanel>

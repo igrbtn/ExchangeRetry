@@ -179,7 +179,9 @@ function Set-QueuesButtons {
     $ui = $script:App.Ui.Queues
     $queue = $null -ne $ui.GridQueues.SelectedItem
     foreach ($item in $ui.BtnRetryQueue, $ui.BtnSuspendQueue, $ui.BtnResumeQueue, $ui.MnuRetryQueue, $ui.MnuSuspendQueue, $ui.MnuResumeQueue, $ui.MnuCopyQueue) { $item.IsEnabled = $queue }
-    $message = $ui.GridMessages.SelectedItems.Count -gt 0
+    $count = $ui.GridMessages.SelectedItems.Count
+    $message = $count -gt 0
+    $ui.LblPicked.Text = if ($message) { "$count selected" } else { '' }
     foreach ($item in $ui.BtnRetryMsg, $ui.BtnSuspendMsg, $ui.BtnRemoveMsg, $ui.MnuRetryMsg, $ui.MnuSuspendMsg, $ui.MnuRemoveMsg, $ui.MnuCopyMsg) { $item.IsEnabled = $message }
 }
 
@@ -220,7 +222,8 @@ function Update-QueueMessages {
     $script:App.Queues.MessagesDue = [datetime]::MaxValue
     $queue = $script:App.Queues.MessagesQueue
     if (-not $queue -or -not $script:AppState.Connected) { return }
-    $script:App.Ui.Queues.LblMessagesBusy.Visibility = 'Visible'
+    # The first read of a queue says so in the head already
+    if ($script:App.Ui.Queues.HeadMessages.DataContext.Info -cne 'Reading...') { $script:App.Ui.Queues.LblMessagesBusy.Visibility = 'Visible' }
     try {
         # Only the answer for the selected queue gets here (slot, Select-ShownQueue)
         $null = Start-Request -Request (New-QueueMessagesRequest -Identity $queue -WithTable) -OnComplete {
