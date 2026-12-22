@@ -3,6 +3,7 @@ BeforeAll {
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
     . (Join-Path $script:RepoRoot 'lib/Diagnostics.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
+    . (Join-Path $script:RepoRoot 'lib/Views.ps1')
 
     $script:AllScripts = @(
         'ExchangeRetry.ps1'
@@ -10,6 +11,7 @@ BeforeAll {
         'lib/Core.ps1'
         'lib/Diagnostics.ps1'
         'lib/Monitoring.ps1'
+        'lib/Views.ps1'
         'lib/AsyncRunner.ps1'
     )
 }

@@ -1,0 +1,27 @@
+Received: from MA-EXCH01.modauth.lab (10.66.66.20) by MA-EXCH01.modauth.lab
+ (10.66.66.20) with Microsoft SMTP Server (version=TLS1_2,
+ cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id 15.2.1544.4 via Mailbox
+ Transport; Mon, 21 Dec 2026 10:00:15 +0500
+Received: from edge.example.net (192.0.2.10) by MA-EXCH01.modauth.lab
+ (10.66.66.20) with Microsoft SMTP Server id 15.2.1544.4 via Frontend
+ Transport; Mon, 21 Dec 2026 10:00:12 +0500
+Received: from sender.example.org (198.51.100.7) by edge.example.net with ESMTPS
+ id abc123; Mon, 21 Dec 2026 10:00:02 +0500
+Authentication-Results: edge.example.net; spf=pass smtp.mailfrom=example.org;
+ dkim=pass header.d=example.org; dmarc=pass header.from=example.org
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org; s=sel1;
+ h=from:to:subject; bh=abc=; b=def=
+ARC-Seal: i=1; a=rsa-sha256; d=example.net; s=arc1; cv=none; b=xyz=
+ARC-Authentication-Results: i=1; edge.example.net; spf=pass; dkim=pass
+From: Sender <sender@example.org>
+To: t29user1@modauth.lab
+Subject: T38 header sample
+Date: Mon, 21 Dec 2026 10:00:00 +0500
+Message-ID: <t38-header@example.org>
+Return-Path: sender@example.org
+Content-Type: text/plain; charset="us-ascii"
+MIME-Version: 1.0
+X-MS-Exchange-Organization-SCL: -1
+X-Test-Header: one
+X-Test-Header: two
+

@@ -44,7 +44,7 @@ function Get-AsyncExchangeModule {
 $script:AsyncInitScriptText = @'
 param([string]$ExchangeRetryLibRoot, [string]$ExchangeRetryWorkDir, [string]$ExchangeRetrySnapin, [string]$ExchangeRetryRemoteModule)
 Set-Location -LiteralPath $ExchangeRetryWorkDir
-foreach ($ExchangeRetryLib in 'Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1') {
+foreach ($ExchangeRetryLib in 'Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1') {
     . (Join-Path $ExchangeRetryLibRoot $ExchangeRetryLib)
 }
 if ($ExchangeRetrySnapin) {

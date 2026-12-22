@@ -2967,12 +2967,15 @@ function Get-DashboardData {
         }
     }
 
-    [void](& $buildStats '1 hour' 1)
+    $stats1 = & $buildStats '1 hour' 1
     $stats24 = & $buildStats '24 hours' 24
 
     # -- Connector Health --
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('CONNECTOR HEALTH')
+    # No numbers for connectors that were not read: 0 would read as 'none exist'
+    $sendInfo = @{ Total = $null; Enabled = $null; Disabled = $null; Error = $null }
+    $receiveInfo = $sendInfo.Clone()
     try {
         # @(): a single connector comes back as a scalar without .Count (B11)
         $sendConn = @(Get-SendConnector -ErrorAction Stop)
@@ -2980,8 +2983,10 @@ function Get-DashboardData {
         $enabledSend = @($sendConn | Where-Object { $_.Enabled }).Count
         [void]$sb.AppendLine("    Enabled  : $enabledSend")
         [void]$sb.AppendLine("    Disabled : $($sendConn.Count - $enabledSend)")
+        $sendInfo = @{ Total = $sendConn.Count; Enabled = $enabledSend; Disabled = $sendConn.Count - $enabledSend; Error = $null }
     }
     catch {
+        $sendInfo.Error = "$_"
         [void]$sb.AppendLine("  Send Connectors: ERROR - $_")
     }
 
@@ -2996,14 +3001,19 @@ function Get-DashboardData {
         $enabledRcv = @($rcvConn | Where-Object { $_.Enabled }).Count
         [void]$sb.AppendLine("    Enabled  : $enabledRcv")
         [void]$sb.AppendLine("    Disabled : $($rcvConn.Count - $enabledRcv)")
+        $receiveInfo = @{ Total = $rcvConn.Count; Enabled = $enabledRcv; Disabled = $rcvConn.Count - $enabledRcv; Error = $null }
     }
     catch {
+        $receiveInfo.Error = "$_"
         [void]$sb.AppendLine("  Receive Connectors: ERROR - $_")
     }
 
     return [PSCustomObject]@{
         Text          = $sb.ToString()
         DeliveryStats = $stats24
+        DeliveryStats1h = $stats1
+        SendConnectors  = [PSCustomObject]$sendInfo
+        ReceiveConnectors = [PSCustomObject]$receiveInfo
         QueueData     = $queueData
         QueueError    = $queueError
         QueueIncomplete = $queueIncomplete

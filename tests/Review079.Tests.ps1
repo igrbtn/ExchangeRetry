@@ -209,7 +209,9 @@ Describe 'R3: a server that did not answer is named' {
         $dash | Should -Match '-QueueIncomplete \$qPart'
         $q = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-AsyncJob' -and $a.Extent.Text -match 'Get-QueueRead' }, $true))
         $q.Count | Should -Be 1
-        $q[0].Extent.Text | Should -Match 'lblQueueState\.Text = "INCOMPLETE'
+        # The text with INCOMPLETE itself is checked in Views.Tests.ps1
+        $q[0].Extent.Text | Should -Match 'Get-QueueStateView -Errors \$read\.Errors'
+        $q[0].Extent.Text | Should -Match 'lblQueueState\.Text = \$view\.Text'
     }
 }
 
@@ -341,7 +343,9 @@ Describe 'R9, R10: tracking search' {
         Get-Content -Raw (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') | Should -Match 'Format-TrackingLimitNote'
         $jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-AsyncJob' -and $a.Extent.Text -match 'Get-MessageTrackingRead' }, $true))
         $jobs.Count | Should -Be 1
-        $jobs[0].Extent.Text | Should -Match 'Format-TrackingLimitNote'
+        # The view adds the note, checked in Views.Tests.ps1
+        $jobs[0].Extent.Text | Should -Match 'Get-TrackingResultView -Read \$read'
+        $jobs[0].Extent.Text | Should -Match 'lblTrackCount\.Text = \$view\.Text'
     }
 }
 
