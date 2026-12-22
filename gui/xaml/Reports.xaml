@@ -1,0 +1,140 @@
+<!-- Reports tab: 5 slices of the statistics and 9 reports on the left, the result of the
+     chosen one on the right (docs/gui-wpf.md, Q2). Tag is the name in lib/. -->
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+
+    <!-- Columns take no DynamicResource, so their styles are here (see Queues.xaml) -->
+    <Style x:Key="CellText" TargetType="TextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      <Setter Property="ToolTipService.ShowDuration" Value="60000"/>
+    </Style>
+    <Style x:Key="CellNumber" TargetType="TextBlock">
+      <Setter Property="TextAlignment" Value="Right"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+    <Style x:Key="ListHead" TargetType="ListBoxItem">
+      <Setter Property="IsEnabled" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <TextBlock Text="{TemplateBinding Content}" FontWeight="SemiBold" Margin="8,8,8,4" Foreground="{DynamicResource BrushMuted}"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+
+  <Grid Margin="8,4,8,4">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Border Style="{DynamicResource Panel}">
+      <ListBox x:Name="LstReports" BorderThickness="0" AutomationProperties.Name="Statistics and reports">
+        <ListBoxItem Content="Statistics" Style="{StaticResource ListHead}"/>
+        <ListBoxItem Content="By Sender" Tag="Sender" Padding="16,5"/>
+        <ListBoxItem Content="By Recipient" Tag="Recipient" Padding="16,5"/>
+        <ListBoxItem Content="By Domain" Tag="Domain" Padding="16,5"/>
+        <ListBoxItem Content="By Hour" Tag="Hourly" Padding="16,5"/>
+        <ListBoxItem Content="By Connector" Tag="Connector" Padding="16,5"/>
+        <ListBoxItem Content="Reports" Style="{StaticResource ListHead}"/>
+        <ListBoxItem Content="Full" Tag="Full" Padding="16,5"/>
+        <ListBoxItem Content="Queues" Tag="Queues" Padding="16,5"/>
+        <ListBoxItem Content="Connectors" Tag="Connectors" Padding="16,5"/>
+        <ListBoxItem Content="AgentLog" Tag="AgentLog" Padding="16,5"/>
+        <ListBoxItem Content="RoutingTable" Tag="RoutingTable" Padding="16,5"/>
+        <ListBoxItem Content="DSN" Tag="DSN" Padding="16,5"/>
+        <ListBoxItem Content="Summary" Tag="Summary" Padding="16,5"/>
+        <ListBoxItem Content="Pipeline" Tag="Pipeline" Padding="16,5"/>
+        <ListBoxItem Content="BackPressure" Tag="BackPressure" Padding="16,5"/>
+      </ListBox>
+    </Border>
+    <Border Grid.Column="2" Style="{DynamicResource Panel}">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Style="{DynamicResource PanelBar}">
+          <DockPanel>
+            <StackPanel x:Name="BoxPeriod" Orientation="Horizontal">
+              <TextBlock Text="Period:" Style="{DynamicResource LabelText}"/>
+              <ComboBox x:Name="CmbPeriod" Width="120" Style="{DynamicResource Field}" AutomationProperties.Name="Period"/>
+            </StackPanel>
+            <Button x:Name="BtnRun" Content="Load Statistics" Style="{DynamicResource BtnPrimary}"/>
+            <Button x:Name="BtnSave" Content="Export..." Style="{DynamicResource Btn}"/>
+            <TextBlock x:Name="LblHint" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
+          </DockPanel>
+        </Border>
+        <StackPanel x:Name="HeadReport" DockPanel.Dock="Top">
+          <Border Style="{DynamicResource PanelBar}" MinHeight="32">
+            <DockPanel>
+              <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+              <TextBlock x:Name="LblBusy" DockPanel.Dock="Right" Text="Running..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
+              <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
+            </DockPanel>
+          </Border>
+          <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
+                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
+        </StackPanel>
+        <Grid>
+          <TextBox x:Name="TxtReport" Visibility="Collapsed" Style="{DynamicResource LogBox}" BorderThickness="0,1,0,0" Padding="8" AutomationProperties.Name="Report text"/>
+          <DataGrid x:Name="GridSender" BorderThickness="0,1,0,0"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="By Sender">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="*" MinWidth="200" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Messages" Binding="{Binding Messages}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Delivered" Binding="{Binding Delivered}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Partial" Binding="{Binding Partial}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Failed" Binding="{Binding Failed}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Pending" Binding="{Binding Pending}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="TotalMB" Binding="{Binding TotalMB}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="LastSeen" Binding="{Binding LastSeen, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="160" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <DataGrid x:Name="GridRecipient" BorderThickness="0,1,0,0" Visibility="Collapsed"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="By Recipient">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Recipient" Binding="{Binding Recipient}" Width="*" MinWidth="200" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Messages" Binding="{Binding Messages}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Delivered" Binding="{Binding Delivered}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Failed" Binding="{Binding Failed}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Pending" Binding="{Binding Pending}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="TotalMB" Binding="{Binding TotalMB}" Width="100" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="LastSeen" Binding="{Binding LastSeen, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="160" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <DataGrid x:Name="GridDomain" BorderThickness="0,1,0,0" Visibility="Collapsed"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="By Domain">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Domain" Binding="{Binding Domain}" Width="*" MinWidth="200" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="MessagesFrom" Binding="{Binding MessagesFrom}" Width="130" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="MessagesTo" Binding="{Binding MessagesTo}" Width="130" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="FailedTo" Binding="{Binding FailedTo}" Width="130" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="DeferredTo" Binding="{Binding DeferredTo}" Width="130" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <DataGrid x:Name="GridHourly" BorderThickness="0,1,0,0" Visibility="Collapsed"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="By Hour">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Hour" Binding="{Binding Hour}" Width="80" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Messages" Binding="{Binding Messages}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Delivered" Binding="{Binding Delivered}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Partial" Binding="{Binding Partial}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Failed" Binding="{Binding Failed}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Pending" Binding="{Binding Pending}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Deferred" Binding="{Binding Deferred}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="DeliveryRate" Binding="{Binding DeliveryRate}" Width="*" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <DataGrid x:Name="GridConnector" BorderThickness="0,1,0,0" Visibility="Collapsed"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="By Connector">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Connector" Binding="{Binding Connector}" Width="*" MinWidth="240" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="EventCount" Binding="{Binding EventCount}" Width="140" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="UniqueMessages" Binding="{Binding UniqueMessages}" Width="150" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </Grid>
+      </DockPanel>
+    </Border>
+  </Grid>
+</UserControl>

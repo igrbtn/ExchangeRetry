@@ -28,6 +28,7 @@ BeforeAll {
         'gui/tabs/Tracking.ps1'
         'gui/tabs/Headers.ps1'
         'gui/tabs/Diagnostics.ps1'
+        'gui/tabs/Reports.ps1'
     )
 }
 
