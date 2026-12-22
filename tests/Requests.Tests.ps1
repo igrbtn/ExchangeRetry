@@ -41,6 +41,7 @@ BeforeAll {
     foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
     $script:RequestsAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/Requests.ps1'), [ref]$null, [ref]$null)
     $script:GuiText = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+    $script:ConnectionText = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'lib/Connection.ps1'))
     $script:RequestNames = @($script:RequestsAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -like 'New-*Request' }, $true) | ForEach-Object { $_.Name })
 
     # Run the scriptblock of a request where the lib function it calls is replaced by
@@ -92,12 +93,12 @@ $null -ne $got | Should -BeTrue -Because "$Calls must be called"
         $script:RequestNames.Count | Should -BeGreaterThan 20
         foreach ($n in $script:RequestNames) {
             $Tested | Should -Contain $n
-            $script:GuiText | Should -Match "\b$n\b"
+            ($script:GuiText + $script:ConnectionText) | Should -Match "\b$n\b"
         }
     }
 
     It 'the window starts jobs only through Start-Request' {
-        $script:GuiText | Should -Not -Match 'Start-AsyncJob'
+        ($script:GuiText + $script:ConnectionText) | Should -Not -Match 'Start-AsyncJob'
         $script:GuiText | Should -Match "'Requests\.ps1'"
     }
 }

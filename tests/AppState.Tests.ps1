@@ -187,8 +187,10 @@ Describe 'Connect' {
         $txtServer = [PSCustomObject]@{ Text = 'bad' }
         $lblConnStatus = [PSCustomObject]@{ Text = ''; ForeColor = $null }
         # Colours exist on Windows only
-        $code = (& $script:Assigned 'showConnectFailure').ToString() -replace '\[System\.Drawing\.Color\]::(FromArgb\([^)]*\)|\w+)', "''"
-        $fail = [scriptblock]::Create($code)
+        $code = (& $script:Assigned 'showConnection').ToString() -replace '\[System\.Drawing\.Color\]::(FromArgb\([^)]*\)|\w+)', "''"
+        $show = [scriptblock]::Create($code)
+        . (Join-Path $script:RepoRoot 'lib/Connection.ps1')
+        $fail = { param($Server, $Reason) & $show (Get-ConnectionView -Step Failed -Server $Server -Reason $Reason) }
         & $fail 'bad' 'no answer'
         $lblConnStatus.Text | Should -Be 'Connection failed'
         $btnConnect.Enabled | Should -BeTrue

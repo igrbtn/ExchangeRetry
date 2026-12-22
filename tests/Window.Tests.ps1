@@ -4,7 +4,7 @@
 
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
-    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
     $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
@@ -40,6 +40,7 @@ BeforeAll {
     # Not script: functions, those of lib above would win over them
     function Update-StatusBar { param($Text) $script:Status = $Text }
     function Write-OperatorLog { param($Action, $Target, $Details) $script:Log += "$Action|$Target|$Details" }
+    function Remove-RemoteModuleFolder { param($Path) if ($Path) { $script:Removed += $Path } }
     function Start-Request {
         param($Request, $OnComplete, $OnError, $OnStale, $State = @{}, $Stamp)
         $script:Started += [PSCustomObject]@{ Request = $Request; OnComplete = $OnComplete; OnError = $OnError; OnStale = $OnStale; State = $State + @{ Stamp = $Stamp }; Stamp = $Stamp }
@@ -135,11 +136,10 @@ Describe 'Connect and Disconnect' {
         $btnDisconnect = [PSCustomObject]@{ Visible = $false }
         $txtServer = [PSCustomObject]@{ Text = ' EX1 ' }
         $lblConnStatus = [PSCustomObject]@{ Text = ''; ForeColor = '' }
-        $script:ScopeCombo = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@('(All Servers)', 'EX1'); SelectedIndex = 1 }
-        $removeRemoteModule = { param($Path) if ($Path) { $script:Removed += $Path } }
+        $script:ScopeCombo = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@('(All Servers)', 'EX1'); SelectedItem = 'EX1' }
         $completeConnect = { $script:Completed++ }
         $clearServerTabs = { param($Text) $script:Cleared = $Text }
-        foreach ($n in 'showConnectFailure', 'showConnectSetupError') { Set-Variable -Name $n -Value (& $script:Assigned $n) }
+        foreach ($n in 'showConnection', 'showScope') { Set-Variable -Name $n -Value (& $script:Assigned $n) }
         $script:Connect = & $script:Handler 'btnConnect'
         $script:Disconnect = & $script:Handler 'btnDisconnect'
         $script:Reply = [PSCustomObject]@{ ModulePath = 'mod1'; ModuleWarning = $null; TransportServers = @('EX1', 'EX2'); TransportServersError = $null }
@@ -194,7 +194,7 @@ Describe 'Connect and Disconnect' {
         $script:Removed | Should -Be @('mod1')
         $script:Cleared | Should -Be 'Disconnected'
         $script:ScopeCombo.Items | Should -Be @('(All Servers)')
-        $script:ScopeCombo.SelectedIndex | Should -Be 0
+        $script:ScopeCombo.SelectedItem | Should -Be '(All Servers)'
         $btnDisconnect.Visible | Should -BeFalse
     }
 
@@ -251,9 +251,22 @@ Describe 'Running jobs' {
         $e = @(Get-UnfinishedActionEntry -Jobs $jobs)
         @($e | ForEach-Object { "$($_.Action) $($_.Target)" }) | Should -Be @('RemoveMessage(NDR=False) Q\1', 'RemoveMessage(NDR=False) Q\2', 'RetryQueue Q', 'EnableSendLogging organization')
         $e[0].Details | Should -Match '^UNKNOWN'
+    }
+
+    It 'closing the window notes the action that is cut off, stops the jobs and removes the module' {
+        $script:Log = @(); $script:Removed = @()
+        $null = Start-Request -Request @{ Name = 'act'; ScriptBlock = { Start-Sleep 60 }; Parameters = @{} } -Stamp (New-RequestStamp) -State @{ Action = 'RetryQueue'; Identity = 'Q' }
+        $job = $script:AsyncJobs[-1]
+        Set-AsyncExchangeModule -Path 'mod1'
+        try { Stop-AppJobs } finally { Set-AsyncExchangeModule -Path $null; [void]$script:AsyncJobs.Remove($job) }
+        $script:Log.Count | Should -Be 1
+        $script:Log[0] | Should -Match '^RetryQueue\|Q\|UNKNOWN'
+        "$($job.Runspace.RunspaceStateInfo.State)" | Should -Be 'Closed'
+        $script:Removed | Should -Be @('mod1')
+        # The polling must have ended before, or it would report the stopped jobs
         $close = (& $script:Handler 'form' 'Add_FormClosing').ToString()
-        $close.IndexOf('Get-UnfinishedActionEntry') | Should -BeGreaterThan 0
-        $close.IndexOf('Get-UnfinishedActionEntry') | Should -BeLessThan $close.IndexOf('.PowerShell.Stop()')
+        $close.IndexOf('$asyncPoller.Stop()') | Should -BeGreaterThan 0
+        $close.IndexOf('$asyncPoller.Stop()') | Should -BeLessThan $close.IndexOf('Stop-AppJobs')
     }
 
     It 'a dropped answer does not hold up the auto-refresh' {

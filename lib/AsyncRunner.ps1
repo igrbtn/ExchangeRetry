@@ -17,6 +17,9 @@ $script:AsyncJobId = 0
 $script:AsyncWriteLog = $null
 $script:AsyncShowRunning = $null
 
+# Last failure reported by Invoke-AsyncPoll
+$script:AsyncPollerError = $null
+
 function Set-AsyncUi {
     <#
     .SYNOPSIS
@@ -367,6 +370,20 @@ function Update-AsyncJobs {
             }
 
             Clear-CompletedJobs
+        }
+    }
+}
+
+function Invoke-AsyncPoll {
+    # Update-AsyncJobs for a periodic caller: a failure is written to the job log,
+    # once per different error, and the polling goes on
+    [CmdletBinding()]
+    param()
+    try { Update-AsyncJobs }
+    catch {
+        if ("$_" -ne $script:AsyncPollerError) {
+            $script:AsyncPollerError = "$_"
+            Write-AsyncLog ERROR "job polling: $_"
         }
     }
 }

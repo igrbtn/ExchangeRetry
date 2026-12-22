@@ -16,6 +16,7 @@ BeforeAll {
         'lib/AsyncRunnerWinForms.ps1'
         'lib/Requests.ps1'
         'lib/AppState.ps1'
+        'lib/Connection.ps1'
     )
 }
 
@@ -104,7 +105,7 @@ Describe 'Call sites match lib function signatures' {
     # (e.g. -Identity vs -QueueIdentity), which fails only at runtime inside a runspace.
     It 'uses only declared parameter names when calling lib functions' {
         $defs = @{}
-        foreach ($rel in ($script:AllScripts | Where-Object { $_ -like 'lib/*' })) {
+        foreach ($rel in ($script:AllScripts | Where-Object { $_ -match '^(lib|gui)/' })) {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile(
                 (Join-Path $script:RepoRoot $rel), [ref]$null, [ref]$null)
             $fns = $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
@@ -184,10 +185,10 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
         }
 
         # Every -OnComplete / -OnError scriptblock with the Start-Request call it belongs to
-        $script:Callbacks = foreach ($cmd in $script:GuiAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' }, $true)) {
+        $script:Callbacks = foreach ($cmd in $script:GuiAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -in 'Start-Request', 'Start-Connect' }, $true)) {
             $els = $cmd.CommandElements
             for ($i = 0; $i -lt $els.Count - 1; $i++) {
-                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnComplete', 'OnError', 'OnStale') {
+                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnComplete', 'OnError', 'OnStale', 'Show', 'OnConnected', 'OnRefused') {
                     [PSCustomObject]@{ Call = $cmd; Kind = $els[$i].ParameterName; Block = $els[$i + 1].ScriptBlock }
                 }
             }
@@ -269,7 +270,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
                 $nested = $false
                 while ($inner -and $inner -ne $block) {
                     if ($inner -is [System.Management.Automation.Language.ScriptBlockAst] -and $inner.Parent -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and
-                        $inner.Parent.Parent -is [System.Management.Automation.Language.CommandAst] -and $inner.Parent.Parent.GetCommandName() -eq 'Start-Request') { $nested = $true; break }
+                        $inner.Parent.Parent -is [System.Management.Automation.Language.CommandAst] -and $inner.Parent.Parent.GetCommandName() -in 'Start-Request', 'Start-Connect') { $nested = $true; break }
                     $inner = $inner.Parent
                 }
                 if ($nested) { continue }
