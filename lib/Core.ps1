@@ -1385,9 +1385,9 @@ function Get-MessageSummary {
         A later DEFER makes it Pending again; a later POISONMESSAGE, or DROP
         without recipients, makes it Failed, and a delivery after that (the poison
         queue was released) Delivered.
-        DROP, PROCESS and POISONMESSAGE without recipients apply to every
-        recipient still pending; DROP and POISONMESSAGE also to those that were
-        only sent on, except recipients the server of the event never had.
+        DROP, PROCESS, POISONMESSAGE and DEFER without recipients apply to every
+        recipient still pending; all but PROCESS also to those that were only
+        sent on, except recipients the server of the event never had.
         EXPAND (group -> members), RESOLVE (address as sent -> resolved address)
         and REDIRECT (mailbox -> forwarding address) replace the address named in
         RelatedRecipientAddress with the addresses of the event. Replaced
@@ -1520,15 +1520,18 @@ function Get-MessageSummary {
                 if ($restored -contains $k -and $state[$k] -eq 'Sent') { $state[$k] = 'Pending' }
                 continue
             }
+            # The server that logged the event: DROP has it in ClientHostname only (lab),
+            # DEFER has the next hop in ServerHostname
             $server = ''
-            if ($eid -in @('DROP', 'POISONMESSAGE')) { $server = Get-ShortServerName "$($e.ServerHostname)" }
+            if ($eid -in @('DROP', 'POISONMESSAGE', 'DEFER')) {
+                $hosts = @("$($e.ServerHostname)", "$($e.ClientHostname)")
+                if ($eid -eq 'DEFER') { $hosts = @($hosts[1], $hosts[0]) }
+                $server = Get-ShortServerName $(if ($hosts[0]) { $hosts[0] } else { $hosts[1] })
+            }
             if (-not $named -and $eid -eq 'PROCESS') {
                 $addrs = @($state.Keys | Where-Object { $state[$_] -eq 'Pending' })
             }
-            elseif (-not $named -and $server -ceq '') {
-                $addrs = @($state.Keys | Where-Object { $state[$_] -in @('Pending', 'Sent') })
-            }
-            elseif (-not $named) {
+            elseif (-not $named -and $eid -in @('DROP', 'POISONMESSAGE', 'DEFER')) {
                 if ($hadBy.Count -eq 0) {
                     foreach ($x in $events) {
                         $isReceive = "$($x.EventId)" -eq 'RECEIVE'
@@ -1542,7 +1545,7 @@ function Get-MessageSummary {
                     }
                 }
                 # r1 left for another host, r2 was lost on this server: r1 is not lost
-                $had = if ($hadBy.ContainsKey($server) -and $hadBy[$server].Accepted) { $hadBy[$server].Names } else { $null }
+                $had = if ($server -and $hadBy.ContainsKey($server) -and $hadBy[$server].Accepted) { $hadBy[$server].Names } else { $null }
                 $addrs = @($state.Keys | Where-Object {
                     $state[$_] -eq 'Pending' -or ($state[$_] -eq 'Sent' -and ($null -eq $had -or $had.ContainsKey($_)))
                 })

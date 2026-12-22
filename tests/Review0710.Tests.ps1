@@ -81,6 +81,16 @@ Describe 'S1: SEND to the next server is not the end' {
         Get-Text ($ev + (New-Ev 9 'POISONMESSAGE' -On 'EX2')) | Should -Be 'Failed: r=Failed'
     }
 
+    It 'a DEFER without recipients makes a sent recipient Pending' {
+        $m = Get-One ($script:Relay + (New-Ev 3 'DEFER' -On 'EX2'))
+        $m.Status | Should -Be 'Pending'
+        $m.Deferred | Should -BeTrue
+    }
+
+    It 'a <_> without recipients is no outcome for anybody' -ForEach 'DELIVER', 'SEND', 'FAIL' {
+        Get-Text @((New-Ev 0 'RECEIVE' 'r@x.test'), (New-Ev 1 $_)) | Should -Be 'Pending: r=Pending'
+    }
+
     It 'the order of the input does not matter, also when SEND and <_> have one timestamp' -ForEach 'POISONMESSAGE', 'DROP' {
         $loss = New-Ev 1 $_ -On 'EX2'
         foreach ($ev in @($loss, $script:Relay[2], $script:Relay[1], $script:Relay[0]), @($script:Relay[0], $loss, $script:Relay[1], $script:Relay[2])) {
@@ -107,6 +117,16 @@ Describe 'S1: SEND to the next server is not the end' {
             New-Ev 1 'SEND'    'r@x.test' -On 'EX2.x.test' -From 'EX1'
             New-Ev 2 'RECEIVE' 'r@x.test' -On 'EX2'
             New-Ev 3 'POISONMESSAGE' -On 'EX2'
+        ) | Should -Be 'Partial: out=Delivered r=Failed'
+    }
+
+    It 'the same for a DROP as Exchange logs it, with its server in ClientHostname only (lab)' {
+        Get-Text @(
+            New-Ev 0 'RECEIVE' 'r@x.test', 'out@y.test'
+            New-Ev 1 'SEND'    'out@y.test' -On 'mx.y.test' -From 'EX1'
+            New-Ev 1 'SEND'    'r@x.test' -On 'EX2.x.test' -From 'EX1'
+            New-Ev 2 'RECEIVE' 'r@x.test' -On 'EX2'
+            New-Ev 3 'DROP'    -On '' -From 'EX2'
         ) | Should -Be 'Partial: out=Delivered r=Failed'
     }
 
@@ -163,6 +183,13 @@ Describe 'S2: replaced addresses with nobody behind them' {
 
     It 'the loop with a DROP or POISONMESSAGE without recipients is Failed' {
         foreach ($id in 'DROP', 'POISONMESSAGE') { Get-Text ($script:Loop + (New-Ev 3 $id)) | Should -Be 'Failed: u=Failed' }
+    }
+
+    It 'a loop as Exchange logs it is Failed with one recipient (lab)' {
+        Get-Text ($script:Loop + @(
+            New-Ev 3 'FAIL' 'u@x.test' -Status $script:Loop550
+            New-Ev 3 'DROP' 'u@x.test', 'v@x.test' -Status $script:Forwarded, $script:Forwarded
+        )) | Should -Be 'Failed: u=Failed'
     }
 
     It 'a delivery to a mailbox of the loop counts' {
