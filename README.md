@@ -228,8 +228,9 @@ ExchangeRetry/
 |   +-- Diagnostics.ps1         # DNS (internal/external views, Autodiscover),
 |   |                           #   transport rules, certificates
 |   +-- Monitoring.ps1          # Settings, cache, operator log, alerts, statistics
-|   +-- AsyncRunner.ps1         # Async framework (runspaces, EMS snap-in, progress,
-|                               #   job console, poller timer)
+|   +-- Views.ps1               # Texts, table rows and row levels for a window
+|   +-- AsyncRunner.ps1         # Async framework (runspaces, EMS snap-in), no controls
+|   +-- AsyncRunnerWinForms.ps1 # Job console, progress bar, poller timer
 +-- tests/
 |   +-- ExchangeRetry.Tests.ps1 # Syntax + AST call-site validation, lib unit tests
 |   +-- ExchangeTrace.Tests.ps1 # Header/log parsing and export tests
@@ -239,6 +240,9 @@ ExchangeRetry/
 |   +-- Review079.Tests.ps1     # 0.7.9 review findings: forwards, partial reads, CLI session
 |   +-- Review0710.Tests.ps1    # 0.7.10: lost after SEND, loops, server list, grid selection
 |   +-- DataTable.Tests.ps1     # Table building: same result as the 0.7.9 function
+|   +-- Views.Tests.ps1         # Texts, rows and levels of lib/Views.ps1
+|   +-- AsyncRunner.Tests.ps1   # Job runner without a window, order of events
+|   +-- SourceFailure.Tests.ps1 # A failed read: error on the tab, empty table
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -263,6 +267,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.7.11** - Preparation for the new window (T-38), the window itself looks as before. A failed or incomplete read is shown on its tab: Protocol Logs, Log Search and Connectivity Logs empty the table and show the reason and the time instead of keeping the rows of the earlier request; log files that could not be read are named and the counter says INCOMPLETE; a failed report can no longer be saved as the earlier one; after a reconnect the log paths of the previous server are dropped. Cross-Server Trace keeps the Subject column and names the servers that did not answer. Alerts that could not be evaluated show UNAVAILABLE instead of All clear. Protocol Logs takes the path of the selected log type. The progress indicator shows from the start of a job, the Jobs and Clear buttons are inside the window and work. Certificates no longer shows an empty ERROR line.
 
 **0.7.10** - Findings of the 0.7.9 review (T-34); 0.7.9 was not released. Delivery figures: a message that a second server put into the poison queue or dropped after the first one logged SEND is Failed, one deferred there is Pending (both were Delivered); a forwarding loop or a group with unknown members is Pending, or Failed with a DROP 550, instead of Delivered with 0 recipients. Protocol logging changes only the connectors that were confirmed, and nothing when the window was connected to another server meanwhile. When the transport server list cannot be read, "(All Servers)" says INCOMPLETE in the Dashboard, alerts, Queues, errors, Message Tracking, Statistics and reports. A failed tracking search clears the earlier results. Queues, messages and tracking rows are selected only by the operator, not by the grid. Statistics by sender and recipient, and Top Senders in the Summary report, take one pass (Windows PowerShell 5.1 needed minutes with many different addresses); a failure in them is shown instead of an empty table. Cross-Server Trace works again. Tables are filled in one pass (T-36): on Windows PowerShell 5.1 5000 rows take about 1 second instead of 20-25, 20000 rows about 5 seconds instead of 102.
 
