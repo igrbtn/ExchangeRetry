@@ -1,13 +1,48 @@
 <#
 .SYNOPSIS
-    Async execution framework for WinForms GUI.
-    Uses PowerShell runspaces with form timer polling for thread-safe UI updates.
+    Async execution framework of the GUI: jobs in PowerShell runspaces.
+.DESCRIPTION
+    No controls here. The window gives two scriptblocks to Set-AsyncUi, one that
+    writes a log line and one that shows the number of running jobs, and calls
+    Update-AsyncJobs periodically from its own thread. The WinForms panel and
+    timer are in AsyncRunnerWinForms.ps1.
 #>
 
 # --- Job Tracker -------------------------------------------------------------
 
 $script:AsyncJobs = [System.Collections.Generic.List[hashtable]]::new()
 $script:AsyncJobId = 0
+
+# How the window shows log lines and the number of running jobs (Set-AsyncUi)
+$script:AsyncWriteLog = $null
+$script:AsyncShowRunning = $null
+
+function Set-AsyncUi {
+    <#
+    .SYNOPSIS
+        Connect the job runner to a window. Both scriptblocks run in the thread
+        that calls Start-AsyncJob and Update-AsyncJobs; without them nothing is shown.
+    .PARAMETER WriteLog
+        param([string]$Line): add a line to the job log.
+    .PARAMETER ShowRunning
+        param([int]$Count): show how many jobs run, 0 hides the indicator.
+    #>
+    [CmdletBinding()]
+    param([scriptblock]$WriteLog, [scriptblock]$ShowRunning)
+    $script:AsyncWriteLog = $WriteLog
+    $script:AsyncShowRunning = $ShowRunning
+}
+
+function Write-AsyncLog {
+    # One line of the job log. A window that cannot show it must not break the job.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('START', 'DONE', 'WARN', 'FAIL', 'ERROR')][string]$Level,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text
+    )
+    if (-not $script:AsyncWriteLog) { return }
+    try { & $script:AsyncWriteLog ('[{0}] {1,-6} {2}' -f (Get-Date).ToString('HH:mm:ss'), $Level, $Text) } catch {}
+}
 
 # Detect Exchange snap-in name once for runspace initialization
 $script:ExchangeSnapin = $null
@@ -131,7 +166,7 @@ function Start-AsyncJob {
     .SYNOPSIS
         Run a scriptblock asynchronously in a runspace.
         Returns job hashtable with Id, Name, Status, StartTime.
-        The polling timer (Start-AsyncPoller) handles completion callbacks.
+        Update-AsyncJobs, called by the window's timer, runs the completion callbacks.
     #>
     [CmdletBinding()]
     param(
@@ -143,9 +178,7 @@ function Start-AsyncJob {
         # Values the callbacks need from the caller. Callbacks run later from the
         # poller timer, when the caller's local variables are gone, so they get
         # this hashtable as their second argument: param($result, $state)
-        [hashtable]$State = @{},
-        # Untyped: the WinForms type does not resolve where tests run without it
-        $Form
+        [hashtable]$State = @{}
     )
 
     $script:AsyncJobId++
@@ -164,10 +197,7 @@ function Start-AsyncJob {
     $ps.Runspace = $runspace
 
     $initFailure = Invoke-AsyncInitScript -PowerShell $ps -Init $init
-    if ($initFailure -and $script:JobConsole) {
-        $tsInit = (Get-Date).ToString('HH:mm:ss')
-        $script:JobConsole.AppendText("[$tsInit] ERROR  #$jobId $Name runspace init: $initFailure`r`n")
-    }
+    if ($initFailure) { Write-AsyncLog ERROR "#$jobId $Name runspace init: $initFailure" }
 
     # Now add the actual work
     [void]$ps.AddScript($ScriptBlock)
@@ -190,7 +220,6 @@ function Start-AsyncJob {
         OnComplete  = $OnComplete
         OnError     = $OnError
         State       = $State
-        Form        = $Form
         Result      = $null
         Error       = $null
         InitError   = $initFailure
@@ -199,14 +228,8 @@ function Start-AsyncJob {
 
     $script:AsyncJobs.Add($job)
 
-    # Log to job console. Start-AsyncJob always runs on the UI thread, so append
-    # directly: marshaling a PS scriptblock through Control.Invoke can execute it
-    # on a thread foreign to its runspace
-    if ($script:JobConsole) {
-        $ts = (Get-Date).ToString('HH:mm:ss')
-        $script:JobConsole.AppendText("[$ts] START  #$jobId $Name`r`n")
-        $script:JobConsole.ScrollToCaret()
-    }
+    Write-AsyncLog START "#$jobId $Name"
+    Update-AsyncProgress
 
     return $job
 }
@@ -215,7 +238,7 @@ function Invoke-AsyncCallback {
     <#
     .SYNOPSIS
         Run a job callback as & $Callback $Argument $Job.State. An exception in
-        the callback is kept on the job and written to the job console instead of
+        the callback is kept on the job and written to the job log instead of
         being dropped: a silent failure here leaves stale data on screen.
     #>
     [CmdletBinding()]
@@ -230,19 +253,17 @@ function Invoke-AsyncCallback {
         & $Callback $Argument $state
     } catch {
         $Job.CallbackError = "$_ (line $($_.InvocationInfo.ScriptLineNumber))"
-        if ($script:JobConsole) {
-            $ts = (Get-Date).ToString('HH:mm:ss')
-            $script:JobConsole.AppendText("[$ts] ERROR  #$($Job.Id) $($Job.Name) callback: $($Job.CallbackError)`r`n")
-            $script:JobConsole.ScrollToCaret()
-        }
+        Write-AsyncLog ERROR "#$($Job.Id) $($Job.Name) callback: $($Job.CallbackError)"
     }
 }
 
 function Update-AsyncJobs {
     <#
     .SYNOPSIS
-        Called by form timer. Checks all running jobs, invokes callbacks on completion.
-        Must be called from UI thread.
+        Called by the window's timer. Checks all running jobs, invokes callbacks on completion.
+        Must be called from the UI thread.
+        Order for a finished job: log line, number of running jobs, callback. A
+        callback may keep a dialog open, the indicator must not run meanwhile.
     #>
     [CmdletBinding()]
     param()
@@ -266,13 +287,8 @@ function Update-AsyncJobs {
                     $job.Error = ($errors | ForEach-Object { $_.ToString() }) -join '; '
                     if ($job.InitError) { $job.Error = "$($job.InitError); $($job.Error)" }
 
-                    # Log
-                    $ts = (Get-Date).ToString('HH:mm:ss')
-                    $dur = [math]::Round($job.Duration.TotalSeconds, 1)
-                    if ($script:JobConsole) {
-                        $script:JobConsole.AppendText("[$ts] FAIL   #$($job.Id) $($job.Name) (${dur}s) $($job.Error)`r`n")
-                        $script:JobConsole.ScrollToCaret()
-                    }
+                    Write-AsyncLog FAIL "#$($job.Id) $($job.Name) ($([math]::Round($job.Duration.TotalSeconds, 1))s) $($job.Error)"
+                    Update-AsyncProgress
 
                     if ($job.OnError) { Invoke-AsyncCallback -Job $job -Callback $job.OnError -Argument $job.Error }
                 } else {
@@ -280,19 +296,10 @@ function Update-AsyncJobs {
                     $job.Status = 'Completed'
                     $job.Result = $result
 
-                    # Log
-                    $ts = (Get-Date).ToString('HH:mm:ss')
-                    $dur = [math]::Round($job.Duration.TotalSeconds, 1)
-                    if ($script:JobConsole) {
-                        if ($job.InitError) {
-                            $script:JobConsole.AppendText("[$ts] WARN   #$($job.Id) $($job.Name) finished despite runspace init error: $($job.InitError)`r`n")
-                        }
-                        if ($errors.Count -gt 0) {
-                            $script:JobConsole.AppendText("[$ts] WARN   #$($job.Id) $($job.Name): $($errors[0])`r`n")
-                        }
-                        $script:JobConsole.AppendText("[$ts] DONE   #$($job.Id) $($job.Name) (${dur}s)`r`n")
-                        $script:JobConsole.ScrollToCaret()
-                    }
+                    if ($job.InitError) { Write-AsyncLog WARN "#$($job.Id) $($job.Name) finished despite runspace init error: $($job.InitError)" }
+                    if ($errors.Count -gt 0) { Write-AsyncLog WARN "#$($job.Id) $($job.Name): $($errors[0])" }
+                    Write-AsyncLog DONE "#$($job.Id) $($job.Name) ($([math]::Round($job.Duration.TotalSeconds, 1))s)"
+                    Update-AsyncProgress
 
                     if ($job.OnComplete) { Invoke-AsyncCallback -Job $job -Callback $job.OnComplete -Argument $result }
                 }
@@ -304,11 +311,8 @@ function Update-AsyncJobs {
                 $job.EndTime = Get-Date
                 $job.Duration = ($job.EndTime - $job.StartTime)
 
-                $ts = (Get-Date).ToString('HH:mm:ss')
-                if ($script:JobConsole) {
-                    $script:JobConsole.AppendText("[$ts] ERROR  #$($job.Id) $($job.Name): $($job.Error)`r`n")
-                    $script:JobConsole.ScrollToCaret()
-                }
+                Write-AsyncLog ERROR "#$($job.Id) $($job.Name): $($job.Error)"
+                Update-AsyncProgress
 
                 if ($job.OnError) { Invoke-AsyncCallback -Job $job -Callback $job.OnError -Argument $job.Error }
             }
@@ -325,38 +329,15 @@ function Update-AsyncJobs {
                 $job.Result      = $null
             }
 
-            # Update progress bar
-            Update-AsyncProgress
             Clear-CompletedJobs
         }
     }
 }
 
 function Update-AsyncProgress {
-    <#
-    .SYNOPSIS
-        Update the progress bar based on running jobs count.
-    #>
-    $running = Get-RunningJobCount
-    if ($script:ProgressBar) {
-        if ($running -gt 0) {
-            $script:ProgressBar.Style = 'Marquee'
-            $script:ProgressBar.MarqueeAnimationSpeed = 30
-            $script:ProgressBar.Visible = $true
-        } else {
-            $script:ProgressBar.Style = 'Continuous'
-            $script:ProgressBar.Value = 0
-            $script:ProgressBar.Visible = $false
-        }
-    }
-    if ($script:JobCountLabel) {
-        if ($running -gt 0) {
-            $script:JobCountLabel.Text = "Running: $running job(s)"
-            $script:JobCountLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
-        } else {
-            $script:JobCountLabel.Text = ''
-        }
-    }
+    # Tell the window how many jobs run now
+    if (-not $script:AsyncShowRunning) { return }
+    try { & $script:AsyncShowRunning (Get-RunningJobCount) } catch {}
 }
 
 function Get-RunningJobCount {
@@ -374,105 +355,4 @@ function Clear-CompletedJobs {
         $toRemove = $completed | Select-Object -First ($completed.Count - 50)
         foreach ($j in $toRemove) { $script:AsyncJobs.Remove($j) }
     }
-}
-
-# --- GUI Components for Job Console ------------------------------------------
-
-function New-JobConsolePanel {
-    <#
-    .SYNOPSIS
-        Creates the bottom panel with progress bar, job count, and collapsible job console.
-        Returns the panel. Sets script-scope variables for components.
-    #>
-    [CmdletBinding()]
-    param([int]$Height = 120)
-
-    $panel = New-Object System.Windows.Forms.Panel
-    $panel.Dock = 'Bottom'
-    $panel.Height = $Height
-
-    # Top bar: progress + job count + toggle
-    $topBar = New-Object System.Windows.Forms.Panel
-    $topBar.Dock = 'Top'
-    $topBar.Height = 28
-    $topBar.BackColor = [System.Drawing.Color]::FromArgb(235, 235, 240)
-
-    $script:ProgressBar = New-Object System.Windows.Forms.ProgressBar
-    $script:ProgressBar.Location = New-Object System.Drawing.Point(5, 4)
-    $script:ProgressBar.Size = New-Object System.Drawing.Size(200, 20)
-    $script:ProgressBar.Style = 'Continuous'
-    $script:ProgressBar.Visible = $false
-
-    $script:JobCountLabel = New-Object System.Windows.Forms.Label
-    $script:JobCountLabel.Location = New-Object System.Drawing.Point(215, 6)
-    $script:JobCountLabel.AutoSize = $true
-    $script:JobCountLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9)
-    $script:JobCountLabel.Text = ''
-
-    $btnToggle = New-Object System.Windows.Forms.Button
-    $btnToggle.Text = 'Jobs'
-    $btnToggle.FlatStyle = 'Flat'
-    $btnToggle.Size = New-Object System.Drawing.Size(60, 22)
-    $btnToggle.Location = New-Object System.Drawing.Point(500, 3)
-    $btnToggle.Font = New-Object System.Drawing.Font('Segoe UI', 8)
-    $btnToggle.Anchor = 'Top, Right'
-
-    $btnClear = New-Object System.Windows.Forms.Button
-    $btnClear.Text = 'Clear'
-    $btnClear.FlatStyle = 'Flat'
-    $btnClear.Size = New-Object System.Drawing.Size(50, 22)
-    $btnClear.Location = New-Object System.Drawing.Point(565, 3)
-    $btnClear.Font = New-Object System.Drawing.Font('Segoe UI', 8)
-    $btnClear.Anchor = 'Top, Right'
-
-    $topBar.Controls.AddRange(@($script:ProgressBar, $script:JobCountLabel, $btnToggle, $btnClear))
-
-    # Job console textbox
-    $script:JobConsole = New-Object System.Windows.Forms.TextBox
-    $script:JobConsole.Dock = 'Fill'
-    $script:JobConsole.Multiline = $true
-    $script:JobConsole.ScrollBars = 'Vertical'
-    $script:JobConsole.ReadOnly = $true
-    $script:JobConsole.WordWrap = $false
-    $script:JobConsole.Font = New-Object System.Drawing.Font('Consolas', 8.5)
-    $script:JobConsole.BackColor = [System.Drawing.Color]::FromArgb(20, 20, 30)
-    $script:JobConsole.ForeColor = [System.Drawing.Color]::FromArgb(180, 200, 180)
-
-    $panel.Controls.Add($script:JobConsole)
-    $panel.Controls.Add($topBar)
-
-    # Toggle collapse
-    $script:JobConsoleExpanded = $true
-    $btnToggle.Add_Click({
-        if ($script:JobConsoleExpanded) {
-            $panel.Height = 28
-            $script:JobConsoleExpanded = $false
-            $btnToggle.Text = 'Jobs +'
-        } else {
-            $panel.Height = $Height
-            $script:JobConsoleExpanded = $true
-            $btnToggle.Text = 'Jobs'
-        }
-    })
-
-    $btnClear.Add_Click({
-        $script:JobConsole.Text = ''
-        Clear-CompletedJobs
-    })
-
-    return $panel
-}
-
-# --- Async Poller Timer ------------------------------------------------------
-
-function New-AsyncPollerTimer {
-    <#
-    .SYNOPSIS
-        Creates a WinForms timer that polls async jobs every 200ms.
-    #>
-    $timer = New-Object System.Windows.Forms.Timer
-    $timer.Interval = 200
-    $timer.Add_Tick({ Update-AsyncJobs })
-    $timer.Start()
-    return $timer
 }

@@ -13,6 +13,7 @@ BeforeAll {
         'lib/Monitoring.ps1'
         'lib/Views.ps1'
         'lib/AsyncRunner.ps1'
+        'lib/AsyncRunnerWinForms.ps1'
     )
 }
 
@@ -779,7 +780,6 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
     Context 'Start-AsyncJob' {
         BeforeEach {
             $script:ExchangeSnapin = $null
-            $script:JobConsole = $null
             $script:AsyncJobs.Clear()
             $script:Seen = [System.Collections.Generic.List[object]]::new()
         }

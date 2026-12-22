@@ -26,7 +26,7 @@ try {
 } catch {}
 
 # Load libraries; without them the GUI is unusable, so fail fast with a clear message
-foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1', 'AsyncRunner.ps1')) {
+foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1', 'AsyncRunner.ps1', 'AsyncRunnerWinForms.ps1')) {
     $libPath = Join-Path $scriptRoot "lib\$libName"
     try {
         . $libPath
@@ -221,9 +221,7 @@ function Set-DGVData {
     } catch {
         $msg = "Grid binding error: $_"
         Update-StatusBar $msg
-        if ($script:JobConsole) {
-            $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] ERROR  $msg`r`n")
-        }
+        Write-AsyncLog ERROR $msg
     }
 }
 
@@ -448,7 +446,7 @@ function Show-ExchangeRetryGUI {
     $refreshDashboard = {
         Update-StatusBar 'Refreshing dashboard...'
         $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'Dashboard' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'Dashboard' -ScriptBlock {
             param($Server, $ScopeError)
             $data = Get-DashboardData -Server $Server -ScopeError $ScopeError
             return $data
@@ -641,7 +639,7 @@ function Show-ExchangeRetryGUI {
     $refreshQueues = {
         Update-StatusBar 'Refreshing queues...'
         $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'Queues' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'Queues' -ScriptBlock {
             param($Server, $ScopeError)
             return Get-QueueRead -Server $Server -ScopeError $ScopeError
         } -Parameters @{ Server = $scopeVal; ScopeError = (Get-ScopeError) } -OnComplete {
@@ -691,7 +689,7 @@ function Show-ExchangeRetryGUI {
         $identity = "$($dgvQueues.SelectedRows[0].Cells['Identity'].Value)"
         $confirm = [System.Windows.Forms.MessageBox]::Show("$Verb queue '$identity'?", 'Confirm', 'YesNo', 'Question')
         if ($confirm -ne 'Yes') { return }
-        Start-AsyncJob -Name "$Action $identity" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "$Action $identity" -ScriptBlock {
             param($Action, $Identity)
             switch ($Action) {
                 'RetryQueue'   { Invoke-QueueRetry -QueueIdentity $Identity }
@@ -747,7 +745,7 @@ function Show-ExchangeRetryGUI {
             if ($e.RowIndex -lt 0) { return }
             $identity = "$($dgvQueues.Rows[$e.RowIndex].Cells['Identity'].Value)"
             Update-StatusBar "Loading messages for $identity..."
-            Start-AsyncJob -Name "Messages $identity" -Form $form -ScriptBlock {
+            Start-AsyncJob -Name "Messages $identity" -ScriptBlock {
                 param($Identity)
                 return @(Get-QueueMessages -QueueIdentity $Identity)
             } -Parameters @{ Identity = $identity } -OnComplete {
@@ -807,7 +805,7 @@ function Show-ExchangeRetryGUI {
             $ids = @($sel | ForEach-Object { $_.Identity })
             $confirm = [System.Windows.Forms.MessageBox]::Show((Format-MessageActionPrompt -Verb 'Retry' -Messages $sel), 'Confirm', 'YesNo', 'Question')
             if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "RetryMessages ($($ids.Count))" -Form $form -ScriptBlock {
+                Start-AsyncJob -Name "RetryMessages ($($ids.Count))" -ScriptBlock {
                     param($MessageIds)
                     return @(Invoke-MessageRetry -MessageIdentities $MessageIds)
                 } -Parameters @{ MessageIds = $ids } -OnComplete {
@@ -829,7 +827,7 @@ function Show-ExchangeRetryGUI {
             $ids = @($sel | ForEach-Object { $_.Identity })
             $confirm = [System.Windows.Forms.MessageBox]::Show((Format-MessageActionPrompt -Verb 'Suspend' -Messages $sel), 'Confirm', 'YesNo', 'Question')
             if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "SuspendMessages ($($ids.Count))" -Form $form -ScriptBlock {
+                Start-AsyncJob -Name "SuspendMessages ($($ids.Count))" -ScriptBlock {
                     param($MessageIds)
                     return @(Suspend-QueueMessages -MessageIdentities $MessageIds)
                 } -Parameters @{ MessageIds = $ids } -OnComplete {
@@ -853,7 +851,7 @@ function Show-ExchangeRetryGUI {
             $msg = Format-MessageActionPrompt -Verb 'Remove' -Messages $sel -WithNDR:$ndr
             $confirm = [System.Windows.Forms.MessageBox]::Show($msg, 'Confirm', 'YesNo', 'Warning')
             if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "RemoveMessages ($($ids.Count))" -Form $form -ScriptBlock {
+                Start-AsyncJob -Name "RemoveMessages ($($ids.Count))" -ScriptBlock {
                     param($MessageIds, $WithNDR)
                     return @(Remove-QueueMessages -MessageIdentities $MessageIds -WithNDR:$WithNDR)
                 } -Parameters @{ MessageIds = $ids; WithNDR = $ndr } -State @{ WithNDR = [bool]$ndr } -OnComplete {
@@ -893,7 +891,7 @@ function Show-ExchangeRetryGUI {
     $refreshErrors = {
         Update-StatusBar 'Refreshing errors...'
         $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'RecentErrors' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'RecentErrors' -ScriptBlock {
             param($Server, $ScopeError)
             return Get-RecentErrorRead -Server $Server -ScopeError $ScopeError
         } -Parameters @{ Server = $scopeVal; ScopeError = (Get-ScopeError) } -OnComplete {
@@ -1153,7 +1151,7 @@ function Show-ExchangeRetryGUI {
             -Subject $txtTrackSubject.Text -EventId "$($cmbEventId.SelectedItem)" -Server (Get-ScopeServers)
         $searchParams['ScopeError'] = Get-ScopeError
 
-        Start-AsyncJob -Name 'MessageTracking' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'MessageTracking' -ScriptBlock {
             param($Params)
             return Get-MessageTrackingRead @Params
         } -Parameters @{ Params = $searchParams } -OnComplete {
@@ -1283,7 +1281,7 @@ function Show-ExchangeRetryGUI {
                 if (-not $script:ConnectedServer) { Update-StatusBar 'Cross-server trace: connect to a server first'; return }
                 $serverList = @($script:ConnectedServer)
             }
-            Start-AsyncJob -Name "CrossTrace $mid" -Form $form -ScriptBlock {
+            Start-AsyncJob -Name "CrossTrace $mid" -ScriptBlock {
                 param($MessageId, $Servers)
                 return @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers)
             } -Parameters @{ MessageId = $mid; Servers = $serverList } -State @{ MessageId = $mid; Servers = ($serverList -join ', '); ScopeError = (Get-ScopeError) } -OnComplete {
@@ -1412,7 +1410,7 @@ function Show-ExchangeRetryGUI {
         $logPath = $txtProtoPath.Text
         $maxFiles = [int]$nudProtoMax.Value
         $filterText = $txtProtoFilter.Text
-        Start-AsyncJob -Name 'ProtocolLogs' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'ProtocolLogs' -ScriptBlock {
             param($LogPath, $MaxFiles, $Filter)
             $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles }
             if ($Filter) { $p['Filter'] = $Filter }
@@ -1465,7 +1463,7 @@ function Show-ExchangeRetryGUI {
     $refreshLoggingStatus = {
         $serverVal = & $getLoggingServer
         if (-not $serverVal) { return }
-        Start-AsyncJob -Name 'CheckLogging' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'CheckLogging' -ScriptBlock {
             param($Server)
             return Get-TransportLoggingStatus -Server $Server
         } -Parameters @{ Server = $serverVal } -OnComplete {
@@ -1491,7 +1489,7 @@ function Show-ExchangeRetryGUI {
         if (-not $serverVal) { return }
         $logType = & $getProtoLogType
         Update-StatusBar "Reading logging state of $serverVal..."
-        Start-AsyncJob -Name 'CheckLogging' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'CheckLogging' -ScriptBlock {
             param($Server)
             return Get-TransportLoggingStatus -Server $Server
         } -Parameters @{ Server = $serverVal } -State @{ Server = $serverVal; LogType = $logType } -OnComplete {
@@ -1537,7 +1535,7 @@ function Show-ExchangeRetryGUI {
         $target = if ($view.Kind -eq 'Send') { 'organization' } else { $server }
         $logState = @{ Action = "$($view.Action)$($type)Logging"; Target = $target; Connectors = ($view.Connectors -join '; ') }
         Update-StatusBar "$($view.Action) $type logging..."
-        Start-AsyncJob -Name "$($view.Action) $type" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "$($view.Action) $type" -ScriptBlock {
             param($Server, $LogType, $Enabled, $Connector)
             Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector
         } -Parameters @{ Server = $server; LogType = $type; Enabled = $view.NewState; Connector = $view.Connectors } -State $logState -OnComplete {
@@ -1626,7 +1624,7 @@ function Show-ExchangeRetryGUI {
         Update-StatusBar 'Searching logs...'
         $logPathVal = $txtLogPath.Text
         $patternVal = $txtLogPattern.Text
-        Start-AsyncJob -Name 'LogSearch' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'LogSearch' -ScriptBlock {
             param($LogPath, $Pattern)
             return @(Search-TransportLogs -LogPath $LogPath -Pattern $Pattern)
         } -Parameters @{ LogPath = $logPathVal; Pattern = $patternVal } -OnComplete {
@@ -1808,7 +1806,7 @@ function Show-ExchangeRetryGUI {
         $domain = $txtDnsDomain.Text.Trim()
         $extDns = $txtDnsExternal.Text.Trim()
         Update-StatusBar "Checking DNS for $domain (internal + external)..."
-        Start-AsyncJob -Name "DNS $domain" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "DNS $domain" -ScriptBlock {
             param($Domain, $ExternalDns)
             # Internal view: the system resolver (usually AD DNS with the internal zone).
             # External view: a public resolver, i.e. what the rest of the world sees.
@@ -1857,7 +1855,7 @@ function Show-ExchangeRetryGUI {
 
     $btnLoadRules.Add_Click({
         Update-StatusBar 'Loading transport rules...'
-        Start-AsyncJob -Name 'TransportRules' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'TransportRules' -ScriptBlock {
             return @(Get-ExchangeTransportRules)
         } -OnComplete {
             param($result)
@@ -1928,7 +1926,7 @@ function Show-ExchangeRetryGUI {
 
     $btnLoadCerts.Add_Click({
         Update-StatusBar 'Loading certificates...'
-        Start-AsyncJob -Name 'Certificates' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'Certificates' -ScriptBlock {
             $certs = @(Get-ExchangeCertificates)
             $failures = New-Object System.Collections.ArrayList
             $bindings = @(Get-ConnectorCertificateBindings -Failures $failures)
@@ -2019,7 +2017,7 @@ function Show-ExchangeRetryGUI {
         $connPath = $txtConnLogPath.Text
         $maxFiles = [int]$nudConnLogMax.Value
         Update-StatusBar 'Parsing connectivity logs...'
-        Start-AsyncJob -Name 'ConnectivityLogs' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'ConnectivityLogs' -ScriptBlock {
             param($LogPath, $MaxFiles)
             return @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles)
         } -Parameters @{ LogPath = $connPath; MaxFiles = $maxFiles } -OnComplete {
@@ -2142,7 +2140,7 @@ function Show-ExchangeRetryGUI {
         $statsParams['ScopeError'] = Get-ScopeError
 
         # Every event of the period, the same reader as the Dashboard and Summary (W1)
-        Start-AsyncJob -Name "Statistics ($periodText)" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "Statistics ($periodText)" -ScriptBlock {
             param($Params)
             return Get-StatisticsData @Params
         } -Parameters @{ Params = $statsParams } -State @{ Period = $periodText } -OnComplete {
@@ -2227,7 +2225,7 @@ function Show-ExchangeRetryGUI {
         $reportType = $cmbReportType.SelectedItem.ToString()
         Update-StatusBar "Running $reportType report..."
         $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name "Report: $reportType" -Form $form -ScriptBlock {
+        Start-AsyncJob -Name "Report: $reportType" -ScriptBlock {
             param($ReportType, $Server, $ScopeError)
             $p = @{ ReportType = $ReportType; ScopeError = $ScopeError }
             if (@($Server).Count -gt 0) { $p['Server'] = $Server }
@@ -2279,11 +2277,7 @@ function Show-ExchangeRetryGUI {
         param([string]$path)
         if (-not $path) { return }
         try { Remove-ExchangeRemoteModule -Path $path }
-        catch {
-            if ($script:JobConsole) {
-                $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   $_`r`n")
-            }
-        }
+        catch { Write-AsyncLog WARN "$_" }
     }
 
     # Helper: finish connect UI (shared by EMS and remote paths)
@@ -2299,7 +2293,7 @@ function Show-ExchangeRetryGUI {
         if ($serversError) {
             $lblConnStatus.Text += ' (server list not read)'
             $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
-            $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   Transport server list not read, (All Servers) covers $server only: $serversError`r`n")
+            Write-AsyncLog WARN "Transport server list not read, (All Servers) covers $server only: $serversError"
         }
         $btnConnect.Enabled = $true
         $btnDisconnect.Visible = $true
@@ -2325,7 +2319,7 @@ function Show-ExchangeRetryGUI {
         Update-StatusBar "Connected to $server"
 
         # Fetch log paths from transport config
-        Start-AsyncJob -Name 'LogPaths' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'LogPaths' -ScriptBlock {
             param($Server)
             return Get-TransportLogPaths -Server $Server
         } -Parameters @{ Server = $server } -OnComplete {
@@ -2350,7 +2344,7 @@ function Show-ExchangeRetryGUI {
         } -OnError { param($err) Update-StatusBar "Log paths: $err" }
 
         # Populate the DNS check dropdown with the organization's accepted domains
-        Start-AsyncJob -Name 'AcceptedDomains' -Form $form -ScriptBlock {
+        Start-AsyncJob -Name 'AcceptedDomains' -ScriptBlock {
             return @(Get-ExchangeAcceptedDomains)
         } -OnComplete {
             param($result)
@@ -2435,16 +2429,14 @@ function Show-ExchangeRetryGUI {
             # the job fails and OnError reports why; nothing is marked Connected.
             # With a registered snap-in the jobs load Exchange cmdlets from it, so a
             # failed export is only a warning there (V4).
-            Start-AsyncJob -Name "Connect $server" -Form $form -ScriptBlock {
+            Start-AsyncJob -Name "Connect $server" -ScriptBlock {
                 param($Server, $AllowMissingModule)
                 return Open-ExchangeRemoteModule -Server $Server -AllowMissingModule:$AllowMissingModule
             } -Parameters @{ Server = $server; AllowMissingModule = [bool]$script:ExchangeSnapin } -State @{ Server = $server } -OnComplete {
                 param($result, $state)
                 $switched = $false
                 try {
-                    if ($result.ModuleWarning -and $script:JobConsole) {
-                        $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   $($result.ModuleWarning); jobs use snap-in $($script:ExchangeSnapin)`r`n")
-                    }
+                    if ($result.ModuleWarning) { Write-AsyncLog WARN "$($result.ModuleWarning); jobs use snap-in $($script:ExchangeSnapin)" }
                     # The module was exported in the Connect job's runspace; register it
                     # before completeConnect starts the first background jobs
                     $oldModule = Get-AsyncExchangeModule
@@ -2605,9 +2597,7 @@ function Show-ExchangeRetryGUI {
     # --- Leftovers of instances that crashed or closed during Connect (V3) -----
     try {
         $stale = Remove-StaleExchangeRemoteModules
-        foreach ($f in @($stale.Failed)) {
-            $script:JobConsole.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] WARN   $f`r`n")
-        }
+        foreach ($f in @($stale.Failed)) { Write-AsyncLog WARN "$f" }
     } catch {}
 
     # --- Auto-connect when running inside EMS --------------------------------

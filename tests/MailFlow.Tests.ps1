@@ -309,7 +309,6 @@ Describe 'Operator log entries carry the values from -State (N3)' {
     BeforeAll {
         . (Join-Path $script:RepoRoot 'lib/AsyncRunner.ps1')
         $script:AppDataPath = Join-Path ([System.IO.Path]::GetTempPath()) "ER-oplog-$([guid]::NewGuid().ToString('N'))"
-        $script:JobConsole = $null
     }
     AfterAll {
         Remove-Item -LiteralPath $script:AppDataPath -Recurse -Force -ErrorAction SilentlyContinue
