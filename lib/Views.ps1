@@ -1183,13 +1183,14 @@ function Format-DnsHealthSection {
     $none = {
         param($part, $text)
         $reason = @($Result.Unread | Where-Object { $_.Part -eq $part } | ForEach-Object { $_.Reason } | Select-Object -Unique)
-        [void]$sb.AppendLine($(if ($reason) { "  NOT READ: $($reason -join '; ')" } else { "  $text" }))
+        if ($reason) { [void]$sb.AppendLine("  NOT READ: $($reason -join '; ')") } elseif ($text) { [void]$sb.AppendLine("  $text") }
     }
 
     [void]$sb.AppendLine('--- MX RECORDS ---')
     if ($Result.MX -and ($Result.MX | Measure-Object).Count -gt 0) {
         foreach ($mx in $Result.MX) {
-            [void]$sb.AppendLine("  Priority: $($mx.Priority)  Server: $($mx.MailServer)  IP: $($mx.IP)")
+            $ip = if (@($Result.Unread | Where-Object { $_.Part -eq "address of $($mx.MailServer)" }).Count -gt 0) { 'not read' } else { $mx.IP }
+            [void]$sb.AppendLine("  Priority: $($mx.Priority)  Server: $($mx.MailServer)  IP: $ip")
         }
     } else { & $none 'MX' 'No MX records found' }
     [void]$sb.AppendLine('')
@@ -1231,6 +1232,7 @@ function Format-DnsHealthSection {
         if ($ad.SRV) {
             [void]$sb.AppendLine("  SRV _autodiscover._tcp -> $($ad.SRV.Target):$($ad.SRV.Port) (priority $($ad.SRV.Priority))")
         }
+        & $none 'Autodiscover'
     } else { & $none 'Autodiscover' 'No Autodiscover records (A/CNAME/SRV)' }
 
     return $sb.ToString()

@@ -320,11 +320,52 @@ Describe 'Functions behind the Diagnostics tab' {
             "$($data.Internal.Issues)" | Should -Match "$Part not read"
             "$($data.Internal.Issues)" | Should -Not -Match "No $Part"
             $view.Text | Should -Match 'NOT READ: .*SERVER_FAILURE'
-        }
+        } else { $view.Text | Should -Match 'Server: mx\.x\.test  IP: not read' }
         # The old window reads and says what it always did
         $old = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = '$Silent'; $script:PartDns"
         $old.Internal.Health | Should -Not -Be 'Incomplete'
         (Get-DnsHealthView -Domain 'x.test' -Data $old).Text | Should -Not -Match 'not read'
+    }
+
+    It 'DNS: Autodiscover read by half shows what was found and what was not read' {
+        $half = $script:PartDns -replace 'if \(\$Name -like', 'if ($Name -like "autodiscover.*") { return [PSCustomObject]@{ QueryType = "A"; IPAddress = "192.0.2.5" } }; if ($Name -like'
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = '_autodiscover.*'; $half"
+        (Get-DnsPageView -Domain 'x.test' -Data $data).Text | Should -Match 'autodiscover\.x\.test A: 192\.0\.2\.5\r?\n  NOT READ: _autodiscover\._tcp\.x\.test.*SERVER_FAILURE'
+        $old = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = '_autodiscover.*'; $half"
+        (Get-DnsHealthView -Domain 'x.test' -Data $old).Text | Should -Match 'A: 192\.0\.2\.5\r?\n$'
+    }
+
+    It 'DNS: a part only the external resolver does not answer about is named in the head' {
+        $fake = $script:PartDns -replace 'if \(\$Name -like', 'if ($Server -and $Name -like'
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) "`$global:Silent = '_dmarc.*'; $fake"
+        $view = Get-DnsPageView -Domain 'x.test' -Data $data
+        "$($view.State.Level) $($view.State.Text)" | Should -Match '^Error INCOMPLETE, not read: external DMARC: .*SERVER_FAILURE$'
+        "$($data.Internal.Health) $($data.External.Health)" | Should -Be 'Warning Incomplete'
+    }
+
+    It 'DNS: an MX query that fails after the first one was answered is not a domain without MX' {
+        $fake = $script:PartDns -replace 'if \(\$Type -eq "MX"\) \{', '$global:Mx += [int]($Type -eq "MX"); if ($Type -eq "MX" -and $global:Mx -gt 1) { Refuse "DNS_ERROR_RCODE_SERVER_FAILURE" 9002 }; if ($Type -eq "MX") {'
+        $view = Get-DnsPageView -Domain 'x.test' -Data (Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Mx = 0; `$global:Silent = 'none'; $fake")
+        $view.State.Text | Should -Match '^INCOMPLETE, not read: internal MX: .*SERVER_FAILURE$'
+        $view.Text | Should -Not -Match 'No MX records'
+    }
+
+    It 'DNS: a silent DKIM selector is nothing to tell when another one has the record' {
+        $fake = $script:PartDns -replace 'Refuse "DNS_INFO_NO_RECORDS" 9501', 'if ($Name -like "google._domainkey.*") { return [PSCustomObject]@{ QueryType = "TXT"; Strings = @("v=DKIM1; k=rsa; p=abc") } }; Refuse "DNS_INFO_NO_RECORDS" 9501'
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'selector1.*'; $fake"
+        "$($data.Internal.DKIM.Selector) $($data.Internal.Health) $((Get-DnsPageView -Domain 'x.test' -Data $data).State.Text)" | Should -Be 'google Warning '
+    }
+
+    It 'DNS: a DMARC record with a percentage that is no number was read; the old window says what it did' {
+        $fake = $script:PartDns -replace 'v=DMARC1; p=reject', 'v=DMARC1; p=reject; pct=50%'
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'none'; $fake"
+        $view = Get-DnsPageView -Domain 'x.test' -Data $data
+        "$($view.State.Text)|$($data.Internal.Health)|$($data.Internal.DMARC.Policy)" | Should -Be '|Warning|reject'
+        $view.Text | Should -Match 'Percentage: 50% \(not a number\)'
+        $old = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = 'none'; $fake"
+        (Get-DnsHealthView -Domain 'x.test' -Data $old).Text | Should -Match 'No DMARC record'
+        $good = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'none'; $($fake -replace '50%', '50')"
+        $good.Internal.DMARC.Percentage | Should -Be 50
     }
 
     It 'DNS: a silent internal resolver is an error, the external view stays' {

@@ -273,6 +273,29 @@ Describe 'Handlers of the Reports tab' {
             $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
         }
 
+        It 'the same <Line> that cannot start again leaves the one that runs, and its answer is shown' -TestCases @(@{ Line = 'Full' }, @{ Line = 'By Sender' }) {
+            & $script:Connected
+            & $script:Choose $Line; & $script:Click 'BtnRun'
+            $script:StartFails = 'boom'
+            & $script:Click 'BtnRun'
+            "$(& $script:Head) $($script:Tab.LblBusy.Visibility)" | Should -Match '(FAILED|UNAVAILABLE) at HH:mm:ss: boom Visible$'
+            if ($Line -eq 'Full') { & $script:Bring 'Report' (& $script:NewReport) } else { & $script:Bring 'Statistics' $script:Real }
+            & $script:Head | Should -Match 'as of HH:mm:ss\|\|$'
+            $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
+        }
+
+        It 'the server of the session is where the jobs run: cmdlets in the window <Ems>, snap-in "<Snapin>"' -TestCases @(
+            @{ Ems = $false; Snapin = 'Snap'; Reads = 'HERE' }, @{ Ems = $true; Snapin = $null; Reads = 'EX1' }
+        ) {
+            & $script:Connected
+            & $script:Choose 'Pipeline'
+            $here = $env:COMPUTERNAME
+            $script:IsEMS = $Ems; $script:ExchangeSnapin = $Snapin; $env:COMPUTERNAME = 'HERE'
+            try { & $script:Click 'BtnRun' } finally { $script:IsEMS = $false; $script:ExchangeSnapin = $null; $env:COMPUTERNAME = $here }
+            & $script:Bring 'Report' (& $script:NewReport)
+            & $script:Head | Should -Be "Report: Pipeline|only the server of the session ($Reads), not the scope, as of HH:mm:ss||"
+        }
+
         It 'a saved report keeps letters outside ASCII' {
             $text = "$([char]0x041E)$([char]0x0442)$([char]0x0447)$([char]0x0435)$([char]0x0442)"
             & $script:Connected
@@ -390,6 +413,21 @@ Describe 'Functions behind the Reports tab' {
         $r.Failures.Count | Should -Be 0
         $r.Text | Should -Match 'none: this server has no agent log'
         Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1') $fake | Should -Match 'ERROR getting agent logs: The location does not exist'
+    }
+
+    It 'an agent log that is refused or not reached (<Category>) stays a missing part' -TestCases @(
+        @{ Category = 'Cmdlet-UnauthorizedAccessException' }, @{ Category = 'Cmdlet-RpcException' }
+    ) {
+        $id = "[Server=EX1,RequestId=1,TimeStamp=1] [FailureCategory=$Category] C66732D4,Microsoft.Exchange.Management.AgentLog.GetAgentLog"
+        $fake = "function Get-TransportAgent {}; function Get-AgentLog { throw (New-Object System.Management.Automation.ErrorRecord ([Exception]'denied'), '$id', 'NotSpecified', `$null) }"
+        $r = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1' -WithFailures) $fake
+        @($r.Failures) | Should -Be 'AGENT LOG: ERROR getting agent logs: denied'
+        $r.Text | Should -Not -Match 'no agent log'
+    }
+
+    It 'back pressure without an answer (<Answer>) is a part not read' -TestCases @(@{ Answer = '$null' }, @{ Answer = '""' }) {
+        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1' -WithFailures) "function Get-TransportService {}; function Get-ExchangeDiagnosticInfo { $Answer }"
+        @($r.Failures) | Should -Be 'BACK PRESSURE / RESOURCE THROTTLING: EX1: no diagnostics came back'
     }
 
     It 'back pressure comes over a remote session as an object; its text is in the report' {

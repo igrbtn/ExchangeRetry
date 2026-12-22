@@ -192,6 +192,8 @@ function Get-DnsDkimRecord {
         @('default', 'selector1', 'selector2', 'google', 'k1')
     }
 
+    # Selectors without an answer; of no interest once another one has the record
+    $silent = New-Object System.Collections.ArrayList
     foreach ($sel in $selectors) {
         $dkimName = "$sel._domainkey.$Domain"
         try {
@@ -217,11 +219,12 @@ function Get-DnsDkimRecord {
             }
         }
         catch {
-            Add-DnsUnread -Unread $Unread -Part 'DKIM' -ErrorRecord $_
+            Add-DnsUnread -Unread $silent -Part 'DKIM' -ErrorRecord $_
             Write-Verbose "No DKIM record at '$dkimName': $_"
         }
     }
 
+    if ($null -ne $Unread) { foreach ($s in $silent) { [void]$Unread.Add($s) } }
     Write-Warning "No DKIM record found for '$Domain' (tried selectors: $($selectors -join ', '))."
     return [PSCustomObject]@{
         Domain   = $Domain
@@ -282,7 +285,9 @@ function Get-DnsDmarcRecord {
 
         $policy          = if ($raw -match '\bp=([^;]+)')    { $Matches[1].Trim() } else { $null }
         $subPolicy       = if ($raw -match '\bsp=([^;]+)')   { $Matches[1].Trim() } else { $null }
-        $pct             = if ($raw -match '\bpct=([^;]+)')  { [int]$Matches[1].Trim() } else { $null }
+        $pct             = if ($raw -match '\bpct=([^;]+)')  { $Matches[1].Trim() } else { $null }
+        # A malformed record was read all the same. Without the list the cast fails and there is no record, as ever
+        if ($null -ne $pct) { $pct = if ($null -eq $Unread -or $null -ne ($pct -as [int])) { [int]$pct } else { "$pct (not a number)" } }
         $rua             = if ($raw -match '\brua=([^;]+)')  { $Matches[1].Trim() } else { $null }
         $ruf             = if ($raw -match '\bruf=([^;]+)')  { $Matches[1].Trim() } else { $null }
         $adkim           = if ($raw -match '\badkim=([^;]+)') { $Matches[1].Trim() } else { $null }

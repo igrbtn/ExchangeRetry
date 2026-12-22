@@ -134,9 +134,10 @@ function Save-ShownReport {
 function Set-Statistics {
     # All five tables: what the job brought, or no rows
     [CmdletBinding()]
-    param([hashtable]$Result, [hashtable]$Tables = @{})
+    param([hashtable]$Result, [hashtable]$Tables = @{}, [switch]$NotStarted)
     $r = $script:App.Reports
-    $r.Loading = $false
+    # A load that could not start leaves the one that runs
+    if (-not $NotStarted) { $r.Loading = $false }
     $r.Statistics = $Result
     foreach ($name in $r.Grids.Keys) { Set-GridTable -Grid $r.Grids[$name] -Table $Tables[$name] }
     Show-ReportPage
@@ -171,13 +172,13 @@ function Update-Statistics {
         }
         $script:App.Reports.Loading = $true
         Show-ReportPage
-    } catch { Show-StatisticsFailure -Asked $asked -Reason "$_" }
+    } catch { Show-StatisticsFailure -Asked $asked -Reason "$_" -NotStarted }
 }
 
 function Show-StatisticsFailure {
     [CmdletBinding()]
-    param([string]$Asked, [string]$Reason)
-    Set-Statistics -Result @{ Info = $Asked; State = Get-ReadFailureView -Label 'STATISTICS UNAVAILABLE' -Reason $Reason }
+    param([string]$Asked, [string]$Reason, [switch]$NotStarted)
+    Set-Statistics -NotStarted:$NotStarted -Result @{ Info = $Asked; State = Get-ReadFailureView -Label 'STATISTICS UNAVAILABLE' -Reason $Reason }
     Set-ShellStatus "Statistics error: $Reason"
 }
 
@@ -186,10 +187,10 @@ function Show-StatisticsFailure {
 function Set-Report {
     # The answer for one type
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Type, [Parameter(Mandatory)][hashtable]$Result)
+    param([Parameter(Mandatory)][string]$Type, [Parameter(Mandatory)][hashtable]$Result, [switch]$NotStarted)
     $r = $script:App.Reports
-    # A report that could not start leaves the one that runs
-    if ($r.Running -eq $Type) { $r.Running = '' }
+    # A report that could not start leaves the one that runs, of its own type too
+    if (-not $NotStarted -and $r.Running -eq $Type) { $r.Running = '' }
     $r.Results[$Type] = $Result
     Show-ReportPage
 }
@@ -201,8 +202,8 @@ function Update-Report {
     $asked = ''
     try {
         $scope = Get-ShellScope
-        # In the Exchange Management Shell the cmdlets run on this computer
-        $session = if ($script:IsEMS) { $env:COMPUTERNAME } else { $script:AppState.Server }
+        # The jobs load a registered snap-in, and then the cmdlets run on this computer
+        $session = if ($script:ExchangeSnapin) { $env:COMPUTERNAME } else { $script:AppState.Server }
         $asked = Format-ReportScope -ReportType $Type -Scope $scope -SessionServer $session
         $null = Start-Request -Request (New-ReportRequest -ReportType $Type @scope -WithFailures) -State @{ Type = $Type; Asked = $asked } -OnComplete {
             param($result, $state)
@@ -220,12 +221,12 @@ function Update-Report {
         }
         $script:App.Reports.Running = $Type
         Show-ReportPage
-    } catch { Show-ReportFailure -Type $Type -Asked $asked -Reason "$_" }
+    } catch { Show-ReportFailure -Type $Type -Asked $asked -Reason "$_" -NotStarted }
 }
 
 function Show-ReportFailure {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Type, [string]$Asked, [string]$Reason)
-    Set-Report -Type $Type -Result @{ Text = ''; Info = $Asked; State = Get-ReadFailureView -Label 'REPORT FAILED' -Reason $Reason }
+    param([Parameter(Mandatory)][string]$Type, [string]$Asked, [string]$Reason, [switch]$NotStarted)
+    Set-Report -Type $Type -NotStarted:$NotStarted -Result @{ Text = ''; Info = $Asked; State = Get-ReadFailureView -Label 'REPORT FAILED' -Reason $Reason }
     Set-ShellStatus "Report error: $Reason"
 }
