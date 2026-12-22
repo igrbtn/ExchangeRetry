@@ -1216,9 +1216,9 @@ function Get-TrackingEndView {
     )
 
     if ($UserSet) {
-        [PSCustomObject]@{ Fixed = $true; Text = "End fixed ('Now' resets)" }
+        [PSCustomObject]@{ Fixed = $true; Text = 'End is fixed' }
     } else {
-        [PSCustomObject]@{ Fixed = $false; Text = 'End follows the current time' }
+        [PSCustomObject]@{ Fixed = $false; Text = 'End follows clock' }
     }
 }
 

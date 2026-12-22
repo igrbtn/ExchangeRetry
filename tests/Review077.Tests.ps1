@@ -267,14 +267,13 @@ Describe 'W5: Message Tracking End indicator' {
     It 'says End follows the clock until the user picks one' {
         $v = Get-TrackingEndView -UserSet $false -End (Get-Date '2026-12-21 09:19')
         $v.Fixed | Should -BeFalse
-        $v.Text | Should -Be 'End follows the current time'
+        $v.Text | Should -Be 'End follows clock'
     }
 
-    It 'says End is fixed and how to follow the clock again' {
+    It 'says End is fixed, short enough for a 1100 px window (R11)' {
         $v = Get-TrackingEndView -UserSet $true -End (Get-Date '2026-12-21 09:19')
         $v.Fixed | Should -BeTrue
-        $v.Text | Should -Match '^End fixed'
-        $v.Text | Should -Match "'Now'"
+        $v.Text | Should -Be 'End is fixed'
     }
 }
 
