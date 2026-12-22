@@ -11,6 +11,7 @@
   <SolidColorBrush x:Key="BrushTextBusy" Color="#8A6100"/>
   <SolidColorBrush x:Key="BrushTextOk" Color="#1B7F2A"/>
   <SolidColorBrush x:Key="BrushTextWarning" Color="#A65300"/>
+  <SolidColorBrush x:Key="BrushTextNotice" Color="#6A3FA8"/>
   <SolidColorBrush x:Key="BrushTextError" Color="#C00000"/>
   <!-- Background of the alert header -->
   <SolidColorBrush x:Key="BrushBackOk" Color="#E4F3E6"/>
@@ -18,6 +19,8 @@
   <SolidColorBrush x:Key="BrushBackError" Color="#FBDEDE"/>
   <!-- Background of a table row or cell -->
   <SolidColorBrush x:Key="BrushSelected" Color="#BBD9FA"/>
+  <SolidColorBrush x:Key="BrushSameMessage" Color="#FFF8C9"/>
+  <SolidColorBrush x:Key="BrushBackNotice" Color="#EDE4FA"/>
 
   <Style x:Key="ShellWindow" TargetType="Window">
     <Setter Property="FontFamily" Value="Segoe UI"/>
@@ -176,6 +179,14 @@
     <Setter Property="MinHeight" Value="32"/>
     <Setter Property="Padding" Value="12,2"/>
     <Setter Property="Margin" Value="8,2,0,2"/>
+  </Style>
+  <!-- Opens a Popup that a click elsewhere closes. While it is open the button takes no
+       click: that click would close it and at once open it again -->
+  <Style x:Key="BtnPopup" TargetType="ToggleButton" BasedOn="{StaticResource BtnToggle}">
+    <Setter Property="Margin" Value="0,3,8,3"/>
+    <Style.Triggers>
+      <Trigger Property="IsChecked" Value="True"><Setter Property="IsHitTestVisible" Value="False"/></Trigger>
+    </Style.Triggers>
   </Style>
   <Style x:Key="Field" TargetType="ComboBox">
     <Setter Property="Height" Value="32"/>

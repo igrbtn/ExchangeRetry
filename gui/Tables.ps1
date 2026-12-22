@@ -111,6 +111,12 @@ function Move-ShellPage {
     $Wheel.Handled = $true
 }
 
+function Clear-MouseCapture {
+    [CmdletBinding()]
+    param()
+    [void][System.Windows.Input.Mouse]::Capture($null)
+}
+
 function Add-CellTip {
     # Before the style is used for the first time: then it is sealed. The styles based on
     # it take the handler with them.

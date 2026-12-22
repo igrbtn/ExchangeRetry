@@ -46,24 +46,30 @@ function Confirm-Action {
 function Get-SavePath {
     # File the operator chose, or nothing
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$DefaultName)
+    param([Parameter(Mandatory)][string]$DefaultName, [switch]$CsvOnly)
     $dialog = New-Object Microsoft.Win32.SaveFileDialog
-    $dialog.Filter = 'CSV Files (*.csv)|*.csv|JSON Files (*.json)|*.json'
+    $dialog.Filter = if ($CsvOnly) { 'CSV Files (*.csv)|*.csv' } else { 'CSV Files (*.csv)|*.csv|JSON Files (*.json)|*.json' }
     $dialog.FileName = "$DefaultName-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     if ($dialog.ShowDialog($script:App.Window)) { $dialog.FileName }
 }
 
 function Export-ShownData {
+    <#
+    .SYNOPSIS
+        Ask for a file and write the data.
+    .PARAMETER Columns
+        Only these, in this order, as CSV.
+    #>
     [CmdletBinding()]
-    param([array]$Data = @(), [Parameter(Mandatory)][string]$DefaultName)
+    param([array]$Data = @(), [Parameter(Mandatory)][string]$DefaultName, [string[]]$Columns = @())
     if ($Data.Count -eq 0) {
         Show-Message -Text 'No data to export.' -Title 'Export'
         return
     }
     try {
-        $path = Get-SavePath -DefaultName $DefaultName
+        $path = Get-SavePath -DefaultName $DefaultName -CsvOnly:($Columns.Count -gt 0)
         if (-not $path) { return }
-        Export-ResultsToFile -Data $Data -FilePath $path -Format $(if ($path -match '\.json$') { 'JSON' } else { 'CSV' })
+        $null = Export-ResultsToFile -Data $Data -FilePath $path -Format $(if ($path -match '\.json$' -and $Columns.Count -eq 0) { 'JSON' } else { 'CSV' }) -Columns $Columns
         Set-ShellStatus "Exported to $path"
     } catch { Set-ShellStatus "Export error: $_" }
 }

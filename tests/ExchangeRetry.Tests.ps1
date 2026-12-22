@@ -21,6 +21,11 @@ BeforeAll {
         'gui/XamlLoader.ps1'
         'gui/Dialogs.ps1'
         'gui/Shell.ps1'
+        'gui/Tables.ps1'
+        'gui/ResultWindow.ps1'
+        'gui/tabs/Dashboard.ps1'
+        'gui/tabs/Queues.ps1'
+        'gui/tabs/Tracking.ps1'
     )
 }
 

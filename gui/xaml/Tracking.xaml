@@ -1,0 +1,198 @@
+<!-- Message Tracking tab. The columns have the names of the events, so that the file
+     of Export CSV and the table say the same. The table stands in no scrolling page:
+     with 20000 rows only the visible ones are drawn. -->
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+
+    <!-- Columns take no DynamicResource, so their styles are here (see Queues.xaml) -->
+    <Style x:Key="CellText" TargetType="TextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      <Setter Property="ToolTipService.ShowDuration" Value="60000"/>
+    </Style>
+    <Style x:Key="CellNumber" TargetType="TextBlock">
+      <Setter Property="TextAlignment" Value="Right"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+    <Style x:Key="CellError" TargetType="TextBlock" BasedOn="{StaticResource CellText}">
+      <Setter Property="ToolTip" Value="{Binding FullError}"/>
+    </Style>
+    <Style x:Key="LevelCell" TargetType="DataGridCell">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="DataGridCell">
+            <Border Background="{TemplateBinding Background}" Padding="6,0">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding RowLevel}" Value="Error">
+          <Setter Property="Background" Value="{DynamicResource BrushBackError}"/>
+          <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding RowLevel}" Value="Warning">
+          <Setter Property="Background" Value="{DynamicResource BrushBackWarning}"/>
+          <Setter Property="Foreground" Value="{DynamicResource BrushTextWarning}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding RowLevel}" Value="Notice">
+          <Setter Property="Background" Value="{DynamicResource BrushBackNotice}"/>
+          <Setter Property="Foreground" Value="{DynamicResource BrushTextNotice}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding RowLevel}" Value="Ok">
+          <Setter Property="Background" Value="{DynamicResource BrushBackOk}"/>
+          <Setter Property="Foreground" Value="{DynamicResource BrushTextOk}"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <!-- The other events of the message of the selected row -->
+    <Style x:Key="EventRow" TargetType="DataGridRow">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding SameMessage}" Value="True">
+          <Setter Property="Background" Value="{DynamicResource BrushSameMessage}"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="ColumnTick" TargetType="ListBoxItem">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <CheckBox Content="{TemplateBinding Content}" Margin="6,3" Focusable="False" VerticalContentAlignment="Center"
+                      IsChecked="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}}"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="CalendarIcon" TargetType="Path">
+      <Setter Property="Data" Value="M1,3 H15 V15 H1 Z M1,6.5 H15 M4.5,1 V4.5 M11.5,1 V4.5"/>
+      <Setter Property="Stroke" Value="{DynamicResource BrushMuted}"/>
+      <Setter Property="StrokeThickness" Value="1.4"/>
+    </Style>
+  </UserControl.Resources>
+
+  <DockPanel Margin="8,4,8,4">
+    <Border DockPanel.Dock="Top" Style="{DynamicResource PanelHead}" Margin="0,0,0,8">
+      <StackPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="1.5*"/>
+            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="Message-ID:" Style="{DynamicResource LabelText}"/>
+          <TextBox x:Name="TxtMessageId" Grid.Column="1" Style="{DynamicResource TextField}" Margin="0,3,16,3" AutomationProperties.Name="Message-ID"/>
+          <TextBlock Grid.Column="2" Text="Sender:" Style="{DynamicResource LabelText}"/>
+          <TextBox x:Name="TxtSender" Grid.Column="3" Style="{DynamicResource TextField}" Margin="0,3,16,3" AutomationProperties.Name="Sender"/>
+          <TextBlock Grid.Column="4" Text="Recipient:" Style="{DynamicResource LabelText}"/>
+          <TextBox x:Name="TxtRecipient" Grid.Column="5" Style="{DynamicResource TextField}" Margin="0,3,16,3" AutomationProperties.Name="Recipient"/>
+          <TextBlock Grid.Column="6" Text="Subject:" Style="{DynamicResource LabelText}"/>
+          <TextBox x:Name="TxtSubject" Grid.Column="7" Style="{DynamicResource TextField}" Margin="0,3,0,3" AutomationProperties.Name="Subject"/>
+        </Grid>
+        <WrapPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,8,0">
+            <TextBlock Text="Start:" Style="{DynamicResource LabelText}"/>
+            <TextBox x:Name="TxtStart" Width="150" Style="{DynamicResource TextField}" Margin="0,3,0,3" ToolTip="yyyy-MM-dd HH:mm" AutomationProperties.Name="Start"/>
+            <ToggleButton IsChecked="{Binding IsOpen, ElementName=PopStart}" Style="{DynamicResource BtnPopup}" Margin="-1,3,8,3" ToolTip="Choose a day" AutomationProperties.Name="Choose the start day">
+              <Path Style="{StaticResource CalendarIcon}"/>
+            </ToggleButton>
+            <Popup x:Name="PopStart" StaysOpen="False" Placement="Bottom" PlacementTarget="{Binding ElementName=TxtStart}">
+              <Calendar x:Name="CalStart"/>
+            </Popup>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,16,0">
+            <TextBlock Text="End:" Style="{DynamicResource LabelText}"/>
+            <TextBox x:Name="TxtEnd" Width="150" Style="{DynamicResource TextField}" Margin="0,3,0,3" ToolTip="yyyy-MM-dd HH:mm" AutomationProperties.Name="End"/>
+            <ToggleButton IsChecked="{Binding IsOpen, ElementName=PopEnd}" Style="{DynamicResource BtnPopup}" Margin="-1,3,8,3" ToolTip="Choose a day" AutomationProperties.Name="Choose the end day">
+              <Path Style="{StaticResource CalendarIcon}"/>
+            </ToggleButton>
+            <Popup x:Name="PopEnd" StaysOpen="False" Placement="Bottom" PlacementTarget="{Binding ElementName=TxtEnd}">
+              <Calendar x:Name="CalEnd"/>
+            </Popup>
+            <Button x:Name="BtnNow" Content="Now" IsEnabled="False" Style="{DynamicResource Btn}" Margin="0,3,0,3" ToolTip="End follows the clock again"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,8,0">
+            <TextBlock Text="EventId:" Style="{DynamicResource LabelText}"/>
+            <ComboBox x:Name="CmbEvent" Width="170" Style="{DynamicResource Field}" AutomationProperties.Name="EventId"/>
+            <Button x:Name="BtnSearch" Content="Search" Style="{DynamicResource BtnPrimary}"/>
+          </StackPanel>
+          <!-- Last: its text changes its length and must not move the button -->
+          <TextBlock x:Name="LblPeriod" Style="{DynamicResource StateText}"/>
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+
+    <Border Style="{DynamicResource Panel}">
+      <DockPanel>
+        <StackPanel x:Name="HeadResults" DockPanel.Dock="Top">
+          <Border Style="{DynamicResource PanelBar}">
+            <DockPanel>
+              <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+              <Button x:Name="BtnPath" Content="Show Message Path" IsEnabled="False" Style="{DynamicResource Btn}"/>
+              <Button x:Name="BtnTrace" Content="Cross-Server Trace" IsEnabled="False" Style="{DynamicResource Btn}"/>
+              <ToggleButton x:Name="BtnColumns" Content="Columns..." IsChecked="{Binding IsOpen, ElementName=PopColumns}" Style="{DynamicResource BtnPopup}"/>
+              <Popup x:Name="PopColumns" StaysOpen="False" Placement="Bottom" PlacementTarget="{Binding ElementName=BtnColumns}">
+                <Border Background="White" Padding="8" Style="{DynamicResource Panel}">
+                  <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                      <Button x:Name="BtnColumnsDefault" Content="Default" Style="{DynamicResource Btn}"/>
+                      <Button x:Name="BtnColumnsAll" Content="All" Style="{DynamicResource Btn}"/>
+                      <Button x:Name="BtnColumnsNone" Content="None" Style="{DynamicResource Btn}" Margin="0,3,0,3"/>
+                    </StackPanel>
+                    <ListBox x:Name="LstColumns" SelectionMode="Multiple" MaxHeight="420" BorderThickness="0"
+                             ItemContainerStyle="{StaticResource ColumnTick}" AutomationProperties.Name="Columns"/>
+                  </StackPanel>
+                </Border>
+              </Popup>
+              <Button x:Name="BtnExport" Content="Export..." Style="{DynamicResource Btn}"/>
+              <Button x:Name="BtnCsv" Content="Export CSV" Style="{DynamicResource Btn}" ToolTip="The shown columns only"/>
+              <TextBlock x:Name="LblPicked" DockPanel.Dock="Right" Style="{DynamicResource LabelText}" Margin="12,0,0,0"/>
+              <TextBlock x:Name="LblBusy" DockPanel.Dock="Right" Text="Searching..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
+              <TextBlock Text="{Binding Info}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
+            </DockPanel>
+          </Border>
+          <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
+                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
+        </StackPanel>
+        <DataGrid x:Name="GridTracking" BorderThickness="0,1,0,0" RowStyle="{StaticResource EventRow}"
+                  Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Events">
+          <DataGrid.ContextMenu>
+            <ContextMenu Style="{DynamicResource Menu}">
+              <MenuItem x:Name="MnuPath" Header="Show Message Path" IsEnabled="False"/>
+              <Separator/>
+              <MenuItem x:Name="MnuCopyId" Header="Copy MessageId" IsEnabled="False"/>
+              <MenuItem x:Name="MnuCopySender" Header="Copy Sender" IsEnabled="False"/>
+              <Separator/>
+              <MenuItem x:Name="MnuExport" Header="Export Selected" IsEnabled="False"/>
+            </ContextMenu>
+          </DataGrid.ContextMenu>
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="100" MinWidth="70" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="120" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="RecipientStatus" Binding="{Binding RecipientStatus}" Width="1.2*" MinWidth="220" ElementStyle="{StaticResource CellError}"/>
+            <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="130" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="MessageId" Binding="{Binding MessageId}" Width="320" MinWidth="120" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="ConnectorId" Binding="{Binding ConnectorId}" Width="220" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="ClientIp" Binding="{Binding ClientIp}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="ClientHostname" Binding="{Binding ClientHostname}" Width="150" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="ServerIp" Binding="{Binding ServerIp}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="InternalMessageId" Binding="{Binding InternalMessageId}" Width="150" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
+            <DataGridTextColumn Header="ReturnPath" Binding="{Binding ReturnPath}" Width="200" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Directionality" Binding="{Binding Directionality}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="TotalBytes" Binding="{Binding TotalBytes}" Width="100" MinWidth="70" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
+            <DataGridTextColumn Header="RecipientCount" Binding="{Binding RecipientCount}" Width="120" MinWidth="70" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
+            <DataGridTextColumn Header="RelatedRecipientAddress" Binding="{Binding RelatedRecipientAddress}" Width="200" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+    </Border>
+  </DockPanel>
+</UserControl>
