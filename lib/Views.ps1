@@ -34,7 +34,7 @@ function Get-RowLevel {
         'Message' { if ($text -match 'Retry|Suspended') { 'Error' } else { '' } }
         'Event' {
             # Whole names: HAREDIRECTFAIL only says that there is no second server for shadow copies
-            switch ($text) { 'FAIL' { 'Error' } 'POISONMESSAGE' { 'Error' } 'DEFER' { 'Warning' } 'DSN' { 'Notice' } 'DELIVER' { 'Ok' } default { '' } }
+            switch ($text) { { $_ -in 'FAIL', 'SUBMITFAIL', 'RESUBMITFAIL', 'DELIVERFAIL', 'POISONMESSAGE' } { 'Error' } { $_ -in 'DEFER', 'SUBMITDEFER', 'RESUBMITDEFER' } { 'Warning' } 'DSN' { 'Notice' } 'DELIVER' { 'Ok' } default { '' } }
         }
         'Certificate' {
             switch ($text) { 'Expired' { 'Error' } 'Expiring' { 'Warning' } 'Valid' { 'Ok' } default { '' } }
@@ -534,8 +534,15 @@ function Get-TrackingResultView {
     if (@($Read.Errors).Count -gt 0) { $text += " | INCOMPLETE, servers not read: $(@($Read.Errors) -join '; ')"; $level = 'Error' }
     $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
     if ($note) { $text += " | $note"; $level = 'Error' }
-    # Missing for a window that counts the rows elsewhere
-    [PSCustomObject]@{ Text = $text; Level = $level; Missing = ($text -split ' \| ', 2)[1] }
+    # Missing for a window that counts the rows elsewhere. The reasons go last: a line on
+    # the screen may end before them, but not before the limit and the names
+    $parts = @()
+    if ($note) { $parts += $note }
+    if (@($Read.Errors).Count -gt 0) {
+        $names = @(foreach ($reason in $Read.Errors) { ("$reason" -split ':', 2)[0] })
+        $parts += "INCOMPLETE, servers not read: $($names -join ', '). $(@($Read.Errors) -join '; ')"
+    }
+    [PSCustomObject]@{ Text = $text; Level = $level; Missing = $parts -join ' | ' }
 }
 
 function Get-TrackingEventName {
@@ -599,8 +606,8 @@ function ConvertTo-TrackingTable {
 function Format-TrackingSearch {
     <#
     .SYNOPSIS
-        Which search the rows on the screen answer: period, filters, time of the answer.
-        The fields may have been changed since.
+        Which search the rows on the screen answer: period, time of the answer, servers,
+        filters. The fields and the scope may have been changed since.
     .PARAMETER Search
         Parameters of the search (New-TrackingSearchParams).
     #>
@@ -608,6 +615,8 @@ function Format-TrackingSearch {
     param([Parameter(Mandatory)][hashtable]$Search, [datetime]$At = (Get-Date))
 
     $text = "$(Format-TrackingTime $Search.Start) - $(Format-TrackingTime $Search.End), as of $($At.ToString('HH:mm:ss'))"
+    $servers = @($Search.Server | Where-Object { $_ })
+    if ($servers.Count -gt 3) { $text += " | $($servers.Count) servers" } elseif ($servers.Count -gt 0) { $text += " | $($servers -join ', ')" }
     $filters = @(foreach ($name in 'MessageId', 'Sender', 'Recipient', 'Subject', 'EventId') { if ($Search[$name]) { "${name}: $($Search[$name])" } })
     if ($filters.Count -gt 0) { $text += " | $($filters -join ', ')" }
     $text
@@ -625,8 +634,9 @@ function Format-MessagePath {
     [void]$sb.AppendLine("Message Path for: $MessageId")
     [void]$sb.AppendLine('=' * 70)
     $step = 1
-    foreach ($entry in @($Events | Where-Object { $_.MessageId -eq $MessageId } | Sort-Object Timestamp)) {
-        [void]$sb.AppendLine("Step $step`: [$($entry.EventId)] $($entry.Timestamp)")
+    foreach ($entry in Sort-ByTime @($Events | Where-Object { $_.MessageId -eq $MessageId })) {
+        $time = $entry.Timestamp -as [datetime]
+        [void]$sb.AppendLine("Step $step`: [$($entry.EventId)] $(if ($time) { $time.ToString('yyyy-MM-dd HH:mm:ss', [cultureinfo]::InvariantCulture) } else { $entry.Timestamp })")
         [void]$sb.AppendLine("  Server: $($entry.ServerHostname)  Source: $($entry.Source)")
         [void]$sb.AppendLine("  Sender: $($entry.Sender)  Recipients: $($entry.Recipients)")
         if ($entry.PSObject.Properties['ConnectorId'] -and $entry.ConnectorId) {
@@ -641,24 +651,26 @@ function Format-MessagePath {
 function Get-CrossTraceView {
     <#
     .SYNOPSIS
-        Result of Trace-CrossServerMessage: the events, and the servers that did
-        not answer by name with the reason.
+        Result of Trace-CrossServerMessage: the events, and by name the servers that
+        did not answer, with the reason, or have more events than were read.
     #>
     [CmdletBinding()]
     param([array]$Rows = @(), [string]$ScopeError)
 
-    $events = @($Rows | Where-Object { $_ -and $_.EventId -ne 'QUERY_ERROR' })
+    $events = @($Rows | Where-Object { $_ -and $_.EventId -notin 'QUERY_ERROR', 'QUERY_LIMIT' })
+    $limited = @($Rows | Where-Object { $_ -and $_.EventId -eq 'QUERY_LIMIT' })
     $failed = @($Rows | Where-Object { $_ -and $_.EventId -eq 'QUERY_ERROR' })
     $missing = @($failed | ForEach-Object { "$($_.ServerHostname)" })
     $reasons = @($failed | ForEach-Object { "$($_.ServerHostname): $($_.SourceContext)" })
     if ($ScopeError) { $missing += 'server list'; $reasons += "server list: $ScopeError" }
     $text = "$($events.Count) events"
+    if ($limited.Count -gt 0) { $text += " | LIMIT REACHED, there are more events: $(@($limited | ForEach-Object { "$($_.ServerHostname)" }) -join ', ')" }
     # All names first: the reasons may not fit into the line
     if ($missing.Count -gt 0) { $text += " | INCOMPLETE, not read: $($missing -join ', '). $($reasons -join '; ')" }
     [PSCustomObject]@{
         Events = $events
         Text   = $text
-        Level  = if ($missing.Count -gt 0) { 'Error' } else { '' }
+        Level  = if ($missing.Count + $limited.Count -gt 0) { 'Error' } else { '' }
     }
 }
 

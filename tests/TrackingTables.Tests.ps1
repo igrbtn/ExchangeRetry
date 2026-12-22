@@ -38,6 +38,16 @@ Describe 'Table of tracking events' {
         $next[1..7] | Should -Be $keys
     }
 
+    It 'events of one second that differ in <Column> have keys that differ in more than their number' -TestCases @(
+        'EventId', 'Source', 'ServerHostname', 'InternalMessageId', 'MessageId', 'ConnectorId', 'Recipients', 'RecipientStatus' | ForEach-Object { @{ Column = $_ } }
+    ) {
+        $a = & $script:NewEvent
+        $b = & $script:NewEvent
+        $b.$Column = '8'
+        # Alone, neither gets a number: equal keys here would swap when the order changes
+        (ConvertTo-TrackingTable @($a)).Rows[0].RowKey | Should -Not -Be (ConvertTo-TrackingTable @($b)).Rows[0].RowKey
+    }
+
     It 'takes events without a status, as a cross-server trace brings them' {
         $t = ConvertTo-TrackingTable @(& $script:NewEvent | Select-Object Timestamp, EventId, MessageId)
         $t.Columns.Contains('RecipientStatus') | Should -BeFalse
@@ -58,6 +68,22 @@ Describe 'Requests with a table' {
         $read = & $r.ScriptBlock @p
         "$(@($read.Events).Count) $($read.Table.Rows.Count) $($read.Errors) $($read.LimitedServers) $($read.ResultSize)" | Should -Be '2 2 EX2: down EX1 1000'
         Should -Invoke Get-MessageTrackingRead -ParameterFilter { $Sender -eq 's@x' } -Times 1 -Exactly
+    }
+
+    It 'RowIndex of the table is the place of the event in the answer' {
+        Mock Get-MessageTrackingRead { [PSCustomObject]@{ Events = @(foreach ($n in 3, 1, 2) { & $script:NewEvent -MessageId "<$n>" -Second $n }); Errors = @(); LimitedServers = @(); ResultSize = 1000 } }
+        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22' -WithTable
+        $p = $r.Parameters
+        $read = & $r.ScriptBlock @p
+        $read.Table.Rows.Count | Should -Be 3
+        foreach ($row in $read.Table.Rows) { $read.Events[$row.RowIndex].MessageId | Should -Be $row.MessageId }
+    }
+
+    It 'a search that fails fails the job' {
+        Mock Get-MessageTrackingRead { throw 'service stopped' }
+        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22' -WithTable
+        $p = $r.Parameters
+        { & $r.ScriptBlock @p } | Should -Throw '*service stopped*'
     }
 
     It 'a trace brings all rows, and a table without the servers that did not answer' {
@@ -111,7 +137,7 @@ Describe 'Period of a search' {
 
     It 'the search for one message starts well before it' {
         Get-MessageSearchStart -Time ([datetime]'2026-12-22T09:00:00') | Should -Be ([datetime]'2026-12-19T09:00:00')
-        foreach ($none in $null, '', [System.DBNull]::Value) { Get-MessageSearchStart -Time $none -Now '2026-12-31' | Should -Be ([datetime]'2026-12-01') }
+        foreach ($none in $null, '', [System.DBNull]::Value, [datetime]::MinValue) { Get-MessageSearchStart -Time $none -Now '2026-12-31' | Should -Be ([datetime]'2026-12-01') }
     }
 
     It 'the answer says which search it belongs to' {
@@ -121,9 +147,20 @@ Describe 'Period of a search' {
         Format-TrackingSearch -Search $s -At '2026-12-22T10:00:03' | Should -Be '2026-12-21 09:30 - 2026-12-22 10:00, as of 10:00:03'
     }
 
+    It 'it names the servers, or how many of them' {
+        $s = New-TrackingSearchParams -Start '2026-12-21T09:30:00' -End '2026-12-22T10:00:00' -Server 'EX1', 'EX2' -Sender 's@x'
+        Format-TrackingSearch -Search $s -At '2026-12-22T10:00:03' | Should -Be '2026-12-21 09:30 - 2026-12-22 10:00, as of 10:00:03 | EX1, EX2 | Sender: s@x'
+        $s = New-TrackingSearchParams -Start '2026-12-21T09:30:00' -End '2026-12-22T10:00:00' -Server 'EX1', 'EX2', 'EX3', 'EX4'
+        Format-TrackingSearch -Search $s -At '2026-12-22T10:00:03' | Should -BeLike '* | 4 servers'
+    }
+
+    It 'a typed time is a local one, as the clock is' {
+        (ConvertTo-TrackingTime '2026-12-22 09:05').Kind | Should -Be 'Local'
+    }
+
     It 'what is missing from a result is also there without the count' {
         $read = [PSCustomObject]@{ Events = @(1); Errors = @('EX2: a | b'); LimitedServers = @(); ResultSize = 1000 }
-        (Get-TrackingResultView -Read $read).Missing | Should -Be 'INCOMPLETE, servers not read: EX2: a | b'
+        (Get-TrackingResultView -Read $read).Missing | Should -Be 'INCOMPLETE, servers not read: EX2. EX2: a | b'
         $read.Errors = @()
         (Get-TrackingResultView -Read $read).Missing | Should -BeNullOrEmpty
     }
@@ -140,6 +177,22 @@ Describe 'Trace and export' {
         Get-TraceServer -Scope @{ Server = @() } | Should -Be 'EX9'
     }
 
+    It 'a trace keeps both recipients of one second, takes an event of two servers once, and says that a limit was reached' {
+        function script:Get-MessageTrackingLog {
+            [CmdletBinding()] param($MessageId, $Server, $ResultSize, $Start, $End)
+            foreach ($what in 'SEND r1@x', 'FAIL r1@x', 'FAIL r2@x', 'DELIVER r3@x') {
+                $id, $to = $what -split ' '
+                [PSCustomObject]@{ Timestamp = [datetime]'2026-12-22T09:00:00'; EventId = $id; Source = 'SMTP'; ServerHostname = 'EX1'; MessageId = $MessageId; Recipients = @($to); MessageSubject = 'x' }
+            }
+        }
+        $rows = @(Trace-CrossServerMessage -MessageId '<a>' -Servers 'EX1', 'EX2')
+        # The order of the server stays within one second
+        @($rows | ForEach-Object { "$($_.EventId) $($_.Recipients)" }) | Should -Be @('SEND r1@x', 'FAIL r1@x', 'FAIL r2@x', 'DELIVER r3@x')
+        (Get-CrossTraceView -Rows $rows).Level | Should -Be ''
+        $v = Get-CrossTraceView -Rows @(Trace-CrossServerMessage -MessageId '<a>' -Servers 'EX1', 'EX2' -ResultSize 4)
+        "$($v.Level)|$(@($v.Events).Count)|$($v.Text)" | Should -Be 'Error|4|4 events | LIMIT REACHED, there are more events: EX1, EX2'
+    }
+
     It 'only the chosen columns are exported, in their order' {
         $file = Join-Path $TestDrive 'columns.csv'
         $r = Export-ResultsToFile -Data @((& $script:NewEvent), (& $script:NewEvent 'FAIL')) -FilePath $file -Format CSV -Columns 'EventId', 'Sender'
@@ -149,6 +202,7 @@ Describe 'Trace and export' {
 
     It 'the list of events begins with all of them' {
         (Get-TrackingEventName)[0] | Should -Be 'All'
-        @(Get-TrackingEventName).Count | Should -Be 13
+        # The names of Exchange: a wrong one finds nothing and says nothing
+        (Get-TrackingEventName) -join ' ' | Should -Be 'All RECEIVE SEND DELIVER SUBMIT FAIL DSN DEFER EXPAND REDIRECT RESOLVE TRANSFER POISONMESSAGE'
     }
 }

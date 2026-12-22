@@ -29,6 +29,10 @@ Small reversible decisions made during development. Owner decisions are marked.
 - Message path and cross-server trace open in windows beside the main one that do not block it. A trace that failed opens the same window with the reason.
 - The key of an event in the table is made of nine columns, and events equal in all of them get a number: the log has events of one message with the same time and name.
 - The chosen columns are not saved, as in the old window. Tracking is not searched by auto-refresh, as in the old window.
+- After the review: the head names the servers that were asked, and what is missing begins with the reached limit and the server names, because the line may be cut. The message path repeats both: its window outlives the table.
+- Both windows: a cross-server trace that got as many events as it asked for says so, keeps events of one second that differ in recipient or connector (one of two failed recipients was dropped before) and leaves events of one second in the order of the server. The times of a message path are written `yyyy-MM-dd HH:mm:ss`.
+- Old window: Export CSV writes through the same function as Export, so the text of an error names the file and a missing folder is created.
+- A typed time is a local one, as the clock is: without the kind the server would take it as its own time zone.
 
 ## 2026-12-22, v0.8.2 (T-42)
 

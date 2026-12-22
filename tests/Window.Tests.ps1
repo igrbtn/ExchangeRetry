@@ -241,6 +241,56 @@ Describe 'Connect and Disconnect' {
     }
 }
 
+Describe 'Message Tracking of the old window' {
+    BeforeEach {
+        Reset-AppState
+        Set-AppConnected -Server 'EX1' -TransportServers 'EX1', 'EX2'
+        $script:Started = @(); $script:Status = ''; $script:Questions = @(); $script:WhileOpen = $null; $script:Shown = $null
+        $script:TrackEndUserSet = $true
+        $script:LastTrackingResults = @()
+        $dtpStart = [PSCustomObject]@{ Value = [datetime]'2026-12-21' }
+        $dtpEnd = [PSCustomObject]@{ Value = [datetime]'2026-12-22' }
+        $txtTrackMsgId, $txtTrackSender, $txtTrackRecip, $txtTrackSubject = '<a@x>', 's@x', 'r@x', 'hi' | ForEach-Object { [PSCustomObject]@{ Text = $_ } }
+        $cmbEventId = [PSCustomObject]@{ SelectedItem = 'FAIL' }
+        $lblTrackCount = [PSCustomObject]@{ Text = ''; ForeColor = '' }
+        $dgvTracking = [PSCustomObject]@{ SelectedRows = @([PSCustomObject]@{ Cells = @{ MessageId = [PSCustomObject]@{ Value = '<a@x>' } } }); Columns = @() }
+        function Get-RequestScope { @{ Server = @('EX1', 'EX2'); ScopeError = '' } }
+        function Set-DGVData { param($DGV, $Data, $KeyColumns) $script:Shown = @($Data) }
+        function Get-LevelColor { param($Level) $Level }
+        $showTrackFailure = & $script:Assigned 'showTrackFailure'
+        $script:Events = @(foreach ($id in 'RECEIVE', 'FAIL') { [PSCustomObject]@{ Timestamp = [datetime]'2026-12-22'; EventId = $id; Sender = 's@x'; Subject = 'hi' } })
+    }
+
+    It 'searches with every field in its place and shows the answer' {
+        & (& $script:Assigned 'doTrackSearch')
+        $p = $script:Started[0].Request.Parameters.Params
+        "$($p.MessageId)|$($p.Sender)|$($p.Recipient)|$($p.Subject)|$($p.EventId)|$($p.Server)" | Should -Be '<a@x>|s@x|r@x|hi|FAIL|EX1 EX2'
+        "$($p.Start.ToString('yyyy-MM-dd')) $($p.End.ToString('yyyy-MM-dd')) $($script:Started[0].Request.Parameters.WithTable)" | Should -Be '2026-12-21 2026-12-22 False'
+        & $script:Started[0].OnComplete ([PSCustomObject]@{ Events = $script:Events; Errors = @('EX2: down'); LimitedServers = @(); ResultSize = 1000 }) @{}
+        "$($script:Shown.Count) $($lblTrackCount.ForeColor) $($lblTrackCount.Text)" | Should -Be '2 Error 2 results | INCOMPLETE, servers not read: EX2: down'
+        & $script:Started[0].OnError 'stopped' @{}
+        "$($script:Shown.Count) $($script:LastTrackingResults.Count)" | Should -Be '0 0'
+        $lblTrackCount.Text | Should -Match '^SEARCH FAILED at .*stopped$'
+    }
+
+    It 'a trace asks every server of the scope for the selected message' {
+        & (& $script:Handler 'btnCrossTrace')
+        $p = $script:Started[0].Request.Parameters
+        "$($p.MessageId) $($p.Servers -join ' ') $($p.WithTable)" | Should -Be '<a@x> EX1 EX2 False'
+        $script:Started[0].State.Servers | Should -Be 'EX1, EX2'
+    }
+
+    It 'Export CSV writes the visible columns' {
+        $script:LastTrackingResults = $script:Events
+        $dgvTracking.Columns = @(foreach ($c in 'EventId', 'Sender', 'Subject') { [PSCustomObject]@{ Name = $c; Visible = $c -ne 'Sender' } })
+        $script:File = Join-Path $TestDrive 'old.csv'
+        Mock New-Object { [PSCustomObject]@{ Filter = ''; FileName = '' } | Add-Member ScriptMethod ShowDialog { $this.FileName = $script:File; 'OK' } -PassThru } -ParameterFilter { $TypeName -eq 'System.Windows.Forms.SaveFileDialog' }
+        & (& $script:Handler 'btnTrackCSV')
+        $script:Status | Should -Be "Exported to $($script:File)"
+        @(Get-Content $script:File) | Should -Be @('"EventId","Subject"', '"RECEIVE","hi"', '"FAIL","hi"')
+    }
+}
+
 Describe 'DNS check' {
     It 'a domain of spaces starts nothing, others are trimmed' {
         $script:Started = @()
