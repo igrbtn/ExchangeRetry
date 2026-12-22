@@ -728,10 +728,11 @@ public class StandInWindow {
     It 'places the window, polls, survives errors, closes and cleans up' {
         & $script:ShowStandIn
         $w = $script:App.Window
+        $script:WasOpened = "$($script:App.Opened)"
         $script:Ticks = 0
         Mock Invoke-AsyncPoll {
             $script:Ticks++
-            if ($script:Ticks -eq 1) { $script:Width = $script:App.Window.Width; Show-RunnerLine; throw 'broken tick' }
+            if ($script:Ticks -eq 1) { $script:WasOpened += " $($script:App.Opened)"; $script:Width = $script:App.Window.Width; Show-RunnerLine; throw 'broken tick' }
             if ($script:Ticks -eq 3) { $script:App.Window.Close() }
         }
         # Through the runner, not through Write-AsyncLog: that is noted by the test
@@ -739,6 +740,7 @@ public class StandInWindow {
         Show-ShellWindow
         $script:Ticks | Should -BeGreaterOrEqual 3 -Because 'an error in a handler must not end the window or the polling'
         $script:Width | Should -Be 1400
+        $script:WasOpened | Should -Be 'False True' -Because 'only an open window can leave an action unfinished'
         $script:Ui.TxtJobs.Text | Should -Match 'a line'
         ($script:JobLog -join '|') | Should -Match 'ERROR window: .*broken tick'
         $script:Ui.LblStatus.Text | Should -Match '^Error: .*broken tick'

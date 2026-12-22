@@ -22,7 +22,7 @@ $scriptRoot = $PSScriptRoot
 # Files downloaded as a ZIP carry the Mark-of-the-Web, which blocks dot-sourcing
 # under RemoteSigned. Remove it so lib files load here and in async runspaces.
 try {
-    Get-ChildItem -Path $scriptRoot -Recurse -Filter '*.ps1' -ErrorAction SilentlyContinue |
+    Get-ChildItem -LiteralPath $scriptRoot -Recurse -Filter '*.ps1' -ErrorAction SilentlyContinue |
         Unblock-File -ErrorAction SilentlyContinue
 } catch {}
 

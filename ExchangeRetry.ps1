@@ -21,14 +21,19 @@ $scriptRoot = $PSScriptRoot
 # Files downloaded as a ZIP carry the Mark-of-the-Web, which blocks dot-sourcing
 # under RemoteSigned. Remove it so the files load here and in the job runspaces.
 try {
-    Get-ChildItem -Path $scriptRoot -Recurse -Filter '*.ps1' -ErrorAction SilentlyContinue |
+    Get-ChildItem -LiteralPath $scriptRoot -Recurse -Filter '*.ps1' -ErrorAction SilentlyContinue |
         Unblock-File -ErrorAction SilentlyContinue
 } catch {}
 
+$copyHint = 'Copy the whole folder, with lib and gui. If the files were downloaded from the internet, unblock them: ' +
+    "Get-ChildItem -LiteralPath '$([System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent("$scriptRoot"))' -Recurse -Filter *.ps1 | Unblock-File"
+
 function Show-StartFailure {
-    param([string]$Reason, [string]$Hint, [string]$Lead = 'ExchangeRetry cannot start.')
-    $text = "$Lead $Reason`n`n$Hint`n`n" +
-        "The old window is still there: powershell.exe -STA -File `"$(Join-Path "$scriptRoot" 'ExchangeRetry.WinForms.ps1')`""
+    # NoOldWindow: what is missing here, the old window needs too
+    param([string]$Reason, [string]$Hint, [string]$Lead = 'ExchangeRetry cannot start.', [switch]$NoOldWindow)
+    $text = "$Lead $Reason`n`n$Hint"
+    $old = Join-Path "$scriptRoot" 'ExchangeRetry.WinForms.ps1'
+    if (-not $NoOldWindow -and (Test-Path -LiteralPath $old)) { $text += "`n`nThe old window is still there: powershell.exe -ExecutionPolicy Bypass -STA -File `"$old`"" }
     Write-Host $text -ForegroundColor Red
     # The console of Run with PowerShell closes at once and takes the text with it
     try {
@@ -40,18 +45,17 @@ function Show-StartFailure {
 }
 
 if ($args.Count -gt 0) {
-    # Names only: a value may be a password
-    $names = @($args | Where-Object { "$_" -match '^-[A-Za-z]' } | ForEach-Object { ("$_" -split ':')[0] }) -join ', '
-    Write-Host "ExchangeRetry.ps1 takes no parameters, ignored: $(if ($names) { $names } else { "$($args.Count) value(s)" }). To fill in the server name set `$env:EXCHANGE_SERVER first." -ForegroundColor Yellow
+    # Not what they are: any of them may be a password
+    Write-Host "ExchangeRetry.ps1 takes no parameters, ignored: $($args.Count). To fill in the server name set `$env:EXCHANGE_SERVER first." -ForegroundColor Yellow
 }
 
 try { Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase -ErrorAction Stop }
 catch {
-    Show-StartFailure -Reason "The window needs WPF, and it does not load here: $_" -Hint 'WPF is a part of .NET Framework and needs Windows with a desktop. Server Core has none: work from another computer, or use the command line, ExchangeTrace.ps1.'
+    Show-StartFailure -NoOldWindow -Reason "The window needs WPF, and it does not load here: $_" -Hint 'WPF is a part of .NET Framework and needs Windows with a desktop. Server Core has none: work from another computer, or use the command line, ExchangeTrace.ps1.'
     exit 1
 }
 if ("$([System.Threading.Thread]::CurrentThread.GetApartmentState())" -ne 'STA') {
-    Show-StartFailure -Reason 'This PowerShell runs without STA (it was started with -MTA), and a window needs STA.' -Hint "Start it with: powershell.exe -STA -File `"$PSCommandPath`""
+    Show-StartFailure -Reason 'This PowerShell runs without STA (it was started with -MTA), and a window needs STA.' -Hint "Start it with: powershell.exe -ExecutionPolicy Bypass -STA -File `"$PSCommandPath`""
     exit 1
 }
 
@@ -64,7 +68,7 @@ try {
         . (Join-Path $scriptRoot $part)
     }
 } catch {
-    Show-StartFailure -Reason "${part}: $_" -Hint "Copy the whole folder, with lib and gui. If the files were downloaded from the internet, unblock them: Get-ChildItem -Recurse '$scriptRoot' -Filter *.ps1 | Unblock-File"
+    Show-StartFailure -Reason "${part}: $_" -Hint $copyHint -NoOldWindow:($part -like 'lib/*')
     exit 1
 }
 
@@ -87,7 +91,8 @@ function Show-ExchangeRetryWindow {
 if ($MyInvocation.InvocationName -ne '.') {
     try { Show-ExchangeRetryWindow }
     catch {
-        Show-StartFailure -Lead 'ExchangeRetry has stopped.' -Reason "$_" -Hint 'If the window was already open, an action may be unfinished: see the operator log.'
+        if ($script:App.Opened) { Show-StartFailure -Lead 'ExchangeRetry has stopped.' -Reason "$_" -Hint 'An action may be unfinished: see the operator log.' }
+        else { Show-StartFailure -Reason "$_" -Hint $copyHint }
         exit 1
     }
 }
