@@ -810,48 +810,59 @@ function ConvertTo-DataTable {
         one numeric/date/bool type get that type, so sorting is not lexicographic.
         Values are unwrapped from PSObject first: a wrapped int cannot be stored
         in an Int32 column, which left By Hour empty (N5).
+        Reading .PSObject costs about 50 microseconds on Windows PowerShell 5.1, so
+        only values that are wrapped are unwrapped: doing it for every value took
+        25 s for 5000 tracking events (T-36).
     #>
     [CmdletBinding()]
     param([array]$Data)
 
     if (-not $Data -or $Data.Count -eq 0) { return $null }
 
-    $dt = New-Object System.Data.DataTable
-    $props = @($Data[0].PSObject.Properties | ForEach-Object { $_.Name })
+    $names = [string[]]@($Data[0].PSObject.Properties | ForEach-Object { $_.Name })
+    $width = $names.Count
     $sortableTypes = @([int],[long],[double],[decimal],[datetime],[bool],[int16],[byte],[uint32],[uint64],[single])
-
-    $valueOf = {
-        param($item, $name)
-        $v = $item.$name
-        if ($null -eq $v -or $v -is [System.DBNull]) { return $null }
-        $v.PSObject.BaseObject
-    }
-
-    foreach ($p in $props) {
-        $colType = $null
-        $mixed = $false
-        foreach ($item in $Data) {
-            $v = & $valueOf $item $p
-            if ($null -eq $v) { continue }
-            $t = $v.GetType()
-            if ($sortableTypes -notcontains $t) { $mixed = $true; break }
-            if ($null -eq $colType) { $colType = $t }
-            elseif ($colType -ne $t) { $mixed = $true; break }
-        }
-        if ($colType -and -not $mixed) { [void]$dt.Columns.Add($p, $colType) }
-        else { [void]$dt.Columns.Add($p) }
-    }
+    $types = New-Object 'type[]' $width
+    $asText = New-Object 'bool[]' $width
+    $rows = New-Object 'System.Collections.Generic.List[object[]]' $Data.Count
 
     foreach ($item in $Data) {
-        $row = $dt.NewRow()
-        foreach ($p in $props) {
-            $v = & $valueOf $item $p
-            if ($null -eq $v) { $row[$p] = [System.DBNull]::Value }
-            elseif ($dt.Columns[$p].DataType -eq [string]) { $row[$p] = "$v" }
-            else { $row[$p] = $v }
+        $values = New-Object 'object[]' $width
+        for ($c = 0; $c -lt $width; $c++) {
+            $v = $item.($names[$c])
+            if ($null -eq $v -or $v -is [System.DBNull]) { continue }
+            if ($v -is [psobject]) { $v = $v.PSObject.BaseObject }
+            if ($v -is [System.Collections.IEnumerable] -and $v -isnot [string]) {
+                # A list of one is its value, an empty list is no value
+                $v = foreach ($part in $v) { $part }
+                if ($null -eq $v) { continue }
+                if ($v -is [psobject]) { $v = $v.PSObject.BaseObject }
+            }
+            $values[$c] = $v
+            if ($asText[$c]) { continue }
+            $t = $v.GetType()
+            if ($null -eq $types[$c]) {
+                if ($sortableTypes -contains $t) { $types[$c] = $t } else { $asText[$c] = $true }
+            }
+            elseif ($types[$c] -ne $t) { $asText[$c] = $true }
         }
-        [void]$dt.Rows.Add($row)
+        $rows.Add($values)
     }
+
+    $dt = New-Object System.Data.DataTable
+    for ($c = 0; $c -lt $width; $c++) {
+        if ($null -eq $types[$c]) { $asText[$c] = $true }
+        if ($asText[$c]) { [void]$dt.Columns.Add($names[$c]) }
+        else { [void]$dt.Columns.Add($names[$c], $types[$c]) }
+    }
+    $dt.BeginLoadData()
+    foreach ($values in $rows) {
+        for ($c = 0; $c -lt $width; $c++) {
+            if ($asText[$c] -and $null -ne $values[$c]) { $values[$c] = "$($values[$c])" }
+        }
+        [void]$dt.Rows.Add($values)
+    }
+    $dt.EndLoadData()
 
     return ,$dt
 }
