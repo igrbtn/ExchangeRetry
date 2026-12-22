@@ -209,9 +209,11 @@ Describe 'Dashboard panels' {
         $d = Get-DashboardData -Server 'EX01'
         $old = Get-AlertsView -Alerts (Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats)
         $a = (Get-DashboardView -Data $d).Alerts
-        "$($a.Label) $($a.Level) $($a.Summary)" | Should -Be "$($old.Label) $($old.Level) Critical: 1, Warning: 2"
-        ($a.Rows | ForEach-Object { "$($_.Name): $($_.Message)" }) | Should -Be @(Get-Lines $old.Text | ForEach-Object { $_ -replace '^\S+ \S+ - ' })[2, 0, 1]
-        ($a.Rows | ForEach-Object Level) | Should -Be @('Error', 'Warning', 'Warning')
+        "$($a.Label) $($a.Level) $($a.Summary)" | Should -Be "$($old.Label) $($old.Level) Critical: 1, Warning: 2, Check: 1"
+        # The last hour of the fixture is below the threshold too, which the rules do not judge
+        $a.Rows[3].Message | Should -Match '^Delivery rate of the last hour '
+        ($a.Rows[0..2] | ForEach-Object { "$($_.Name): $($_.Message)" }) | Should -Be @(Get-Lines $old.Text | ForEach-Object { $_ -replace '^\S+ \S+ - ' })[2, 0, 1]
+        ($a.Rows | ForEach-Object Level) | Should -Be @('Error', 'Warning', 'Warning', 'Warning')
         $a.Rows[0].Time | Should -Match '^\d\d:\d\d:\d\d$'
     }
 
@@ -265,6 +267,46 @@ Describe 'Dashboard panels' {
         $v = Get-DashboardView -Data $d
         @($v.Delivery.Notes.Text) | Should -Be @('Last 1 hour: not read: timeout')
         "$($v.Delivery.Rows[0].Hour) $($v.Delivery.Rows[0].Day)" | Should -Be "- $($d.DeliveryStats.Messages)"
+    }
+
+    It 'no green All clear above red: <What>' -TestCases @(
+        @{ What = 'the last hour is below the threshold'; Break = { param($d) $d.DeliveryStats1h.DeliveryRate = 10.0 }; Text = 'Delivery rate of the last hour (10% of recipients) is below threshold (95%)' }
+        @{ What = 'the last hour was not read'; Break = { param($d) $d.DeliveryStats1h = @{ Error = 'timeout' } }; Text = 'Delivery of the last hour was not read: timeout' }
+        @{ What = 'send connectors were not read'; Break = { param($d) $d.SendConnectors.Error = 'denied' }; Text = 'Send connectors were not read: denied' }
+        @{ What = 'receive connectors were not read'; Break = { param($d) $d.ReceiveConnectors.Error = 'denied' }; Text = 'Receive connectors were not read: denied' }
+    ) {
+        $script:Queues = @($script:Queues[2])
+        $d = Get-DashboardData -Server 'EX01'
+        $d.DeliveryStats.RecipientsFailed = 0
+        $d.DeliveryStats1h.DeliveryRate = 99.0
+        $v = Get-DashboardView -Data $d
+        "$($v.Alerts.Label) $($v.Alerts.Rows.Count) $($v.Delivery.Rows[-1].HourLevel)" | Should -Be 'ALERTS: All clear 0 '
+        & $Break $d
+        $v = Get-DashboardView -Data $d
+        "$($v.Alerts.Label)|$($v.Alerts.Level)|$($v.Alerts.Summary)" | Should -Be 'ALERTS: none, but check|Warning|Check: 1'
+        "$($v.Alerts.Rows[0].Name) $($v.Alerts.Rows[0].Level) $($v.Alerts.Rows[0].Message)" | Should -Be "Check Warning $Text"
+        $v.Delivery.Rows[-1].HourLevel | Should -Be $(if ($What -match 'below') { 'Error' } else { '' })
+        # With an alert its label stays, and the check is still listed
+        $d.DeliveryStats.RecipientsFailed = 1000
+        $a = (Get-DashboardView -Data $d).Alerts
+        "$($a.Label)|$($a.Summary)|$($a.Rows[-1].Message)" | Should -Be "ALERTS: CRITICAL|Critical: 1, Check: 1|$Text"
+    }
+
+    It 'the time shown is that of the read, not of the drawing' {
+        $d = Get-DashboardData -Server 'EX01'
+        $d.Generated = [datetime]'2026-01-02T03:04:05'
+        (Get-DashboardView -Data $d).AsOf | Should -Be 'As of 2026-01-02 03:04:05'
+    }
+
+    It 'a threshold that is no number makes the alerts unavailable, the figures stay' {
+        $s = Get-AppSettings
+        try {
+            $s.AlertThresholds.MinDeliveryRate = 'abc'
+            Save-AppSettings -Settings $s
+            $v = Get-DashboardView -Data (Get-DashboardData -Server 'EX01')
+        } finally { Remove-Item (Join-Path $script:AppDataPath 'settings.json') }
+        "$($v.Alerts.Label) $($v.HasData)" | Should -Be 'ALERTS: UNAVAILABLE True'
+        [int]$v.Delivery.Rows[0].Day | Should -BeGreaterThan 0
     }
 
     It 'alerts that cannot be evaluated are unavailable, the figures stay' {

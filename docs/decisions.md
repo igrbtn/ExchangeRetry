@@ -4,6 +4,8 @@ Small reversible decisions made during development. Owner decisions are marked.
 
 ## 2026-12-22, v0.8.1 (T-41)
 
+- "All clear" of the new window is not green when a panel below is red: the last hour below the threshold or not read, connectors not read. These are listed as "Check" and the header says "none, but check". The alert rules themselves are unchanged and shared with the old window (found by the independent review).
+- The Dashboard is the pattern for read-only panels only. One assignment replaces the rows, so a table with actions or many rows is built in the job and gets its selection back by key (plan 3.2, 3.3).
 - A tab of the new window is drawn by one assignment: a function of `lib/Views.ps1` returns one object with texts, rows and levels, the XAML binds to it. A typo in a binding is silent, so a test compares every binding with the object. This is the pattern for the other tabs.
 - "Not connected", "failed" and "data" are the same object with other values. Whatever is on the screen comes from the last one, so nothing of an earlier read can stay.
 - The view is built in the window from the answer of the job, not in the job: it has at most a few hundred short rows, and the old window uses the same request.

@@ -120,9 +120,11 @@ function Get-DashboardView {
     $status = 'Dashboard refreshed'
     $minRate = $null
     try {
-        $minRate = (Get-AlertThreshold).MinDeliveryRate
-        $alerts = Get-DashboardAlertPanel -Alerts @(Test-TransportAlerts -QueueData $Data.QueueData -DeliveryStats $Data.DeliveryStats `
-                -QueueError $Data.QueueError -QueueIncomplete $Data.QueueIncomplete)
+        $limit = [double](Get-AlertThreshold).MinDeliveryRate
+        $alerts = Get-DashboardAlertPanel -Checks (Get-DashboardCheck -Data $Data -MinRate $limit) -Alerts @(
+            Test-TransportAlerts -QueueData $Data.QueueData -DeliveryStats $Data.DeliveryStats -QueueError $Data.QueueError -QueueIncomplete $Data.QueueIncomplete)
+        # Only a limit the alerts could use marks the rates
+        $minRate = $limit
     } catch {
         # The figures were read all the same
         $alerts = Get-DashboardAlertPanel -Reason "$_"
@@ -149,10 +151,24 @@ function Get-DashboardView {
     }
 }
 
+function Get-DashboardCheck {
+    # What the alert rules do not look at (they judge the queues and 24 hours), but the
+    # panels show in red: 'All clear' in green must not stand above it
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Data, [double]$MinRate)
+
+    $hour = $Data.DeliveryStats1h
+    if ($hour.Error) { "Delivery of the last hour was not read: $($hour.Error)" }
+    elseif ($null -ne $hour.DeliveryRate -and $hour.DeliveryRate -lt $MinRate) { "Delivery rate of the last hour ($($hour.DeliveryRate)% of recipients) is below threshold ($MinRate%)" }
+    if ($Data.SendConnectors.Error) { "Send connectors were not read: $($Data.SendConnectors.Error)" }
+    if ($Data.ReceiveConnectors.Error) { "Receive connectors were not read: $($Data.ReceiveConnectors.Error)" }
+}
+
 function Get-DashboardAlertPanel {
     # -Reason: the alerts were not evaluated, which is not 'All clear'
+    # -Checks: texts of Get-DashboardCheck, listed after the alerts
     [CmdletBinding()]
-    param([array]$Alerts = @(), [string]$Reason, [datetime]$At = (Get-Date))
+    param([array]$Alerts = @(), [array]$Checks = @(), [string]$Reason, [datetime]$At = (Get-Date))
 
     if ($Reason) {
         $view = Get-AlertsUnavailableView -Reason $Reason -At $At
@@ -169,6 +185,12 @@ function Get-DashboardAlertPanel {
         }
     }
     $view = Get-AlertsView -Alerts $Alerts
+    $Checks = @($Checks | Where-Object { $_ })
+    if ($Checks) {
+        $counts += "Check: $($Checks.Count)"
+        $rows = @($rows) + @($Checks | ForEach-Object { [PSCustomObject]@{ Time = $At.ToString('HH:mm:ss'); Name = 'Check'; Level = 'Warning'; Message = $_ } })
+        if ($view.Level -eq 'Ok') { $view.Label = 'ALERTS: none, but check'; $view.Level = 'Warning' }
+    }
     [PSCustomObject]@{ Label = $view.Label; Level = $view.Level; Summary = $counts -join ', '; Rows = [object[]]@($rows) }
 }
 

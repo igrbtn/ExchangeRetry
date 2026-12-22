@@ -122,7 +122,7 @@ Describe 'Handlers of the Dashboard tab' {
     It 'a failed refresh leaves neither the figures nor All clear' {
         & $script:Connect
         $calm = & $script:NewData 0 'Ready'
-        $calm.DeliveryStats = @{ DeliveryRate = $null }
+        $calm.DeliveryStats = $calm.DeliveryStats1h = @{ DeliveryRate = $null }
         & $script:Reply1 $calm
         & $script:OnTab | Should -Be '|ALERTS: All clear|True|Collapsed'
         & $script:Click 'BtnRefresh'
@@ -236,6 +236,17 @@ Describe 'Bindings of Dashboard.xaml' {
     }
 }
 
+Describe 'Columns of the delivery table' {
+    It 'the figures of <Member> stand under "<Head>"' -TestCases @(
+        @{ Head = 'Last 1 hour'; Member = 'Hour' }, @{ Head = 'Last 24 hours'; Member = 'Day' }
+    ) {
+        $x = [xml](Get-Content (Join-Path $script:GuiRoot 'xaml/Dashboard.xaml') -Raw)
+        $column = { param($Text) @($x.SelectNodes("//*[local-name()='TextBlock']") | Where-Object { $_.GetAttribute('Text') -eq $Text } | ForEach-Object { $_.GetAttribute('Grid.Column') }) -join ',' }
+        & $column $Head | Should -Match '^[12]$'
+        & $column "{Binding $Member}" | Should -Be (& $column $Head)
+    }
+}
+
 Describe 'The real Dashboard tab' -Skip:(-not $script:OnWindows) {
     BeforeAll {
         Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
@@ -284,7 +295,7 @@ Describe 'The real Dashboard tab' -Skip:(-not $script:OnWindows) {
         $script:Seen.Busy -replace '<.*' | Should -Contain 'Refreshing...'
         $data = $script:Seen.Data
         $plain = $data -replace '<.*'
-        foreach ($text in 'As of 2026-12-22 10:20:30', 'Scope: EX1', 'ALERTS: CRITICAL', 'Critical: 1, Warning: 1', "Retry queue detected: 'EX1\5'", 'Delivery rate, recipients',
+        foreach ($text in 'As of 2026-12-22 10:20:30', 'Scope: EX1', 'ALERTS: CRITICAL', 'Critical: 1, Warning: 1, Check: 1', "Retry queue detected: 'EX1\5'", 'Delivery rate, recipients',
             '1 queue(s), 3 message(s)', 'Retry', 'Retry queues: 1', 'EX1\5', '3', '2026-12-22 12:34:35', '451 4.4.397 no contact', '1: 1 enabled, 0 disabled', '5: 4 enabled, 1 disabled') {
             $plain | Should -Contain $text
         }
