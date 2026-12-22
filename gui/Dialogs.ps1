@@ -102,9 +102,11 @@ function Get-OpenPath {
 function Get-FolderPath {
     # Folder the operator chose, or nothing. WPF of .NET Framework has no such dialog
     [CmdletBinding()]
-    param()
+    param([string]$Start)
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    # Without a start a share can only be reached by hand, folder by folder
+    if ($Start) { $dialog.SelectedPath = $Start }
     # Without an owner it may open behind the window
     $owner = New-Object System.Windows.Forms.NativeWindow
     $owner.AssignHandle((New-Object System.Windows.Interop.WindowInteropHelper $script:App.Window).Handle)

@@ -55,7 +55,7 @@ BeforeAll {
 
     # --- The window --------------------------------------------------------------
     function Get-SavePath { param($DefaultName, [switch]$CsvOnly) $script:SaveName = $DefaultName; $script:SaveTo }
-    function Get-FolderPath { if ($script:WhileOpen) { & $script:WhileOpen }; $script:Folder }
+    function Get-FolderPath { param([string]$Start) $script:StartAt = $Start; if ($script:WhileOpen) { & $script:WhileOpen }; $script:Folder }
     function Confirm-Action { param($Text) $script:Asked += $Text; if ($script:WhileOpen) { & $script:WhileOpen }; $script:Say }
     function Invoke-ShellLater { param($Code, $Argument) $script:Later += [PSCustomObject]@{ Code = $Code; Argument = $Argument } }
     $script:RunLater = { $all = $script:Later; $script:Later = @(); foreach ($l in $all) { & $l.Code $l.Argument } }
@@ -531,6 +531,22 @@ Describe 'Handlers of the Logs tab' {
             $script:Folder = 'D:\picked'
             & $script:Click 'BtnBrowse'
             $script:Tab.TxtPath.Text | Should -Be 'D:\picked'
+        }
+
+        It 'Browse starts in the folder the rows came from, and nowhere else: another server may not answer' {
+            $dir = & $script:NewFolder 'start' @{ 'a.log' = & $script:Smtp 'A' 1 }
+            $script:Tab.TxtPath.Text = $dir
+            & $script:Click 'BtnBrowse'
+            $script:StartAt | Should -Be ''
+            & $script:LoadAll $dir
+            & $script:Click 'BtnBrowse'
+            $script:StartAt | Should -Be $dir
+            $script:Tab.TxtPath.Text = '\\EX9\logs'
+            & $script:Click 'BtnBrowse'
+            $script:StartAt | Should -Be ''
+            & $script:LoadAll (Join-Path $dir 'gone')
+            & $script:Click 'BtnBrowse'
+            $script:StartAt | Should -Be ''
         }
 
         It 'the head marks a path that is not the one of the server' {

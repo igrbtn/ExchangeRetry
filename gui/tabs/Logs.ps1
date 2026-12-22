@@ -243,7 +243,12 @@ function Select-LogFolder {
     [CmdletBinding()]
     param()
     try {
-        $folder = Get-FolderPath
+        # It starts where the rows were read. Not at any path: a server that does not answer
+        # would hold the window for a minute
+        $m = $script:App.Logs.Modes[$script:App.Logs.Mode]
+        $path = $script:App.Ui.Logs.TxtPath.Text
+        $start = if ($m.Read -and $m.Asked.Path -eq $path) { $path } else { '' }
+        $folder = Get-FolderPath -Start $start
         if ($folder) { $script:App.Ui.Logs.TxtPath.Text = "$folder" }
     } catch { Set-ShellStatus "Browse error: $_" }
 }
