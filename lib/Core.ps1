@@ -1226,9 +1226,14 @@ function Split-RecipientList {
     # Recipients come as an array (Get-MessageTrackingLog) or as one '; '-joined
     # string (Trace-ExchangeMessage output)
     param($Value)
-    if ($null -eq $Value) { return @() }
-    $items = if ($Value -is [string]) { $Value -split ';' } else { @($Value) }
-    @($items | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    # No pipeline here and in Get-MessageSummary: they run for every event, and
+    # Windows PowerShell 5.1 needs a minute per 100,000 events with them (R1)
+    if ($null -eq $Value) { return }
+    if ($Value -is [string]) { $Value = $Value.Split(';') }
+    foreach ($item in $Value) {
+        $text = "$item".Trim()
+        if ($text) { $text }
+    }
 }
 
 function Get-RecipientStatusText {
@@ -1301,7 +1306,14 @@ function Get-MessageSummary {
         $isNdr = $false
         $replaced = @{}
         $kept = @{}
-        $events = @($groups[$key] | Sort-Object { [datetime]$_.Timestamp })
+        # Usually in order already: the server returns events by time
+        $events = $groups[$key]
+        for ($i = 1; $i -lt $events.Count; $i++) {
+            if ([datetime]$events[$i].Timestamp -lt [datetime]$events[$i - 1].Timestamp) {
+                $events = @($events | Sort-Object { [datetime]$_.Timestamp })
+                break
+            }
+        }
         foreach ($e in $events) {
             $eid = "$($e.EventId)"
             if ($eid -eq 'RECEIVE') { $receives.Add($e) }
@@ -1309,7 +1321,7 @@ function Get-MessageSummary {
             elseif ($replaceEvents -contains $eid) {
                 $related = "$($e.RelatedRecipientAddress)".Trim().ToLowerInvariant()
                 if ($related) {
-                    if ((Split-RecipientList $e.Recipients) -contains $related) { $kept[$related] = $true } else { $replaced[$related] = $true }
+                    if (@(Split-RecipientList $e.Recipients) -contains $related) { $kept[$related] = $true } else { $replaced[$related] = $true }
                 }
             }
             elseif ($eid -eq 'DROP') {
@@ -1336,10 +1348,13 @@ function Get-MessageSummary {
         foreach ($e in $events) {
             $eid = "$($e.EventId)"
             if ($outcomeEvents -notcontains $eid -and $replaceEvents -notcontains $eid) { continue }
-            $addrs = @(Split-RecipientList $e.Recipients | ForEach-Object { $_.ToLowerInvariant() })
-            $named = $addrs.Count -gt 0
-            # A real failure of a replaced address still counts
-            if ($eid -ne 'FAIL') { $addrs = @($addrs | Where-Object { -not $replaced.ContainsKey($_) }) }
+            $named = $false
+            $addrs = @(foreach ($addr in (Split-RecipientList $e.Recipients)) {
+                $named = $true
+                $k = $addr.ToLowerInvariant()
+                # A real failure of a replaced address still counts
+                if ($eid -eq 'FAIL' -or -not $replaced.ContainsKey($k)) { $k }
+            })
 
             if ($replaceEvents -contains $eid) {
                 foreach ($k in $addrs) { if (-not $state.Contains($k)) { $state[$k] = 'Pending' } }
@@ -1359,17 +1374,21 @@ function Get-MessageSummary {
         }
         foreach ($k in @($state.Keys)) { if ($state[$k] -eq 'Poison') { $state[$k] = 'Failed' } }
 
-        $values = @($state.Values)
-        $rDelivered = @($values | Where-Object { $_ -eq 'Delivered' }).Count
-        $rFailed    = @($values | Where-Object { $_ -eq 'Failed' }).Count
-        $rPending   = $values.Count - $rDelivered - $rFailed
+        $rDelivered = 0; $rFailed = 0
+        foreach ($v in $state.Values) {
+            if ($v -eq 'Delivered') { $rDelivered++ } elseif ($v -eq 'Failed') { $rFailed++ }
+        }
+        $rPending = $state.Count - $rDelivered - $rFailed
         # No recipient left after replacement: an empty group, nothing to wait for
-        $status = if ($rPending -gt 0 -or ($values.Count -eq 0 -and $replaced.Count -eq 0)) { 'Pending' }
+        $status = if ($rPending -gt 0 -or ($state.Count -eq 0 -and $replaced.Count -eq 0)) { 'Pending' }
                   elseif ($rFailed -eq 0) { 'Delivered' }
                   elseif ($rDelivered -eq 0) { 'Failed' }
                   else { 'Partial' }
-        $bytes = ($receives | ForEach-Object { [long]("0$($_.TotalBytes)" -replace '[^0-9]', '') } |
-                  Measure-Object -Maximum).Maximum
+        $bytes = [long]0
+        foreach ($r in $receives) {
+            $size = [long]("0$($r.TotalBytes)" -replace '[^0-9]', '')
+            if ($size -gt $bytes) { $bytes = $size }
+        }
 
         [PSCustomObject]@{
             MessageId       = $key
