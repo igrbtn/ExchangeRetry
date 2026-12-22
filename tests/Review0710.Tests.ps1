@@ -314,6 +314,7 @@ Describe 'S4: an unread server list is incomplete data' {
     It 'the Dashboard and its alerts say so, no "All clear"' {
         $d = Get-DashboardData -ScopeError 'access denied'
         $d.Text | Should -Match "INCOMPLETE, servers not read: $script:Gap"
+        $d.Text | Should -Match "\(INCOMPLETE, not read: $script:Gap"   # delivery figures too
         $a = @(Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats -QueueError $d.QueueError -QueueIncomplete $d.QueueIncomplete)
         @($a | Where-Object { $_.Level -eq 'Warning' }).Count | Should -Be 2
         $d = Get-DashboardData

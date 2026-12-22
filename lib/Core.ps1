@@ -2692,7 +2692,7 @@ function Get-TransportReportData {
         & $sep 'DELIVERY SUMMARY (last 24 hours)'
         try {
             $read = Get-TrackingEventsForPeriod -Server $Server -Start (Get-Date).AddHours(-24)
-            foreach ($e in $read.Errors) { [void]$sb.AppendLine("  ($e ERROR)") }
+            foreach ($e in $read.Errors) { [void]$sb.AppendLine("  (INCOMPLETE, not read: $e)") }
             $allLogs = [System.Collections.Generic.List[PSObject]]::new()
             foreach ($entry in @($read.Events)) { $allLogs.Add($entry) }
 
@@ -2898,7 +2898,7 @@ function Get-DashboardData {
         [void]$sb.AppendLine("DELIVERY STATS (last $label)")
         try {
             $read = Get-TrackingEventsForPeriod -Server $Server -Start (Get-Date).AddHours(-$hours) -ScopeError $ScopeError
-            foreach ($e in $read.Errors) { [void]$sb.AppendLine("  ($e)") }
+            foreach ($e in $read.Errors) { [void]$sb.AppendLine("  (INCOMPLETE, not read: $e)") }
             if (@($read.Events).Count -eq 0 -and -not $read.Complete) {
                 # No figures at all: say so, so alerts are not built from an empty read (W2)
                 [void]$sb.AppendLine('  Delivery figures unavailable')
