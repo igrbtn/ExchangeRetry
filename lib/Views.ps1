@@ -459,6 +459,7 @@ function ConvertTo-ErrorTable {
             RowKey          = "$(if ($e.Timestamp -is [datetime]) { $e.Timestamp.Ticks } else { $e.Timestamp })|$($e.EventId)|$($e.MessageId)|$($e.ServerHostname)|$($e.Recipients)"
             Timestamp       = $e.Timestamp
             EventId         = "$($e.EventId)"
+            MessageId       = "$($e.MessageId)"
             Sender          = "$($e.Sender)"
             Recipients      = "$($e.Recipients)"
             MessageSubject  = "$($e.MessageSubject)"
@@ -536,7 +537,83 @@ function Get-TrackingResultView {
     if (@($Read.Errors).Count -gt 0) { $text += " | INCOMPLETE, servers not read: $(@($Read.Errors) -join '; ')"; $level = 'Error' }
     $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
     if ($note) { $text += " | $note"; $level = 'Error' }
-    [PSCustomObject]@{ Text = $text; Level = $level }
+    # Missing for a window that counts the rows elsewhere
+    [PSCustomObject]@{ Text = $text; Level = $level; Missing = ($text -split ' \| ', 2)[1] }
+}
+
+function Get-TrackingEventName {
+    # What the EventId box of the Message Tracking tab offers
+    'All', 'RECEIVE', 'SEND', 'DELIVER', 'SUBMIT', 'FAIL', 'DSN', 'DEFER', 'EXPAND', 'REDIRECT', 'RESOLVE', 'TRANSFER', 'POISONMESSAGE'
+}
+
+function ConvertTo-TrackingTable {
+    <#
+    .SYNOPSIS
+        Table of tracking events for the window: their columns, and besides them RowKey,
+        RowLevel and FullError as in the tables of the Queues tab, SameMessage for the
+        highlight of one message, RowIndex as the place of the event in the list.
+    .DESCRIPTION
+        RowKey is unique. Exchange logs events of one message with the same time and
+        name, one per recipient or connector; events equal in everything get a number.
+        Nothing is computed twice for equal values: 20000 rows come here (docs/gui-wpf.md, 3.3).
+    #>
+    [CmdletBinding()]
+    param([array]$Events = @())
+
+    $table = ConvertTo-DataTable $Events
+    if ($null -eq $table) { return }
+    $parts = @('EventId', 'Source', 'ServerHostname', 'InternalMessageId', 'MessageId', 'ConnectorId', 'Recipients', 'RecipientStatus' | Where-Object { $table.Columns.Contains($_) })
+    $hasStatus = $table.Columns.Contains('RecipientStatus')
+    foreach ($name in 'RowKey', 'RowLevel', 'FullError') { [void]$table.Columns.Add($name) }
+    [void]$table.Columns.Add('SameMessage', [bool])
+    [void]$table.Columns.Add('RowIndex', [int])
+
+    $times = @{}
+    $levels = @{}
+    $texts = @{}
+    $index = 0
+    $table.BeginLoadData()
+    foreach ($row in $table.Rows) {
+        $at = $row['Timestamp']
+        if ($at -is [datetime]) { $at = $at.Ticks }
+        $key = "$at|$(@(foreach ($name in $parts) { $row[$name] }) -join '|')"
+        # Without regard to case, as Set-GridTable looks for them
+        $times[$key] = 1 + [int]$times[$key]
+        $row['RowKey'] = if ($times[$key] -gt 1) { "$key|$($times[$key])" } else { $key }
+
+        $id = "$($row['EventId'])"
+        if (-not $levels.ContainsKey($id)) { $levels[$id] = Get-RowLevel -Kind Event -Value $id }
+        $row['RowLevel'] = $levels[$id]
+        if ($hasStatus) {
+            $status = "$($row['RecipientStatus'])"
+            if ($status) {
+                if (-not $texts.ContainsKey($status)) { $texts[$status] = Get-RecipientStatusText $status }
+                $row['FullError'] = $status
+                $row['RecipientStatus'] = $texts[$status]
+            }
+        }
+        $row['SameMessage'] = $false
+        $row['RowIndex'] = $index++
+    }
+    $table.EndLoadData()
+    return , $table
+}
+
+function Format-TrackingSearch {
+    <#
+    .SYNOPSIS
+        Which search the rows on the screen answer: period, filters, time of the answer.
+        The fields may have been changed since.
+    .PARAMETER Search
+        Parameters of the search (New-TrackingSearchParams).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Search, [datetime]$At = (Get-Date))
+
+    $text = "$(Format-TrackingTime $Search.Start) - $(Format-TrackingTime $Search.End), as of $($At.ToString('HH:mm:ss'))"
+    $filters = @(foreach ($name in 'MessageId', 'Sender', 'Recipient', 'Subject', 'EventId') { if ($Search[$name]) { "${name}: $($Search[$name])" } })
+    if ($filters.Count -gt 0) { $text += " | $($filters -join ', ')" }
+    $text
 }
 
 function Format-MessagePath {

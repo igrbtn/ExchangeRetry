@@ -1315,6 +1315,51 @@ function Resolve-TrackingEnd {
     if ($UserSet) { $End } else { $Now }
 }
 
+function Format-TrackingTime {
+    # As the Start and End fields of the new window show it, in every culture
+    param([Parameter(Mandatory)][datetime]$Time)
+    $Time.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
+}
+
+function ConvertTo-TrackingTime {
+    # Time of a Start or End field, nothing when the text is none
+    param([string]$Text)
+    $time = [datetime]::MinValue
+    $formats = [string[]]('yyyy-MM-dd H:mm', 'yyyy-MM-dd H:mm:ss')
+    if ([datetime]::TryParseExact($Text.Trim(), $formats, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$time)) { $time }
+}
+
+function Read-TrackingPeriod {
+    <#
+    .SYNOPSIS
+        Period of a search from the text of the Start and End fields.
+    .OUTPUTS
+        Start, End, and Error with what is wrong with the fields, or empty.
+    #>
+    [CmdletBinding()]
+    param([string]$Start, [string]$End, [bool]$EndFixed, [datetime]$Now = (Get-Date))
+
+    $from = ConvertTo-TrackingTime $Start
+    $to = if ($EndFixed) { ConvertTo-TrackingTime $End } else { $Now }
+    $wrong = if (-not $from) { 'Start is not a time: write it as 2026-12-31 09:30' }
+        elseif (-not $to) { 'End is not a time: write it as 2026-12-31 09:30, or press Now' }
+        elseif ($from -ge $to) { 'Start must be before End' }
+    [PSCustomObject]@{ Start = $from; End = $to; Error = "$wrong" }
+}
+
+function Get-MessageSearchStart {
+    <#
+    .SYNOPSIS
+        Start of a search for one message known from a queue or an error of that time.
+        Three days before it: a message is retried for two days by default, and the
+        events before the error tell where it came from. Unknown time: 30 days.
+    #>
+    [CmdletBinding()]
+    param($Time, [datetime]$Now = (Get-Date))
+    $at = $Time -as [datetime]
+    if ($at) { $at.AddDays(-3) } else { $Now.AddDays(-30) }
+}
+
 function Get-TrackingEndView {
     <#
     .SYNOPSIS
@@ -3151,9 +3196,13 @@ function Export-ResultsToFile {
 
         [Parameter(Mandatory)]
         [ValidateSet('CSV','JSON')]
-        [string]$Format
+        [string]$Format,
+
+        # Only these, in this order
+        [string[]]$Columns = @()
     )
 
+    if ($Columns.Count -gt 0) { $Data = @($Data | Select-Object -Property $Columns) }
     try {
         $dir = Split-Path -Path $FilePath -Parent
         if ($dir -and -not (Test-Path $dir)) {

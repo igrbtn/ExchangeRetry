@@ -143,6 +143,21 @@ function Get-AppScope {
     @{ Server = @($servers | Where-Object { $_ }); ScopeError = $reason }
 }
 
+function Get-TraceServer {
+    <#
+    .SYNOPSIS
+        Servers a cross-server trace asks: those of the scope, without any the connected
+        one. Nothing when there is no connection either.
+    .PARAMETER Scope
+        Of Get-AppScope.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Scope)
+    $servers = @($Scope.Server | Where-Object { $_ })
+    if ($servers.Count -gt 0) { return $servers }
+    if ($script:AppState.Connected) { $script:AppState.Server }
+}
+
 function Get-InitialServer {
     <#
     .SYNOPSIS

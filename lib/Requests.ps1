@@ -281,7 +281,7 @@ function New-MessageTrackingRequest {
     param(
         [Parameter(Mandatory)][datetime]$Start, [Parameter(Mandatory)][datetime]$End,
         [string]$MessageId, [string]$Sender, [string]$Recipient, [string]$Subject, [string]$EventId,
-        [string[]]$Server = @(), [string]$ScopeError
+        [string[]]$Server = @(), [string]$ScopeError, [switch]$WithTable
     )
 
     $search = New-TrackingSearchParams -Start $Start -End $End -MessageId $MessageId -Sender $Sender `
@@ -291,25 +291,36 @@ function New-MessageTrackingRequest {
         Name        = 'MessageTracking'
         Slot        = 'MessageTracking'
         ScriptBlock = {
-            param($Params)
-            return Get-MessageTrackingRead @Params
+            param($Params, $WithTable)
+            if (-not $WithTable) { return Get-MessageTrackingRead @Params }
+            try {
+                $read = Get-MessageTrackingRead @Params
+                return [PSCustomObject]@{
+                    Events = $read.Events; Errors = $read.Errors; LimitedServers = $read.LimitedServers; ResultSize = $read.ResultSize
+                    Table = ConvertTo-TrackingTable $read.Events
+                }
+            } catch { throw }
         }
-        Parameters  = @{ Params = $search }
+        Parameters  = @{ Params = $search; WithTable = [bool]$WithTable }
     }
 }
 
 function New-CrossTraceRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$MessageId, [Parameter(Mandatory)][string[]]$Server)
+    param([Parameter(Mandatory)][string]$MessageId, [Parameter(Mandatory)][string[]]$Server, [switch]$WithTable)
 
     @{
         Name        = "CrossTrace $MessageId"
         Slot        = 'CrossTrace'
         ScriptBlock = {
-            param($MessageId, $Servers)
-            return @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers)
+            param($MessageId, $Servers, $WithTable)
+            if (-not $WithTable) { return @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers) }
+            try {
+                $rows = @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers)
+                return [PSCustomObject]@{ Rows = $rows; Table = ConvertTo-TrackingTable (Get-CrossTraceView -Rows $rows).Events }
+            } catch { throw }
         }
-        Parameters  = @{ MessageId = $MessageId; Servers = $Server }
+        Parameters  = @{ MessageId = $MessageId; Servers = $Server; WithTable = [bool]$WithTable }
     }
 }
 
