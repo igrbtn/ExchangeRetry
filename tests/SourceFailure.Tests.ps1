@@ -286,7 +286,7 @@ Describe 'Cross-Server Trace with a server that did not answer' {
         (ConvertTo-DataTable -Data $rows).Columns['Subject'] | Should -Not -BeNullOrEmpty
         $v = Get-CrossTraceView -Rows $rows
         @($v.Events).Count | Should -Be 1
-        $v.Text | Should -Be '1 events | INCOMPLETE, not read: BAD1: RPC server is unavailable'
+        $v.Text | Should -Be '1 events | INCOMPLETE, not read: BAD1. BAD1: RPC server is unavailable'
         $v.Level | Should -Be 'Error'
     }
 
@@ -297,8 +297,8 @@ Describe 'Cross-Server Trace with a server that did not answer' {
 
     It 'nobody answered, and a server list that was not read' {
         $v = Get-CrossTraceView -Rows @(Trace-CrossServerMessage -MessageId '<a>' -Servers 'BAD1', 'BAD2')
-        $v.Text | Should -Match '^0 events \| INCOMPLETE, not read: BAD1.*BAD2'
-        (Get-CrossTraceView -Rows @() -ScopeError 'denied').Text | Should -Be '0 events | INCOMPLETE, not read: server list: denied'
+        $v.Text | Should -Match '^0 events \| INCOMPLETE, not read: BAD1, BAD2\. BAD1: RPC'
+        (Get-CrossTraceView -Rows @() -ScopeError 'denied').Text | Should -Be '0 events | INCOMPLETE, not read: server list. server list: denied'
         (Get-CrossTraceView -Rows @()).Level | Should -Be ''
     }
 }

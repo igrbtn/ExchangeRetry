@@ -235,10 +235,13 @@ function Get-CrossTraceView {
     param([array]$Rows = @(), [string]$ScopeError)
 
     $events = @($Rows | Where-Object { $_ -and $_.EventId -ne 'QUERY_ERROR' })
-    $missing = @($Rows | Where-Object { $_ -and $_.EventId -eq 'QUERY_ERROR' } | ForEach-Object { "$($_.ServerHostname): $($_.SourceContext)" })
-    if ($ScopeError) { $missing += "server list: $ScopeError" }
+    $failed = @($Rows | Where-Object { $_ -and $_.EventId -eq 'QUERY_ERROR' })
+    $missing = @($failed | ForEach-Object { "$($_.ServerHostname)" })
+    $reasons = @($failed | ForEach-Object { "$($_.ServerHostname): $($_.SourceContext)" })
+    if ($ScopeError) { $missing += 'server list'; $reasons += "server list: $ScopeError" }
     $text = "$($events.Count) events"
-    if ($missing.Count -gt 0) { $text += " | INCOMPLETE, not read: $($missing -join '; ')" }
+    # All names first: the reasons may not fit into the line
+    if ($missing.Count -gt 0) { $text += " | INCOMPLETE, not read: $($missing -join ', '). $($reasons -join '; ')" }
     [PSCustomObject]@{
         Events = $events
         Text   = $text
