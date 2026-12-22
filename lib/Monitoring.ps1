@@ -514,6 +514,7 @@ function Format-AlertText {
 # Sender, Recipient, Domain and Hour statistics count messages (Get-MessageSummary
 # in lib/Core.ps1), not tracking events: one message leaves 4-6 events (N4).
 # Each takes the events, or -Messages when the caller has already folded them (R1).
+# A failure is thrown: an empty table would read as 'no mail' (S8).
 
 function Get-StatisticsData {
     <#
@@ -526,10 +527,11 @@ function Get-StatisticsData {
     param(
         [string[]]$Server,
         [Parameter(Mandatory)][datetime]$Start,
-        [Parameter(Mandatory)][datetime]$End
+        [Parameter(Mandatory)][datetime]$End,
+        [string]$ScopeError
     )
 
-    $read = Get-TrackingEventsForPeriod -Server $Server -Start $Start -End $End
+    $read = Get-TrackingEventsForPeriod -Server $Server -Start $Start -End $End -ScopeError $ScopeError
     if (@($read.Events).Count -eq 0 -and -not $read.Complete) {
         throw "Message tracking query failed: $($read.Errors -join '; ')"
     }
@@ -581,24 +583,40 @@ function Get-SenderStatistics {
         if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
         if ($messages.Count -eq 0) { return @() }
 
-        $results = foreach ($g in ($messages | Group-Object -Property { if ($_.Sender) { $_.Sender } else { '<>' } })) {
+        # One pass, no Group-Object: on Windows PowerShell 5.1 it compares every value
+        # with all groups found so far, minutes when most addresses differ (S7)
+        $bySender = [ordered]@{}
+        foreach ($m in $messages) {
+            $name = if ($m.Sender) { "$($m.Sender)" } else { '<>' }
+            $t = $bySender[$name]
+            if (-not $t) {
+                $t = @{ Messages = 0; Delivered = 0; Partial = 0; Failed = 0; Pending = 0; Bytes = [double]0; LastSeen = $m.Received }
+                $bySender[$name] = $t
+            }
+            $t.Messages++
+            $t["$($m.Status)"]++
+            $t.Bytes += $m.TotalBytes
+            if ($m.Received -gt $t.LastSeen) { $t.LastSeen = $m.Received }
+        }
+
+        $results = foreach ($name in $bySender.Keys) {
+            $t = $bySender[$name]
             [PSCustomObject]@{
-                Sender    = $g.Name
-                Messages  = [int]$g.Count
-                Delivered = [int]@($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
-                Partial   = [int]@($g.Group | Where-Object { $_.Status -eq 'Partial' }).Count
-                Failed    = [int]@($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
-                Pending   = [int]@($g.Group | Where-Object { $_.Status -eq 'Pending' }).Count
-                TotalMB   = [math]::Round([double](($g.Group | Measure-Object -Property TotalBytes -Sum).Sum) / 1MB, 2)
-                LastSeen  = ($g.Group | Sort-Object -Property Received -Descending | Select-Object -First 1).Received
+                Sender    = $name
+                Messages  = [int]$t.Messages
+                Delivered = [int]$t.Delivered
+                Partial   = [int]$t.Partial
+                Failed    = [int]$t.Failed
+                Pending   = [int]$t.Pending
+                TotalMB   = [math]::Round($t.Bytes / 1MB, 2)
+                LastSeen  = $t.LastSeen
             }
         }
 
         return @($results | Sort-Object -Property Messages -Descending)
     }
     catch {
-        Write-Verbose "Get-SenderStatistics error: $_"
-        return @()
+        throw "Sender statistics failed: $_"
     }
 }
 
@@ -612,35 +630,40 @@ function Get-RecipientStatistics {
 
     try {
         if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
-        $pairs = foreach ($m in $messages) {
+        $byRecipient = [ordered]@{}
+        foreach ($m in $messages) {
             foreach ($r in $m.Recipients) {
-                [PSCustomObject]@{
-                    Recipient  = $r
-                    Status     = $m.RecipientStatus[$r]
-                    TotalBytes = $m.TotalBytes
-                    Received   = $m.Received
+                $name = "$r"
+                $t = $byRecipient[$name]
+                if (-not $t) {
+                    $t = @{ Messages = 0; Delivered = 0; Failed = 0; Pending = 0; Bytes = [double]0; LastSeen = $m.Received }
+                    $byRecipient[$name] = $t
                 }
+                $t.Messages++
+                $t["$($m.RecipientStatus[$r])"]++
+                $t.Bytes += $m.TotalBytes
+                if ($m.Received -gt $t.LastSeen) { $t.LastSeen = $m.Received }
             }
         }
-        if (-not $pairs) { return @() }
+        if ($byRecipient.Count -eq 0) { return @() }
 
-        $results = foreach ($g in (@($pairs) | Group-Object -Property Recipient)) {
+        $results = foreach ($name in $byRecipient.Keys) {
+            $t = $byRecipient[$name]
             [PSCustomObject]@{
-                Recipient = $g.Name
-                Messages  = [int]$g.Count
-                Delivered = [int]@($g.Group | Where-Object { $_.Status -eq 'Delivered' }).Count
-                Failed    = [int]@($g.Group | Where-Object { $_.Status -eq 'Failed' }).Count
-                Pending   = [int]@($g.Group | Where-Object { $_.Status -eq 'Pending' }).Count
-                TotalMB   = [math]::Round([double](($g.Group | Measure-Object -Property TotalBytes -Sum).Sum) / 1MB, 2)
-                LastSeen  = ($g.Group | Sort-Object -Property Received -Descending | Select-Object -First 1).Received
+                Recipient = $name
+                Messages  = [int]$t.Messages
+                Delivered = [int]$t.Delivered
+                Failed    = [int]$t.Failed
+                Pending   = [int]$t.Pending
+                TotalMB   = [math]::Round($t.Bytes / 1MB, 2)
+                LastSeen  = $t.LastSeen
             }
         }
 
         return @($results | Sort-Object -Property Messages -Descending)
     }
     catch {
-        Write-Verbose "Get-RecipientStatistics error: $_"
-        return @()
+        throw "Recipient statistics failed: $_"
     }
 }
 
@@ -710,8 +733,7 @@ function Get-DomainStatistics {
         return @($results | Sort-Object -Property { $_.MessagesFrom + $_.MessagesTo } -Descending)
     }
     catch {
-        Write-Verbose "Get-DomainStatistics error: $_"
-        return @()
+        throw "Domain statistics failed: $_"
     }
 }
 
@@ -750,8 +772,7 @@ function Get-HourlyStatistics {
         return @($results)
     }
     catch {
-        Write-Verbose "Get-HourlyStatistics error: $_"
-        return @()
+        throw "Hourly statistics failed: $_"
     }
 }
 
@@ -794,8 +815,7 @@ function Get-ConnectorStatistics {
         return @($results | Sort-Object -Property EventCount -Descending)
     }
     catch {
-        Write-Verbose "Get-ConnectorStatistics error: $_"
-        return @()
+        throw "Connector statistics failed: $_"
     }
 }
 
