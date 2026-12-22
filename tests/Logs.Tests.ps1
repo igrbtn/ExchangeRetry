@@ -211,6 +211,11 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.TxtPath.Text = 'elsewhere'
             & $script:TickLate
             & $script:HeadNow | Should -Be $before
+            # Drawn anew it still speaks of the rows, not of the fields
+            & $script:Mode 1
+            & $script:Mode 0
+            $script:Tab.TxtPath.Text | Should -Be 'elsewhere'
+            & $script:HeadNow | Should -Be $before
             & $script:Cells 'data' | Should -Be 'EHLO A1 EHLO A2'
             $script:Jobs.Count | Should -Be 1
         }
@@ -729,6 +734,15 @@ Describe 'Handlers of the Logs tab' {
             $script:Send[1].ProtocolLoggingLevel = 'Verbose'
             & $script:Act
             & $script:Named | Should -Be 'Fax: None -> Verbose'
+        }
+
+        It 'a check that fails between the read and the question does not take the state of the click away' {
+            & $script:Click 'BtnEnableLogging'
+            $null = & $script:RunJob 'CheckLogging'
+            & $script:Click 'BtnCheckLogging'
+            $null = & $script:Tell (& $script:JobOf 'CheckLogging') $null 'timed out'
+            & $script:RunLater
+            & $script:Named | Should -Be 'Partner: None -> Verbose,Fax: None -> Verbose'
         }
 
         It 'another type, mode and check while the question is open change nothing' {
