@@ -40,7 +40,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
     $script:RequestsAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/Requests.ps1'), [ref]$null, [ref]$null)
-    $script:GuiText = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+    $script:GuiText = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
     $script:ConnectionText = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'lib/Connection.ps1'))
     $script:RequestNames = @($script:RequestsAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -like 'New-*Request' }, $true) | ForEach-Object { $_.Name })
 

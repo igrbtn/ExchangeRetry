@@ -21,7 +21,7 @@ Describe 'Views.ps1 does not know the window' {
     }
 
     It 'is loaded by the window and by every job runspace' {
-        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1')) | Should -Match "foreach \(\`$libName in @\([^)]*'Views\.ps1'"
+        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1')) | Should -Match "foreach \(\`$libName in @\([^)]*'Views\.ps1'"
         [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'lib/AsyncRunner.ps1')) | Should -Match "foreach \(\`$ExchangeRetryLib in [^)]*'Views\.ps1'"
     }
 }
@@ -429,7 +429,7 @@ Describe 'Log views' {
     }
 
     It 'every type offered by the window is known' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
         foreach ($combo in 'cmbProtoType', 'cmbLogType') {
             $m = [regex]::Match($gui, "\`$$combo\.Items\.AddRange\(@\(([^)]+)\)\)")
             $m.Success | Should -BeTrue

@@ -6,7 +6,7 @@ BeforeAll {
     . (Join-Path $script:RepoRoot 'lib/Views.ps1')
 
     $script:AllScripts = @(
-        'ExchangeRetry.ps1'
+        'ExchangeRetry.WinForms.ps1'
         'ExchangeTrace.ps1'
         'lib/Core.ps1'
         'lib/Diagnostics.ps1'
@@ -186,7 +186,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
     # such values from its $state parameter.
     BeforeAll {
         $L = 'System.Management.Automation.Language'
-        $file = Join-Path $script:RepoRoot 'ExchangeRetry.ps1'
+        $file = Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'
         $script:GuiAst = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
         $script:GuiBody = $script:GuiAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Show-ExchangeRetryGUI' }, $true).Body
 
@@ -323,7 +323,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
     }
 
     It 'a failed queue or message read clears the grids instead of leaving old rows (N7)' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'ExchangeRetry.ps1'))
+        $gui = [System.IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'ExchangeRetry.WinForms.ps1'))
         foreach ($pair in @('New-QueuesRequest', 'showQueueFailure'), @('New-QueueMessagesRequest', 'showMessagesFailure')) {
             $cb = @($script:Callbacks | Where-Object { $_.Kind -eq 'OnError' -and $_.Call.Extent.Text.Contains($pair[0]) })
             $cb.Count | Should -Be 1 -Because $pair[0]

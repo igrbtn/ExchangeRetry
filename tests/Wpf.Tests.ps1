@@ -190,7 +190,7 @@ Describe 'Connect and Disconnect' {
     }
 
     It 'the old window reads after Connect in the same order' {
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
         $text = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$completeConnect' }, $true).Extent.Text
         $at = foreach ($p in '& $clearServerTabs', '-Step Connected', 'Update-RecentServers', '& $showScope', "-Action 'Connect'", 'New-LogPathsRequest', 'New-AcceptedDomainsRequest', '& $refreshDashboard') { $text.IndexOf($p) }
         $at | Should -Not -Contain -1
@@ -432,7 +432,7 @@ Describe 'Status line, Jobs and keys' {
         $script:Ui.LblStatus.Text | Should -Be 'F5: No refresh action for this tab'
         & $script:Press 'E' 'Control' | Should -BeTrue
         $script:Ui.LblStatus.Text | Should -Be 'Ctrl+E: No export for this tab'
-        $old = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+        $old = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
         $old | Should -Match "'F5: No refresh action for this tab'"
         $old | Should -Match "'Ctrl\+E: No export for this tab'"
     }

@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.5 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.8.5 - Exchange Transport Manager, the old window.
 .DESCRIPTION
+    The way back from ExchangeRetry.ps1, which opens the new window (WPF).
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
@@ -35,7 +36,7 @@ foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.p
                "If the files were downloaded from the internet, unblock them:`n" +
                "  Get-ChildItem -Recurse '$scriptRoot' -Filter *.ps1 | Unblock-File`n`n" +
                "Or start with a relaxed policy for this session only:`n" +
-               "  powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.ps1"
+               "  powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.WinForms.ps1"
         [void][System.Windows.Forms.MessageBox]::Show($msg, 'ExchangeRetry - Startup Error', 'OK', 'Error')
         exit 1
     }
@@ -320,7 +321,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.8.5 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.8.5 - Exchange Transport Manager (old window)'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)

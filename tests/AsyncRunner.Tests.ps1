@@ -24,7 +24,7 @@ Describe 'The job runner knows no controls' {
     }
 
     It 'the window passes no -Form and writes to the job log only through Write-AsyncLog' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
         $gui | Should -Not -Match ' -Form '
         $gui | Should -Not -Match 'JobConsole\.'
     }
