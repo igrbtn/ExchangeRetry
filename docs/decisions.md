@@ -2,6 +2,22 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.8.4 (T-44)
+
+- Header Analyzer: any change of the text empties the result, not only the next Analyze. Rows of one message can never stand beside the text of another (B10). The old window keeps them until Analyze.
+- Header Analyzer has no Clear action: it asks no server, so Connect and Disconnect leave it alone. The same goes for the DNS result and the typed domain, as in the old window.
+- DNS: the new window first asks whether the resolver answers (one MX query more per resolver). A silent one gave "No MX records, No SPF record..." and the health "Bad", the same as an empty domain. The old window does not ask, so its behaviour stays.
+- Certificates whose connector bindings could not be read are INCOMPLETE in the head. The old window says so only in the text below.
+- The card of a rule is found by the place of the rule in the read list, not by its name, and says from which server and when it was read, because it stays open over the next read.
+- Reports: one list, 5 slices and 9 reports (Q2). The slices share one job and one failure. Every report keeps its own last text until the server changes, so a text is never shown or saved under the name of another report. The old window has one text field for all.
+- A second report drops the answer of the first (one slot, as in the old window). The first then shows its earlier result with the earlier time, or none.
+- `Get-TransportReportData` can also return the list of parts it could not read. The text is unchanged. Without the list a failed section far down in Full was easily overlooked.
+- What is missing is named first and explained after it, because the line may be cut. More than four servers are a number in the head.
+- The period can be chosen for the slices only. Beside a report stands the time it is about.
+- The accepted domains reach a tab by an action of its own (Domains). They come after Connected, when the tabs have been read already.
+- The new window does not change the export: values that begin like a formula are written as they are, as in the old window. Whether they should be neutralised is open (owner decision).
+- Nothing on these tabs is read by Connect or auto-refresh, as in the old window.
+
 ## 2026-12-23, v0.8.3 (T-43)
 
 - Start and End are one text field each, `yyyy-MM-dd HH:mm`, with a calendar for the day. A field that is no time, or Start after End, is not searched: the reason stands beside the fields and the rows stay.

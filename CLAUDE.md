@@ -10,7 +10,7 @@
 # GUI (полный функционал)
 .\ExchangeRetry.ps1
 
-# Новое окно WPF, пока с вкладками Dashboard, Queues и Message Tracking
+# Новое окно WPF, пока без вкладки Logs
 .\ExchangeRetry.Wpf.ps1
 
 # CLI — парсинг заголовков
@@ -43,7 +43,7 @@ Invoke-Pester -Path ./tests/
 - `Connection.ps1` - Connect, Disconnect, подпись состояния, Scope, уборка при закрытии; общее для старого и нового окна
 
 ### Новое окно WPF (`ExchangeRetry.Wpf.ps1`, `gui/`)
-- План и правила: `docs/gui-wpf.md`. Из вкладок пока Dashboard, Queues и Message Tracking, рабочий инструмент - `ExchangeRetry.ps1`
+- План и правила: `docs/gui-wpf.md`. Есть все вкладки, кроме Logs; рабочий инструмент - `ExchangeRetry.ps1`
 - `gui/Shell.ps1` - окно, опрос заданий, автообновление, клавиши, размер; `gui/XamlLoader.ps1`, `gui/Dialogs.ps1`, `gui/Tables.ps1`; разметка и тема в `gui/xaml/`
 - Обработчики читают только `$script:App` и вызывают функции; `DispatcherTimer` не используется, опрос присылает фоновый поток
 - `gui/tabs/<Вкладка>.ps1` и `gui/xaml/<Вкладка>.xaml`: в коде только подписки, запрос и одно присваивание `DataContext`. Что показать, решает функция в `lib/Views.ps1`; образец - Dashboard
@@ -51,7 +51,8 @@ Invoke-Pester -Path ./tests/
 - Образец вкладки с таблицами и действиями - Queues. Таблицу меняет только `Set-GridTable` (`gui/Tables.ps1`): она сохраняет выбор по `RowKey`, сортировку и прокрутку; обработчик `SelectionChanged` в это время выходит по `$script:App.FillingGrid`. Колонки привязаны по имени (`{Binding Identity}`), не `[Identity]`: иначе не работает сортировка
 - Действие берёт цель один раз, при нажатии: `New-RequestStamp`, значения строк, запрос; затем `Confirm-Action`, `Get-StaleReason`, `Start-Request -State $request.State` и `Complete-QueueAction` (журнал оператора). После ответа экран не читать
 - Большая таблица - Message Tracking: `RowKey` каждой строки свой (`ConvertTo-TrackingTable`), подсветка письма - колонка `SameMessage`. Переход на письмо с другой вкладки - `Show-TrackedMessage`: чистит фильтры и сам ищет. Текст или таблица в отдельном немодальном окне - `Show-ResultWindow`
-- Вкладка подключается через `Add-ShellTab` с набором действий (Clear, Connected, Auto, Refresh, Export, Find, Reset, Tick, Save)
+- Вкладка подключается через `Add-ShellTab` с набором действий (Clear, Connected, Auto, Domains, Refresh, Export, Find, Reset, Tick, Save)
+- Несколько результатов на одной вкладке - Reports: у каждого отчёта свои текст, заголовок и ошибка, поэтому чужой текст не показать и не сохранить. Вкладка без сервера - Header Analyzer: в `Add-ShellTab` нет `Clear`
 
 ### GUI (ExchangeRetry.ps1) — 9 вкладок:
 1. **Dashboard** — здоровье транспорта: очереди, delivery rate (1h/24h), коннекторы, алерты
@@ -82,7 +83,7 @@ Invoke-Pester -Path ./tests/
 
 ## Testing
 - Framework: Pester v5
-- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1`, `tests/TrackingTables.Tests.ps1`, `tests/Tracking.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
+- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1`, `tests/TrackingTables.Tests.ps1`, `tests/Tracking.Tests.ps1`, `tests/Headers.Tests.ps1`, `tests/Diagnostics.Tests.ps1`, `tests/Reports.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
 
 ## Versioning
-- Текущая версия: 0.8.3
+- Текущая версия: 0.8.4
