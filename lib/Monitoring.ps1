@@ -341,7 +341,8 @@ function Test-TransportAlerts {
     .SYNOPSIS
         Alerts from one read of queues and delivery figures. When the queue read
         failed (QueueError) there is no queue data to judge: that is an alert of
-        its own, and no queue alert is built from older data.
+        its own, and no queue alert is built from older data. QueueIncomplete
+        names the servers a partial read is missing (R3).
     #>
     [CmdletBinding()]
     param(
@@ -351,7 +352,9 @@ function Test-TransportAlerts {
         [Parameter()]
         [hashtable]$DeliveryStats = @{},
 
-        [string]$QueueError
+        [string]$QueueError,
+
+        [string]$QueueIncomplete
     )
 
     $alerts = [System.Collections.ArrayList]::new()
@@ -369,6 +372,13 @@ function Test-TransportAlerts {
                 Timestamp = Get-Date
             })
             $QueueData = @()
+        }
+        elseif ($QueueIncomplete) {
+            [void]$alerts.Add(@{
+                Level     = 'Warning'
+                Message   = "Queue data incomplete, servers not read: $QueueIncomplete"
+                Timestamp = Get-Date
+            })
         }
 
         foreach ($queue in $QueueData) {
@@ -503,6 +513,7 @@ function Format-AlertText {
 
 # Sender, Recipient, Domain and Hour statistics count messages (Get-MessageSummary
 # in lib/Core.ps1), not tracking events: one message leaves 4-6 events (N4).
+# Each takes the events, or -Messages when the caller has already folded them (R1).
 
 function Get-StatisticsData {
     <#
@@ -523,12 +534,14 @@ function Get-StatisticsData {
         throw "Message tracking query failed: $($read.Errors -join '; ')"
     }
     $events = @($read.Events)
-    $delivery = Get-DeliveryStats -TrackingData $events
+    # Folding the events is the expensive part: once for all figures (R1)
+    $messages = @(Get-MessageSummary -TrackingData $events)
+    $delivery = Get-DeliveryStats -TrackingData $events -Messages $messages
     [PSCustomObject]@{
-        Sender       = @(Get-SenderStatistics -TrackingData $events)
-        Recipient    = @(Get-RecipientStatistics -TrackingData $events)
-        Domain       = @(Get-DomainStatistics -TrackingData $events)
-        Hourly       = @(Get-HourlyStatistics -TrackingData $events)
+        Sender       = @(Get-SenderStatistics -Messages $messages)
+        Recipient    = @(Get-RecipientStatistics -Messages $messages)
+        Domain       = @(Get-DomainStatistics -Messages $messages)
+        Hourly       = @(Get-HourlyStatistics -Messages $messages)
         Connector    = @(Get-ConnectorStatistics -TrackingData $events)
         MessageCount = [int]$delivery.Messages
         Delivery     = $delivery
@@ -560,11 +573,12 @@ function Get-SenderStatistics {
     [CmdletBinding()]
     param(
         [Parameter()]
-        [array]$TrackingData = @()
+        [array]$TrackingData = @(),
+        [array]$Messages
     )
 
     try {
-        $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+        if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
         if ($messages.Count -eq 0) { return @() }
 
         $results = foreach ($g in ($messages | Group-Object -Property { if ($_.Sender) { $_.Sender } else { '<>' } })) {
@@ -592,11 +606,12 @@ function Get-RecipientStatistics {
     [CmdletBinding()]
     param(
         [Parameter()]
-        [array]$TrackingData = @()
+        [array]$TrackingData = @(),
+        [array]$Messages
     )
 
     try {
-        $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+        if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
         $pairs = foreach ($m in $messages) {
             foreach ($r in $m.Recipients) {
                 [PSCustomObject]@{
@@ -639,11 +654,12 @@ function Get-DomainStatistics {
     [CmdletBinding()]
     param(
         [Parameter()]
-        [array]$TrackingData = @()
+        [array]$TrackingData = @(),
+        [array]$Messages
     )
 
     try {
-        $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+        if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
         if ($messages.Count -eq 0) { return @() }
 
         $domainData = @{}
@@ -708,11 +724,12 @@ function Get-HourlyStatistics {
     [CmdletBinding()]
     param(
         [Parameter()]
-        [array]$TrackingData = @()
+        [array]$TrackingData = @(),
+        [array]$Messages
     )
 
     try {
-        $messages = @(Get-MessageSummary -TrackingData $TrackingData)
+        if (-not $PSBoundParameters.ContainsKey('Messages')) { $Messages = @(Get-MessageSummary -TrackingData $TrackingData) }
         if ($messages.Count -eq 0) { return @() }
 
         $results = foreach ($g in ($messages | Group-Object -Property { $_.Received.Hour } | Sort-Object { [int]$_.Name })) {
@@ -748,23 +765,29 @@ function Get-ConnectorStatistics {
     try {
         if ($TrackingData.Count -eq 0) { return @() }
 
-        $filtered = $TrackingData | Where-Object {
-            $_.PSObject.Properties['ConnectorId'] -and $_.ConnectorId
+        # One pass with a set per connector: Select-Object -Unique compares every
+        # MessageId with all earlier ones and took minutes on a busy server (R1)
+        $byConnector = @{}
+        foreach ($e in $TrackingData) {
+            if ($null -eq $e) { continue }
+            $name = "$($e.ConnectorId)"
+            if (-not $name) { continue }
+            $entry = $byConnector[$name]
+            if (-not $entry) {
+                $entry = @{ Events = 0; Ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+                $byConnector[$name] = $entry
+            }
+            $entry.Events++
+            $id = "$($e.MessageId)"
+            if ($id) { [void]$entry.Ids.Add($id) }
         }
+        if ($byConnector.Count -eq 0) { return @() }
 
-        if (-not $filtered) { return @() }
-
-        $groups = @($filtered) | Group-Object -Property ConnectorId
-
-        $results = foreach ($g in $groups) {
-            $uniqueMessages = ($g.Group |
-                Where-Object { $_.PSObject.Properties['MessageId'] } |
-                Select-Object -ExpandProperty MessageId -Unique).Count
-
+        $results = foreach ($name in $byConnector.Keys) {
             [PSCustomObject]@{
-                Connector      = $g.Name
-                EventCount     = $g.Count
-                UniqueMessages = $uniqueMessages
+                Connector      = $name
+                EventCount     = [int]$byConnector[$name].Events
+                UniqueMessages = [int]$byConnector[$name].Ids.Count
             }
         }
 
