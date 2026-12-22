@@ -106,7 +106,9 @@
               <Path Style="{StaticResource CalendarIcon}"/>
             </ToggleButton>
             <Popup x:Name="PopStart" StaysOpen="False" Placement="Bottom" PlacementTarget="{Binding ElementName=TxtStart}">
-              <Calendar x:Name="CalStart"/>
+              <Border Background="White" Style="{DynamicResource Panel}">
+                <Calendar x:Name="CalStart"><Calendar.LayoutTransform><ScaleTransform ScaleX="1.3" ScaleY="1.3"/></Calendar.LayoutTransform></Calendar>
+              </Border>
             </Popup>
           </StackPanel>
           <StackPanel Orientation="Horizontal" Margin="0,0,16,0">
@@ -116,7 +118,9 @@
               <Path Style="{StaticResource CalendarIcon}"/>
             </ToggleButton>
             <Popup x:Name="PopEnd" StaysOpen="False" Placement="Bottom" PlacementTarget="{Binding ElementName=TxtEnd}">
-              <Calendar x:Name="CalEnd"/>
+              <Border Background="White" Style="{DynamicResource Panel}">
+                <Calendar x:Name="CalEnd"><Calendar.LayoutTransform><ScaleTransform ScaleX="1.3" ScaleY="1.3"/></Calendar.LayoutTransform></Calendar>
+              </Border>
             </Popup>
             <Button x:Name="BtnNow" Content="Now" IsEnabled="False" Style="{DynamicResource Btn}" Margin="0,3,0,3" ToolTip="End follows the clock again"/>
           </StackPanel>
@@ -178,12 +182,12 @@
           <DataGrid.Columns>
             <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="140" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="170" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="170" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="105" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="165" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="165" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="140" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="RecipientStatus" Binding="{Binding RecipientStatus}" Width="1.2*" MinWidth="180" ElementStyle="{StaticResource CellError}"/>
-            <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="150" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="165" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="MessageId" Binding="{Binding MessageId}" Width="320" MinWidth="120" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="ConnectorId" Binding="{Binding ConnectorId}" Width="220" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="ClientIp" Binding="{Binding ClientIp}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
