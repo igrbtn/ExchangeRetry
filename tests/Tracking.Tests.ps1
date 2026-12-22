@@ -556,12 +556,13 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
             $read = & $script:NewRead $many
             for ($i = 0; $i -lt 500; $i++) { $read.Table.Rows[$i]['RowKey'] = "new$i" }
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            & $script:Search $read
+            Set-TrackingRows -Events $read.Events -Table $read.Table -Total 4000 -State ([PSCustomObject]@{ Text = ''; Level = '' })
             $script:Seen.Seconds = $watch.Elapsed.TotalSeconds
             $script:Seen.After = "$($script:Tab.GridTracking.SelectedItems.Count) $($script:Tab.GridTracking.Items.Count) $($script:Tab.LblPicked.Text)"
         }
         $script:Seen.Before | Should -Be 4000
         $script:Seen.After | Should -Be '3500 4000 3500 selected'
-        $script:Seen.Seconds | Should -BeLessThan 10
+        # Selected one by one they took 7 s
+        $script:Seen.Seconds | Should -BeLessThan 3
     }
 }

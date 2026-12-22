@@ -33,11 +33,8 @@ function Get-RowLevel {
         }
         'Message' { if ($text -match 'Retry|Suspended') { 'Error' } else { '' } }
         'Event' {
-            if ($text -match 'FAIL|POISONMESSAGE') { 'Error' }
-            elseif ($text -match 'DEFER') { 'Warning' }
-            elseif ($text -match 'DSN') { 'Notice' }
-            elseif ($text -eq 'DELIVER') { 'Ok' }
-            else { '' }
+            # Whole names: HAREDIRECTFAIL only says that there is no second server for shadow copies
+            switch ($text) { 'FAIL' { 'Error' } 'POISONMESSAGE' { 'Error' } 'DEFER' { 'Warning' } 'DSN' { 'Notice' } 'DELIVER' { 'Ok' } default { '' } }
         }
         'Certificate' {
             switch ($text) { 'Expired' { 'Error' } 'Expiring' { 'Warning' } 'Valid' { 'Ok' } default { '' } }

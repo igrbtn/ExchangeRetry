@@ -31,6 +31,11 @@
         </Setter.Value>
       </Setter>
       <Style.Triggers>
+        <!-- An event without a level is selected like the other cells; a level stays -->
+        <Trigger Property="IsSelected" Value="True">
+          <Setter Property="Background" Value="{DynamicResource BrushSelected}"/>
+          <Setter Property="Foreground" Value="Black"/>
+        </Trigger>
         <DataTrigger Binding="{Binding RowLevel}" Value="Error">
           <Setter Property="Background" Value="{DynamicResource BrushBackError}"/>
           <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
@@ -172,13 +177,13 @@
           </DataGrid.ContextMenu>
           <DataGrid.Columns>
             <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="100" MinWidth="70" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="120" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="RecipientStatus" Binding="{Binding RecipientStatus}" Width="1.2*" MinWidth="220" ElementStyle="{StaticResource CellError}"/>
-            <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="130" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="140" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="110" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="170" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="170" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="140" ElementStyle="{StaticResource CellText}"/>
+            <DataGridTextColumn Header="RecipientStatus" Binding="{Binding RecipientStatus}" Width="1.2*" MinWidth="180" ElementStyle="{StaticResource CellError}"/>
+            <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="150" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="MessageId" Binding="{Binding MessageId}" Width="320" MinWidth="120" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="ConnectorId" Binding="{Binding ConnectorId}" Width="220" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
             <DataGridTextColumn Header="ClientIp" Binding="{Binding ClientIp}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>

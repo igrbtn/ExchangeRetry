@@ -20,6 +20,11 @@
         </Setter.Value>
       </Setter>
       <Style.Triggers>
+        <!-- An event without a level is selected like the other cells; a level stays -->
+        <Trigger Property="IsSelected" Value="True">
+          <Setter Property="Background" Value="{DynamicResource BrushSelected}"/>
+          <Setter Property="Foreground" Value="Black"/>
+        </Trigger>
         <DataTrigger Binding="{Binding RowLevel}" Value="Error">
           <Setter Property="Background" Value="{DynamicResource BrushBackError}"/>
           <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
@@ -48,9 +53,9 @@
       <DataGrid x:Name="GridResult" BorderThickness="0,1,0,0" Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Result">
         <DataGrid.Columns>
           <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-          <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="100" MinWidth="70" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
+          <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="140" MinWidth="70" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="120" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
-          <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="130" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
+          <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="170" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="240" MinWidth="100" ElementStyle="{StaticResource CellText}"/>

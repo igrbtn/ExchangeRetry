@@ -42,6 +42,7 @@ Describe 'Get-RowLevel' {
         @{ Kind = 'Event'; Value = 'DSN'; Level = 'Notice' }
         @{ Kind = 'Event'; Value = 'DELIVER'; Level = 'Ok' }
         @{ Kind = 'Event'; Value = 'RECEIVE'; Level = '' }
+        @{ Kind = 'Event'; Value = 'HAREDIRECTFAIL'; Level = '' }
         @{ Kind = 'Certificate'; Value = 'Expired'; Level = 'Error' }
         @{ Kind = 'Certificate'; Value = 'Expiring'; Level = 'Warning' }
         @{ Kind = 'Certificate'; Value = 'Valid'; Level = 'Ok' }
