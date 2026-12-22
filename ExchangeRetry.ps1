@@ -182,8 +182,8 @@ function Set-DGVData {
     <#
     .SYNOPSIS
         Bind rows to a grid. With -KeyColumns the selection survives a refresh: the
-        rows with the same key are selected again. When there are none (first load,
-        row gone, grid emptied by a failed read) nothing is selected, otherwise the
+        rows with the same key are selected again. When there are none (row gone,
+        grid emptied by a failed read) nothing is selected, otherwise the
         grid picks its first row and the next action would hit another queue than
         the one the operator chose (R12).
     #>
