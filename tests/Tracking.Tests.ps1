@@ -599,7 +599,7 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
         "$($script:Seen.Open) $($script:Seen.Left)" | Should -Be '2 1'
         $script:Seen.Text | Should -Match 'Message Path for: <a@x>'
         $script:Seen.Font | Should -Be 'Segoe UI'
-        $script:Seen.Rows | Should -Be '2 2 events Collapsed'
+        $script:Seen.Rows | Should -Match '^2 As of \S+: 2 events Collapsed$'
     }
 
     It 'thousands of selected rows of which some are gone: a new table keeps the others' {
