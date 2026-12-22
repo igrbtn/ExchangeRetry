@@ -43,7 +43,7 @@ Describe 'Connection state' {
         $stamp = New-RequestStamp
         Get-StaleReason -Stamp $stamp | Should -BeNullOrEmpty
         Set-AppConnected -Server 'EX1'
-        Get-StaleReason -Stamp $stamp | Should -Match 'EX1.*connected to EX1 again'
+        Get-StaleReason -Stamp $stamp | Should -Be 'the window has connected to EX1 again since'
         Set-AppConnected -Server 'EX2'
         Get-StaleReason -Stamp $stamp | Should -Match 'asked for EX1.*connected to EX2$'
         Set-AppDisconnected
@@ -67,7 +67,7 @@ Describe 'Connection state' {
         Get-StaleReason -Stamp $connect | Should -BeNullOrEmpty
         Set-AppDisconnected
         Get-StaleReason -Stamp $dns | Should -BeNullOrEmpty
-        Get-StaleReason -Stamp $connect | Should -Not -BeNullOrEmpty
+        Get-StaleReason -Stamp $connect | Should -Be 'cancelled by Disconnect'
     }
 
     It 'the scope is the chosen server, all known servers, or none with the reason' {

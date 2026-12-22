@@ -2458,7 +2458,6 @@ function Show-ExchangeRetryGUI {
                 param($result, $state)
                 # Disconnect was pressed meanwhile; nobody else knows this module folder
                 & $removeRemoteModule "$($result.ModulePath)"
-                Write-AsyncLog WARN "Connect to $($state.Server) was cancelled by Disconnect"
             } -OnComplete {
                 param($result, $state)
                 $switched = $false

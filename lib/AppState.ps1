@@ -91,13 +91,15 @@ function Get-StaleReason {
 
     $s = $script:AppState
     if (-not $Stamp.AnyConnection -and $Stamp.Generation -ne $s.Generation) {
+        if ($s.Connected -and $s.Server -eq $Stamp.Server) { return "the window has connected to $($s.Server) again since" }
         $asked = if ($Stamp.Server) { "asked for $($Stamp.Server)" } else { 'asked before the connect' }
-        $now = if (-not $s.Connected) { 'disconnected' }
-            elseif ($s.Server -eq $Stamp.Server) { "connected to $($s.Server) again" }
-            else { "connected to $($s.Server)" }
+        $now = if ($s.Connected) { "connected to $($s.Server)" } else { 'disconnected' }
         return "$asked, but the window is now $now"
     }
-    if ($Stamp.Slot -and $Stamp.Number -ne $s.Requests[$Stamp.Slot]) { 'replaced by a later request' }
+    if ($Stamp.Slot -and $Stamp.Number -ne $s.Requests[$Stamp.Slot]) {
+        # The Connect button is disabled while a connect runs, only Disconnect ends it
+        if ($Stamp.Slot -eq 'Connect') { 'cancelled by Disconnect' } else { 'replaced by a later request' }
+    }
 }
 
 function Get-AppScope {
