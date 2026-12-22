@@ -1147,6 +1147,12 @@ Describe 'Reading logs' {
         { & $script:RunRequest $Name $gone @{} } | Should -Throw '*Log path not found*'
     }
 
+    It '<Name>: when only the table fails, the job ends with that and does not go on to the read without one' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
+        $dir = & $script:NewFolder "broken-$Name" @{ 'a.log' = '#Fields: a', 'v1' }
+        Mock Get-LogTableRead { throw 'table broke' }
+        { & $script:RunRequest $Name $dir @{ WithTable = $true } } | Should -Throw '*table broke*'
+    }
+
     It '<Name>: <Limit> without a table is refused, not ignored' -TestCases @(
         @{ Name = 'Protocol'; Limit = 'MaxRows' }, @{ Name = 'Connectivity'; Limit = 'MaxRows' }, @{ Name = 'Search'; Limit = 'MaxRows' }, @{ Name = 'Search'; Limit = 'MaxFiles' }
     ) {
