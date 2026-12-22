@@ -230,6 +230,17 @@ Toggle click -> read the state of the connected server again
       -> read and show the state again
 ```
 
+The new window has a button each for Enable and Disable (owner decision Q5):
+
+```
+Enable | Disable click -> connection and type of the click are kept -> read the state again
+  state unknown, no connector to change -> nothing is changed, the tab says why
+  prompt: each connector with its change, those that stay, the whole organization for send
+  Yes, still the same connection -> Set-TransportLogging -PerConnector for the named ones
+      -> operator log: one entry per connector (OK, FAILED, UNKNOWN)
+      -> read and show the state again
+```
+
 ## Protocol Log Parsing Flow
 
 ```

@@ -2,7 +2,7 @@
 .SYNOPSIS
     Message boxes of the window, the save dialog and the clipboard.
 .NOTES
-    Version: 0.8.4
+    Version: 0.8.5
 #>
 
 function Show-Message {
@@ -97,6 +97,19 @@ function Get-OpenPath {
     $dialog = New-Object Microsoft.Win32.OpenFileDialog
     $dialog.Filter = 'Text Files (*.txt)|*.txt|All Files (*.*)|*.*'
     if ($dialog.ShowDialog($script:App.Window)) { $dialog.FileName }
+}
+
+function Get-FolderPath {
+    # Folder the operator chose, or nothing. WPF of .NET Framework has no such dialog
+    [CmdletBinding()]
+    param()
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    # Without an owner it may open behind the window
+    $owner = New-Object System.Windows.Forms.NativeWindow
+    $owner.AssignHandle((New-Object System.Windows.Interop.WindowInteropHelper $script:App.Window).Handle)
+    try { if ("$($dialog.ShowDialog($owner))" -eq 'OK') { $dialog.SelectedPath } }
+    finally { $owner.ReleaseHandle(); $dialog.Dispose() }
 }
 
 function Set-ClipboardText {

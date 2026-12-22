@@ -26,6 +26,7 @@ BeforeAll {
         'gui/tabs/Dashboard.ps1'
         'gui/tabs/Queues.ps1'
         'gui/tabs/Tracking.ps1'
+        'gui/tabs/Logs.ps1'
         'gui/tabs/Headers.ps1'
         'gui/tabs/Diagnostics.ps1'
         'gui/tabs/Reports.ps1'

@@ -6,7 +6,7 @@
     Event handlers run after the function that added them has returned, so they
     read only $script: variables: a local one would be empty there (B5).
 .NOTES
-    Version: 0.8.4
+    Version: 0.8.5
 #>
 
 function Set-JobConsoleExpanded {

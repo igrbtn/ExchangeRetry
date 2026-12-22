@@ -2,7 +2,7 @@
 .SYNOPSIS
     Tables of the window: a new table without losing the place of the operator.
 .NOTES
-    Version: 0.8.4
+    Version: 0.8.5
 #>
 
 function Set-GridTable {
@@ -47,7 +47,8 @@ function Set-GridTable {
             foreach ($s in $sort) { if ($s.PropertyName -eq $c.SortMemberPath) { $c.SortDirection = $s.Direction } }
         }
 
-        $found = @(foreach ($row in $Grid.Items) { if ($keep["$($row['RowKey'])"]) { $row } })
+        # Nothing was selected: no need to go through 50000 rows of a log
+        $found = @(if ($keep.Count -gt 0) { foreach ($row in $Grid.Items) { if ($keep["$($row['RowKey'])"]) { $row } } })
         if ("$($Grid.SelectionMode)" -eq 'Single') { if ($found) { $Grid.SelectedItem = $found[0] } }
         # Much faster for a few hundred rows. Not when a new row is there: nobody selected it
         elseif ($found.Count -gt 1 -and $found.Count -eq $Grid.Items.Count) { $Grid.SelectAll() }
