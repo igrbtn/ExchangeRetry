@@ -2275,7 +2275,8 @@ function Parse-SmtpProtocolLog {
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
-                Get-ChildItem -Path "$LogPath\*" -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                # No \* here: with it PowerShell 5.1 leaves out the subfolders
+                Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
@@ -2381,7 +2382,8 @@ function Search-TransportLogs {
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
-                Get-ChildItem -Path "$LogPath\*" -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                # No \* here: with it PowerShell 5.1 leaves out the subfolders
+                Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
@@ -2453,7 +2455,8 @@ function Parse-ConnectivityLog {
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
-                Get-ChildItem -Path "$LogPath\*" -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                # No \* here: with it PowerShell 5.1 leaves out the subfolders
+                Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
