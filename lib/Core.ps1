@@ -3010,6 +3010,12 @@ function Get-TransportReportData {
                 [void]$sb.AppendLine("Resource Throttling Diagnostics ($srvName):")
                 # Over a remote session this is an object, not a string
                 [void]$sb.AppendLine("$diag")
+                # For a server that is not reached the cmdlet answers with an error in the text and raises none
+                if ($null -ne $Failures -and "$diag" -match '^\s*<Diagnostics>\s*<error>([^<]*)') {
+                    $why = $Matches[1].Trim()
+                    if ("$diag" -match '<message>\s*([^\r\n<]+)') { $why = "$why, $($Matches[1].Trim())" }
+                    [void]$Failures.Add("$($now.Section): ${srvName}: $why")
+                }
             }
             catch {
                 & $fail "  ERROR getting diagnostics ($srvName): $_"

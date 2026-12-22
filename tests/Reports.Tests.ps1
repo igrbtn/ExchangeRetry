@@ -398,6 +398,12 @@ Describe 'Functions behind the Reports tab' {
         "$($r.Failures.Count) $($r.Text)" | Should -Match '^0 [\s\S]*<Diagnostics>ok</Diagnostics>'
     }
 
+    It 'back pressure of a server that is not reached: the error is inside the answer, and still a part not read' {
+        $fake = 'function Get-TransportService {}; function Get-ExchangeDiagnosticInfo { param($Server) if ($Server -eq "EX2") { "<Diagnostics>`r`n  <error>ProcessAccessManager RPC Error 6BA</error>`r`n  <message>Error 0x6ba (The RPC server is unavailable) `r`nEEInfo: x</message>`r`n</Diagnostics>" } else { "<Diagnostics><Components><error>old</error></Components></Diagnostics>" } }'
+        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1', 'EX2' -WithFailures) $fake
+        @($r.Failures) | Should -Be 'BACK PRESSURE / RESOURCE THROTTLING: EX2: ProcessAccessManager RPC Error 6BA, Error 0x6ba (The RPC server is unavailable)'
+    }
+
     It 'the head of <Type> says what comes from the server of the session' -TestCases @(
         @{ Type = 'Pipeline'; Says = 'only the server of the session (EX1), not the scope' }, @{ Type = 'AgentLog'; Says = 'only the server of the session (EX1), not the scope' }
         @{ Type = 'Full'; Says = 'servers: EX2; agents and agent log: only the server of the session (EX1)' }, @{ Type = 'Queues'; Says = 'servers: EX2' }
