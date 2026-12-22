@@ -233,6 +233,23 @@ Describe 'Handlers of the Queues tab' {
             $null = & $script:Press 'F5'
             & $script:Head 'Queues' | Should -Match 'QUEUES UNAVAILABLE.*no runspace'
             & $script:Head 'Errors' | Should -Match 'ERRORS UNAVAILABLE.*no runspace'
+            "$($script:Tab.LblQueuesBusy.Visibility) $($script:Tab.LblErrorsBusy.Visibility)" | Should -Be 'Collapsed Collapsed'
+        }
+
+        It 'a read that cannot start leaves the mark of the one that still runs' {
+            & $script:Open
+            $marks = { "$($script:Tab.LblQueuesBusy.Visibility) $($script:Tab.LblMessagesBusy.Visibility) $($script:Tab.LblErrorsBusy.Visibility)" }
+            $null = & $script:Press 'F5'
+            & $marks | Should -Be 'Visible Visible Visible'
+            $script:StartFails = 'no runspace'
+            # Alone: with F5 the failed read of the queues takes the selection, and with it the messages
+            Update-QueueMessages
+            & $script:Head 'Messages' | Should -Match 'MESSAGES UNAVAILABLE.*no runspace'
+            & $marks | Should -Be 'Visible Visible Visible'
+            $null = & $script:Press 'F5'
+            & $marks | Should -Be 'Visible Collapsed Visible'
+            foreach ($slot in 'Queues', 'RecentErrors') { & $script:Refuse $slot 'down' }
+            & $marks | Should -Be 'Collapsed Collapsed Collapsed'
         }
 
         It 'Disconnect and another server take everything away, the last action too' {

@@ -152,7 +152,10 @@ function Update-Queues {
         return
     }
     Set-ShellStatus 'Refreshing queues...'
-    $script:App.Ui.Queues.LblQueuesBusy.Visibility = 'Visible'
+    $busy = $script:App.Ui.Queues.LblQueuesBusy
+    # When this one cannot start, an earlier read still runs and its answer still comes
+    $was = $busy.Visibility
+    $busy.Visibility = 'Visible'
     $scope = Get-ShellScope
     try {
         $null = Start-Request -Request (New-QueuesRequest @scope -WithTable) -OnComplete {
@@ -171,7 +174,10 @@ function Update-Queues {
             param($err)
             Show-QueuesFailure -Reason "$err"
         }
-    } catch { Show-QueuesFailure -Reason "$_" }
+    } catch {
+        Show-QueuesFailure -Reason "$_"
+        $busy.Visibility = $was
+    }
 }
 
 function Show-QueuesFailure {
@@ -238,7 +244,9 @@ function Update-QueueMessages {
     $queue = $script:App.Queues.MessagesQueue
     if (-not $queue -or -not $script:AppState.Connected) { return }
     # The first read of a queue says so in the head already
-    if ($script:App.Ui.Queues.HeadMessages.DataContext.Info -cne 'Reading...') { $script:App.Ui.Queues.LblMessagesBusy.Visibility = 'Visible' }
+    $busy = $script:App.Ui.Queues.LblMessagesBusy
+    $was = $busy.Visibility
+    if ($script:App.Ui.Queues.HeadMessages.DataContext.Info -cne 'Reading...') { $busy.Visibility = 'Visible' }
     try {
         # Only the answer for the selected queue gets here (slot, Select-ShownQueue)
         $null = Start-Request -Request (New-QueueMessagesRequest -Identity $queue -WithTable) -OnComplete {
@@ -253,7 +261,10 @@ function Update-QueueMessages {
             param($err)
             Show-MessagesFailure -Reason "$err"
         }
-    } catch { Show-MessagesFailure -Reason "$_" }
+    } catch {
+        Show-MessagesFailure -Reason "$_"
+        $busy.Visibility = $was
+    }
 }
 
 function Show-MessagesFailure {
@@ -376,7 +387,9 @@ function Update-RecentErrors {
         Set-ShellStatus 'Recent errors: connect to a server first'
         return
     }
-    $script:App.Ui.Queues.LblErrorsBusy.Visibility = 'Visible'
+    $busy = $script:App.Ui.Queues.LblErrorsBusy
+    $was = $busy.Visibility
+    $busy.Visibility = 'Visible'
     $scope = Get-ShellScope
     try {
         $null = Start-Request -Request (New-RecentErrorsRequest @scope -WithTable) -OnComplete {
@@ -395,7 +408,10 @@ function Update-RecentErrors {
             param($err)
             Show-RecentErrorsFailure -Reason "$err"
         }
-    } catch { Show-RecentErrorsFailure -Reason "$_" }
+    } catch {
+        Show-RecentErrorsFailure -Reason "$_"
+        $busy.Visibility = $was
+    }
 }
 
 function Show-RecentErrorsFailure {

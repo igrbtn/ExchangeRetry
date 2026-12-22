@@ -47,7 +47,10 @@ function Update-DashboardTab {
         return
     }
     Set-ShellStatus 'Refreshing dashboard...'
-    $script:App.Ui.Dashboard.LblBusy.Visibility = 'Visible'
+    $busy = $script:App.Ui.Dashboard.LblBusy
+    # When this one cannot start, an earlier refresh still runs and its answer still comes
+    $was = $busy.Visibility
+    $busy.Visibility = 'Visible'
     $scope = Get-ShellScope
     try {
         $null = Start-Request -Request (New-DashboardRequest @scope) -OnComplete {
@@ -60,6 +63,7 @@ function Update-DashboardTab {
         }
     } catch {
         Show-DashboardFailure -Reason "$_"
+        $busy.Visibility = $was
     }
 }
 
