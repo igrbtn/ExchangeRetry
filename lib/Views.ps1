@@ -829,7 +829,7 @@ function Get-LogColumn {
         $base = $name
         for ($n = 2; -not $taken.Add($name); $n++) { $name = "${base}_$n" }
         $width = switch ($f) {
-            '_SourceFile'     { 190 }
+            '_SourceFile'     { 210 }
             'File'            { 190 }
             'LineNumber'      { 100 }
             'FilePath'        { 320 }
@@ -837,7 +837,7 @@ function Get-LogColumn {
             'connector-id'    { 200 }
             'session-id'      { 160 }
             'session'         { 160 }
-            'sequence-number' { 80 }
+            'sequence-number' { 130 }
             'event'           { 70 }
             'local-endpoint'  { 170 }
             'remote-endpoint' { 170 }

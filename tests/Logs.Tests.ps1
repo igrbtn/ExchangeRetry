@@ -237,9 +237,10 @@ Describe 'Handlers of the Logs tab' {
         }
 
         It 'Protocol takes the filter as plain text in any case, as Connectivity does: <Text>' -TestCases @(
-            @{ Text = '[10.0.0.5]'; Rows = '1' }, @{ Text = '[abc'; Rows = '2' }, @{ Text = 'EHLO MX*'; Rows = '3' }, @{ Text = '*'; Rows = '3' }, @{ Text = '?'; Rows = '' }, @{ Text = 'ehlo'; Rows = '1 2 3' }, @{ Text = '`'; Rows = '' }
+            @{ Text = '[10.0.0.5]'; Rows = '1' }, @{ Text = '[abc'; Rows = '2' }, @{ Text = 'EHLO MX*'; Rows = '3' }, @{ Text = '*'; Rows = '3' }, @{ Text = '?'; Rows = '' }, @{ Text = 'ehlo'; Rows = '1 2 3' }, @{ Text = '`'; Rows = '' },
+            @{ Text = 'say "hi", x'; Rows = '4' }, @{ Text = '""'; Rows = '' }, @{ Text = 'A.LOG'; Rows = '1 2 3 4' }
         ) {
-            $dir = & $script:NewFolder 'literal' @{ 'a.log' = '#Fields: number,data', '1,EHLO [10.0.0.5]', '2,EHLO [ABC', '3,ehlo mx*' }
+            $dir = & $script:NewFolder 'literal' @{ 'a.log' = '#Fields: number,data', '1,EHLO [10.0.0.5]', '2,EHLO [ABC', '3,ehlo mx*', '4,"say ""hi"", x"' }
             $script:Tab.TxtFilter.Text = $Text
             & $script:LoadAll $dir
             & $script:Cells 'number' | Should -Be $Rows
