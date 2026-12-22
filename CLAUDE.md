@@ -10,6 +10,9 @@
 # GUI (полный функционал)
 .\ExchangeRetry.ps1
 
+# Новое окно WPF, пока без вкладок
+.\ExchangeRetry.Wpf.ps1
+
 # CLI — парсинг заголовков
 .\ExchangeTrace.ps1 -HeaderFile .\header.txt
 
@@ -37,6 +40,13 @@ Invoke-Pester -Path ./tests/
 - `AsyncRunnerWinForms.ps1` - панель Jobs, прогресс-бар и таймер для окна WinForms
 - `AppState.ps1` - подключение и номера запросов: какой ответ ещё актуален; без контролов
 - `Requests.ps1` - что выполняет каждое задание (`New-*Request`) и `Start-Request`; окно запускает задания только через него
+- `Connection.ps1` - Connect, Disconnect, подпись состояния, Scope, уборка при закрытии; общее для старого и нового окна
+
+### Новое окно WPF (`ExchangeRetry.Wpf.ps1`, `gui/`)
+- План и правила: `docs/gui-wpf.md`. Пока только каркас без вкладок, рабочий инструмент - `ExchangeRetry.ps1`
+- `gui/Shell.ps1` - окно, опрос заданий, автообновление, клавиши, размер; `gui/XamlLoader.ps1`, `gui/Dialogs.ps1`; разметка и тема в `gui/xaml/`
+- Обработчики читают только `$script:App` и вызывают функции; `DispatcherTimer` не используется, опрос присылает фоновый поток
+- Вкладка подключается через `Add-ShellTab` с набором действий (Clear, Connected, Auto, Refresh, Export, Find, Reset)
 
 ### GUI (ExchangeRetry.ps1) — 9 вкладок:
 1. **Dashboard** — здоровье транспорта: очереди, delivery rate (1h/24h), коннекторы, алерты
@@ -67,7 +77,7 @@ Invoke-Pester -Path ./tests/
 
 ## Testing
 - Framework: Pester v5
-- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1` (данные: `tests/fixtures/`)
+- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Window.Tests.ps1`, `tests/Wpf.Tests.ps1` (данные: `tests/fixtures/`)
 
 ## Versioning
-- Текущая версия: 0.7.12
+- Текущая версия: 0.8.0

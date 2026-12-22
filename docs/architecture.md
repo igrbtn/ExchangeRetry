@@ -65,6 +65,23 @@
   +------------------+
 ```
 
+## Two windows, one core (since v0.8.0)
+
+```
+  ExchangeRetry.ps1 (WinForms)          ExchangeRetry.Wpf.ps1 (WPF)
+  all tabs, the working tool            frame only, tabs move one by one
+        |                                     |
+  lib/AsyncRunnerWinForms.ps1           gui/XamlLoader.ps1, gui/Dialogs.ps1,
+  Jobs panel, WinForms timer            gui/Shell.ps1, gui/xaml/*.xaml
+        |                                     |
+        +------------------+------------------+
+                           v
+  lib/ without controls: Connection (states, texts, connect and disconnect),
+  AppState, Requests, Views, AsyncRunner, Monitoring, Core, Diagnostics
+```
+
+Plan of the move: `docs/gui-wpf.md`, section 8.3.
+
 ## GUI Tab Structure
 
 ```

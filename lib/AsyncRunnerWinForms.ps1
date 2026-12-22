@@ -6,7 +6,7 @@
     Event handlers run after the function that added them has returned, so they
     read only $script: variables: a local one would be empty there (B5).
 .NOTES
-    Version: 0.7.12
+    Version: 0.8.0
 #>
 
 function Set-JobConsoleExpanded {
@@ -120,23 +120,10 @@ function Show-RunningJobs {
 }
 
 function New-AsyncPollerTimer {
-    <#
-    .SYNOPSIS
-        Creates a WinForms timer that polls async jobs every 200ms. A failed tick is
-        written to the job log, once per different error, and the polling goes on.
-    #>
-    $script:AsyncPollerError = $null
+    # A WinForms timer that polls the jobs every 200 ms
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 200
-    $timer.Add_Tick({
-        try { Update-AsyncJobs }
-        catch {
-            if ("$_" -ne $script:AsyncPollerError) {
-                $script:AsyncPollerError = "$_"
-                Write-AsyncLog ERROR "job polling: $_"
-            }
-        }
-    })
+    $timer.Add_Tick({ Invoke-AsyncPoll })
     $timer.Start()
     return $timer
 }

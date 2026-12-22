@@ -2,6 +2,24 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-22, v0.8.0 (T-40)
+
+- Connecting, disconnecting and closing moved from the old window to `lib/Connection.ps1`, and the old window calls them there. Two copies of the module switch and of its failures would drift apart. The old window keeps its texts, colours and order of calls.
+- The new window has no page for the operator yet, only a line of text that says where to work. The table for the mouse test is added by the lab script, not by the program.
+- A tab gives the window a set of named actions (Clear, Connected, Auto, Refresh, Export, Find, Reset). Keys, auto-refresh and a change of the server know nothing else about a tab.
+- Log paths and accepted domains are read after Connect although no tab shows them yet: the order of the reads is the one of the old window, and steps 11 and 12 find them in `$script:App`.
+- One background thread posts one piece of work every 200 ms: it polls the jobs and starts the auto-refresh when it is due. The next one is posted only after the last one has run.
+- After the independent review: a tab that fails does not keep the others from being emptied or read, its error is shown afterwards. Closing waits at most 5 seconds for running jobs together; a job inside a call that cannot be interrupted is left to end with the process, and its module folder is removed by the next start.
+- Reading and writing `settings.json` is locked between the windows of one user. A file that cannot be read as JSON is kept as `settings.json.bad` before the defaults replace it.
+- The screen under the title bar decides about the size of the window, not the main one.
+- Message boxes are posted, also the one for an empty server name. There is one way to open them, and it never holds up the polling.
+- The running jobs are shown as text without a moving bar: no animations, for RDP (docs/gui-wpf.md, section 5).
+- The Jobs panel is closed at the start; whether it was open is not kept.
+- An error in a handler goes to Jobs and to the status line, the window stays open.
+- A window that opened maximized because the screen is small is saved as maximized. On a larger screen it opens maximized once more.
+- `Escape` is passed on after it emptied the filter: it also closes an open drop-down list.
+- The table styles are in the theme already. The rule "tooltip only on a cut cell" comes with the first real table (step 9).
+
 ## 2026-12-22, v0.7.12 (T-39)
 
 - Every Connect and Disconnect starts a new generation, also a Connect to the same server: the operator confirmed an action for what was on the screen before it.

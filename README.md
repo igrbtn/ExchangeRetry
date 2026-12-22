@@ -115,6 +115,17 @@ When launched inside **Exchange Management Shell**, the tool:
 4. Navigate tabs to monitor and manage transport
 5. Watch the **Job Console** at the bottom for operation progress
 
+### New window (in progress)
+```powershell
+.\ExchangeRetry.Wpf.ps1
+```
+The GUI moves to WPF step by step (`docs/gui-wpf.md`). So far this window only connects, shows the state of the connection and the running jobs; its tabs are added one release at a time. Work in `ExchangeRetry.ps1` until then. Both windows may be open at the same time. They share the settings file, each keeps its own size.
+
+- Opens with 1680x1000, or maximized when the screen is smaller. Size and position are kept; a position on a monitor that is gone is dropped.
+- **Jobs** in the status line opens the job console.
+- If the display scale is changed while the window is open, the picture gets blurred: start the program again.
+- Not on Server Core, which has no WPF desktop: use the CLI there, or run the window on a workstation.
+
 ### CLI
 ```powershell
 # Parse email headers from file
@@ -221,6 +232,13 @@ Click any row to **highlight all events with the same MessageId** in blue bold.
 ```
 ExchangeRetry/
 +-- ExchangeRetry.ps1           # GUI (WinForms) - 9 tabs, async, job console
++-- ExchangeRetry.Wpf.ps1       # New window (WPF), no tabs yet
++-- gui/                        # What only the new window needs
+|   +-- Shell.ps1               # Header, status line, Jobs, polling, keys, size and position
+|   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
+|   +-- Dialogs.ps1             # Message boxes
+|   +-- xaml/MainWindow.xaml    # Layout of the window
+|   +-- xaml/Theme.xaml         # Colours, fonts, heights, table styles
 +-- ExchangeTrace.ps1           # CLI - reuses lib/Core.ps1, console output
 +-- lib/
 |   +-- Core.ps1                # Exchange functions (connection, queues, tracking,
@@ -234,6 +252,7 @@ ExchangeRetry/
 |   +-- AsyncRunnerWinForms.ps1 # Job console, progress bar, poller timer
 |   +-- AppState.ps1            # Connection state, which answers are still current
 |   +-- Requests.ps1            # What each job runs, Start-Request
+|   +-- Connection.ps1          # Connect, Disconnect, closing: the same for both windows
 +-- tests/
 |   +-- ExchangeRetry.Tests.ps1 # Syntax + AST call-site validation, lib unit tests
 |   +-- ExchangeTrace.Tests.ps1 # Header/log parsing and export tests
@@ -248,6 +267,8 @@ ExchangeRetry/
 |   +-- SourceFailure.Tests.ps1 # A failed read: error on the tab, empty table
 |   +-- Requests.Tests.ps1      # Every request against the real function signatures
 |   +-- AppState.Tests.ps1      # Connect, Disconnect, failure; late answers are dropped
+|   +-- Window.Tests.ps1        # The real handlers of ExchangeRetry.ps1
+|   +-- Wpf.Tests.ps1           # The real handlers of the new window, its XAML files
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -272,6 +293,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.8.0** - Frame of the new WPF window (T-40), `ExchangeRetry.Wpf.ps1`: Connect, Disconnect, Scope, state of the connection, status line, Jobs panel, auto-refresh, keys, its own size and position. It has no tabs yet; `ExchangeRetry.ps1` stays the working tool and looks and behaves as before. Connecting, disconnecting and closing are one code for both windows, `lib/Connection.ps1`.
 
 **0.7.12** - Preparation for the new window (T-39). Only the last request of a tab is shown: a slow answer of an earlier search, of the server connected before or from before Disconnect no longer replaces the current rows, the job console names it as STALE. Connect and Disconnect empty the tabs of the earlier server (Header Analyzer and the DNS result stay). A queue, message or protocol logging action whose question was still open while the connection changed is not run, and the window says so. Inside the Exchange Management Shell Connect runs as a job like the remote one and refuses a server that Exchange does not know. Disconnect cancels a Connect that still runs, also the first one. `EXCHANGE_SERVER` fills the server field. A message action whose job failed as a whole is written to the operator log as UNKNOWN, so is an action cut off by closing the window; an operator log that cannot be written is reported in the job console.
 

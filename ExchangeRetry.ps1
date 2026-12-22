@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.7.12 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.8.0 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.7.12
+    Version: 0.8.0
 #>
 
 #Requires -Version 5.1
@@ -26,7 +26,7 @@ try {
 } catch {}
 
 # Load libraries; without them the GUI is unusable, so fail fast with a clear message
-foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1', 'AsyncRunner.ps1', 'AsyncRunnerWinForms.ps1', 'AppState.ps1', 'Requests.ps1')) {
+foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1', 'AsyncRunner.ps1', 'AsyncRunnerWinForms.ps1', 'AppState.ps1', 'Requests.ps1', 'Connection.ps1')) {
     $libPath = Join-Path $scriptRoot "lib\$libName"
     try {
         . $libPath
@@ -320,7 +320,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.7.12 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.8.0 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -2260,14 +2260,6 @@ function Show-ExchangeRetryGUI {
     # --- EMS detection flag -------------------------------------------------
     $script:IsEMS = Test-ExchangeManagementShell
 
-    # Helper: delete a remoting module folder; a failure is shown, not fatal
-    $removeRemoteModule = {
-        param([string]$path)
-        if (-not $path) { return }
-        try { Remove-ExchangeRemoteModule -Path $path }
-        catch { Write-AsyncLog WARN "$_" }
-    }
-
     # Helper: put the log paths of the connected server into the tabs. Without
     # paths the fields are emptied: those of the previous server would be read
     # as if they were of this one. 'Custom...' keeps what the operator typed.
@@ -2330,38 +2322,40 @@ function Show-ExchangeRetryGUI {
         & $setLogPaths $null
     }
 
+    # Helper: draw a view of Get-ConnectionView
+    $showConnection = {
+        param($view)
+        $lblConnStatus.Text = $view.Text
+        $lblConnStatus.ForeColor = switch ($view.Level) {
+            'Busy'    { [System.Drawing.Color]::FromArgb(200,150,0) }
+            'Ok'      { [System.Drawing.Color]::Green }
+            'Warning' { [System.Drawing.Color]::FromArgb(200,120,0) }
+            'Error'   { [System.Drawing.Color]::Red }
+            default   { [System.Drawing.Color]::Gray }
+        }
+        $btnConnect.Enabled = $view.CanConnect
+        $btnDisconnect.Visible = $view.CanDisconnect
+        if ($view.Server) { $txtServer.Text = $view.Server }
+        Update-StatusBar $view.Status
+    }
+
+    # Helper: fill the Scope box for the current connection
+    $showScope = {
+        param([string]$lastScope)
+        $choice = Get-ScopeChoice -LastScope $lastScope
+        $script:ScopeCombo.Items.Clear()
+        foreach ($name in $choice.Items) { [void]$script:ScopeCombo.Items.Add($name) }
+        $script:ScopeCombo.SelectedItem = $choice.Selected
+    }
+
     # Helper: show the connection that Set-AppConnected has just registered
     $completeConnect = {
         $server = $script:AppState.Server
-        $serversError = $script:AppState.TransportServersError
         & $clearServerTabs "No data from $server yet"
-
-        $lblConnStatus.Text = "Connected: $server"
-        $lblConnStatus.ForeColor = [System.Drawing.Color]::Green
-        if ($serversError) {
-            $lblConnStatus.Text += ' (server list not read)'
-            $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
-            Write-AsyncLog WARN "Transport server list not read, (All Servers) covers $server only: $serversError"
-        }
-        $btnConnect.Enabled = $true
-        $btnDisconnect.Visible = $true
+        & $showConnection (Get-ConnectionView -Step Connected)
         try { Update-RecentServers -Server $server } catch {}
-
-        # Populate scope combo
-        $script:ScopeCombo.Items.Clear()
-        [void]$script:ScopeCombo.Items.Add('(All Servers)')
-        foreach ($name in $script:AppState.TransportServers) { [void]$script:ScopeCombo.Items.Add($name) }
-        $script:ScopeCombo.SelectedIndex = 0
-        # Restore last used scope if it still exists
-        try {
-            $savedScope = "$($script:Settings.LastScope)"
-            if ($savedScope -and $script:ScopeCombo.Items.Contains($savedScope)) {
-                $script:ScopeCombo.SelectedItem = $savedScope
-            }
-        } catch {}
-
+        & $showScope "$($script:Settings.LastScope)"
         Write-OperatorLog -Action 'Connect' -Target $server
-        Update-StatusBar "Connected to $server"
 
         # Fetch log paths from transport config
         Start-Request -Request (New-LogPathsRequest -Server $server) -OnComplete {
@@ -2409,35 +2403,6 @@ function Show-ExchangeRetryGUI {
         & $refreshLoggingStatus
     }
 
-    # Helper: a Connect that failed. An earlier connection, if any, still works
-    # (its module stays registered), so say so instead of 'Connection failed' (V2)
-    $showConnectFailure = {
-        param([string]$server, [string]$reason)
-        $btnConnect.Enabled = $true
-        if ($script:AppState.Connected) {
-            $lblConnStatus.Text = "Connected: $($script:AppState.Server) (connect to $server failed)"
-            $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
-            $txtServer.Text = $script:AppState.Server
-        } else {
-            $btnDisconnect.Visible = $false
-            $lblConnStatus.Text = 'Connection failed'
-            $lblConnStatus.ForeColor = [System.Drawing.Color]::Red
-        }
-        Update-StatusBar "Connection to $server failed: $reason"
-    }
-
-    # Helper: the new module is registered, so jobs go to the new server, but the
-    # rest of completeConnect failed. The label follows the module (W6).
-    $showConnectSetupError = {
-        param([string]$server, [string]$reason)
-        $btnConnect.Enabled = $true
-        $btnDisconnect.Visible = $true
-        $txtServer.Text = $server
-        $lblConnStatus.Text = "Connected: $server (setup incomplete: $reason)"
-        $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
-        Update-StatusBar "Connected to $server, setup incomplete: $reason"
-    }
-
     # --- Connect button ------------------------------------------------------
     $btnConnect.Add_Click({
         $server = $txtServer.Text.Trim()
@@ -2445,72 +2410,24 @@ function Show-ExchangeRetryGUI {
             [System.Windows.Forms.MessageBox]::Show('Enter an Exchange server name.','Connect','OK','Warning')
             return
         }
-        Update-StatusBar "Connecting to $server..."
-        $lblConnStatus.Text = 'Connecting...'
-        $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,150,0)
-        $btnConnect.Enabled = $false
-        # Also before the first connection: it cancels a Connect that hangs
-        $btnDisconnect.Visible = $true
-
-        # One job for both ways: inside the Exchange Management Shell it checks the
-        # server with the snap-in the other jobs use, elsewhere it exports a module
-        $request = New-ConnectRequest -Server $server -InShell ([bool]($script:IsEMS -and $script:ExchangeSnapin)) `
-            -AllowMissingModule ([bool]$script:ExchangeSnapin)
-        try {
-            Start-Request -Request $request -State @{ Server = $server } -OnStale {
-                param($result, $state)
-                # Disconnect was pressed meanwhile; nobody else knows this module folder
-                & $removeRemoteModule "$($result.ModulePath)"
-            } -OnComplete {
-                param($result, $state)
-                $switched = $false
-                try {
-                    $new = @($result) | Select-Object -First 1
-                    if ($new.ModuleWarning) { Write-AsyncLog WARN "$($new.ModuleWarning); jobs use snap-in $($script:ExchangeSnapin)" }
-                    # The module was exported in the Connect job's runspace; register it
-                    # before completeConnect starts the first background jobs
-                    $oldModule = Get-AsyncExchangeModule
-                    Set-AsyncExchangeModule -Path $new.ModulePath
-                    Set-AppConnected -Server $state.Server -TransportServers $new.TransportServers -TransportServersError $new.TransportServersError
-                    $switched = $true
-                    if ($oldModule -and $oldModule -ne $new.ModulePath) { & $removeRemoteModule $oldModule }
-                    & $completeConnect
-                } catch {
-                    if ($switched) {
-                        # Jobs already run against the new server: the label must say so,
-                        # not 'connected to the old one' (W6)
-                        & $showConnectSetupError $state.Server "$_"
-                    } else {
-                        & $showConnectFailure $state.Server "setup error: $_"
-                    }
-                }
-            } -OnError {
-                param($err, $state)
-                & $showConnectFailure $state.Server "$err"
-                [System.Windows.Forms.MessageBox]::Show("Failed to connect to $($state.Server): $err",'Connection Error','OK','Error')
-            }
-        } catch {
-            & $showConnectFailure $server "$_"
+        Start-Connect -Server $server -InShell ([bool]$script:IsEMS) -Show {
+            param($view)
+            & $showConnection $view
+        } -OnConnected {
+            & $completeConnect
+        } -OnRefused {
+            param($text)
+            [System.Windows.Forms.MessageBox]::Show($text,'Connection Error','OK','Error')
         }
     })
 
     $btnDisconnect.Add_Click({
         try {
-            Set-AppDisconnected
-            $oldModule = Get-AsyncExchangeModule
-            Set-AsyncExchangeModule -Path $null
-            & $removeRemoteModule $oldModule
-            $lblConnStatus.Text = 'Disconnected'
-            $lblConnStatus.ForeColor = [System.Drawing.Color]::Gray
-            $btnDisconnect.Visible = $false
-            # A Connect that was still running is cancelled
-            $btnConnect.Enabled = $true
+            Stop-Connection
+            & $showConnection (Get-ConnectionView -Step Disconnected)
             & $clearServerTabs 'Disconnected'
             # The servers of that connection are no choice any more
-            $script:ScopeCombo.Items.Clear()
-            [void]$script:ScopeCombo.Items.Add('(All Servers)')
-            $script:ScopeCombo.SelectedIndex = 0
-            Update-StatusBar 'Disconnected'
+            & $showScope
         } catch {}
     })
 
@@ -2616,33 +2533,12 @@ function Show-ExchangeRetryGUI {
         try { $asyncPoller.Stop(); $asyncPoller.Dispose() } catch {}
         try { $autoRefreshTimer.Stop(); $autoRefreshTimer.Dispose() } catch {}
 
-        # An action cut off here must not go without a trace
-        try {
-            foreach ($e in @(Get-UnfinishedActionEntry -Jobs $script:AsyncJobs)) { Write-OperatorLog -Action $e.Action -Target $e.Target -Details $e.Details }
-        } catch {}
-
-        # Cleanup async jobs
-        try {
-            foreach ($job in $script:AsyncJobs) {
-                if ($job.Status -eq 'Running') {
-                    try { $job.PowerShell.Stop() } catch {}
-                    try { $job.PowerShell.Dispose() } catch {}
-                    try { $job.Runspace.Close(); $job.Runspace.Dispose() } catch {}
-                }
-            }
-        } catch {}
-
-        # Background jobs are stopped; their remoting module folders are no longer
-        # needed, including one a still-running Connect job had just exported (V3)
-        & $removeRemoteModule (Get-AsyncExchangeModule)
-        try { [void](Remove-StaleExchangeRemoteModules -IncludeCurrentProcess) } catch {}
+        # Unfinished actions, running jobs, module folders
+        Stop-AppJobs
     })
 
     # --- Leftovers of instances that crashed or closed during Connect (V3) -----
-    try {
-        $stale = Remove-StaleExchangeRemoteModules
-        foreach ($f in @($stale.Failed)) { Write-AsyncLog WARN "$f" }
-    } catch {}
+    Clear-LeftoverModule
 
     # --- Auto-connect when running inside EMS --------------------------------
     $form.Add_Shown({
