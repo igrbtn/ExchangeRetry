@@ -128,6 +128,24 @@ Describe 'R2, R6: replaced recipient addresses' {
         @($m.RecipientStatus.Keys) | Should -Be @('user1@x.test')
     }
 
+    It 'any order of the input gives the same result, also with one timestamp for all events' {
+        $ev = @(
+            New-Ev 1 'RECEIVE' '<a>' 'parent@x.test'
+            New-Ev 1 'EXPAND'  '<a>' 'inner@x.test' -Related 'parent@x.test'
+            New-Ev 1 'EXPAND'  '<a>' 'user1@x.test' -Related 'inner@x.test'
+            New-Ev 1 'DROP'    '<a>' 'parent@x.test', 'inner@x.test' -Status $script:Expanded, $script:Expanded
+            New-Ev 1 'DELIVER' '<a>' 'user1@x.test'
+        )
+        for ($i = 0; $i -lt $ev.Count; $i++) {
+            $turned = @($ev[$i..($ev.Count - 1)]) + @($ev | Select-Object -First $i)
+            foreach ($list in $turned, @($turned[($turned.Count - 1)..0])) {
+                $m = Get-One $list
+                $m.Status | Should -Be 'Delivered'
+                @($m.RecipientStatus.Keys) | Should -Be @('user1@x.test')
+            }
+        }
+    }
+
     It 'a DROP for another reason, or mixed reasons, stays a failure' {
         $other = '[{LED=550 5.7.1 RESOLVER.RST.Dropped; dropped}]'
         (Get-One @((New-Ev 0 'RECEIVE' '<a>' 'r@x.test'), (New-Ev 1 'DROP' '<a>' 'r@x.test' -Status $other))).Status | Should -Be 'Failed'
@@ -282,7 +300,7 @@ Describe 'R4, R5: the CLI session' {
 }
 
 Describe 'R15, R16: connecting' {
-    It 'accepts host names, refuses "<_>"' -ForEach 'http://ex01', 'ex01/x', 'ex01:8080', 'user@ex01', 'ex 01', '', "ex01`n", '-ex01', 'ex01..x' {
+    It 'accepts host names, refuses "<_>"' -ForEach 'http://ex01', 'ex01/x', 'ex01:8080', 'user@ex01', 'ex 01', '', "ex01`n", '-ex01', 'ex01-', 'ex01..x' {
         { Assert-ExchangeServerName -Server $_ } | Should -Throw '*is not a server name*'
         foreach ($ok in 'ex01', 'EX-01.contoso.com', '10.0.0.5', 'ex_01') { { Assert-ExchangeServerName -Server $ok } | Should -Not -Throw }
     }
