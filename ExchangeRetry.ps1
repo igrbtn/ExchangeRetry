@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.7.11 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.7.12 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.7.11
+    Version: 0.7.12
 #>
 
 #Requires -Version 5.1
@@ -26,7 +26,7 @@ try {
 } catch {}
 
 # Load libraries; without them the GUI is unusable, so fail fast with a clear message
-foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1', 'AsyncRunner.ps1', 'AsyncRunnerWinForms.ps1')) {
+foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1', 'AsyncRunner.ps1', 'AsyncRunnerWinForms.ps1', 'AppState.ps1', 'Requests.ps1')) {
     $libPath = Join-Path $scriptRoot "lib\$libName"
     try {
         . $libPath
@@ -44,10 +44,7 @@ foreach ($libName in @('Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.p
 try { Initialize-AppData } catch {}
 $script:Settings = try { Get-AppSettings } catch { @{} }
 
-# --- Script-scope state -----------------------------------------------------
-$script:Connected            = $false
-$script:TransportServers     = @()
-$script:TransportServersError = 'not connected yet'
+# --- Script-scope state (the connection itself is in lib/AppState.ps1) ------
 $script:LastDashboardData    = $null
 $script:LastQueueData        = @()
 $script:LastMessageData      = @()
@@ -258,32 +255,9 @@ function Get-SelectedScope {
     return $null
 }
 
-function Get-ScopeServers {
-    # Resolve the Scope selection to a server list. "(All Servers)" must expand to
-    # every transport server: Get-Queue / Get-MessageTrackingLog without -Server
-    # only read the local server, they never aggregate the organization.
-    $scope = Get-SelectedScope
-    if ($scope) { return ,@($scope) }
-    $names = @()
-    try {
-        foreach ($ts in $script:TransportServers) {
-            $n = if ($ts -is [string]) { $ts } else { "$($ts.Name)" }
-            if ($n) { $names += $n }
-        }
-    } catch {}
-    return ,@($names)
-}
-
-function Get-ScopeError {
-    # Why "(All Servers)" covers the connected server only, or nothing (S4)
-    if ((Get-ScopeServers).Count -gt 0) { return }
-    if ($script:TransportServersError) { $script:TransportServersError } else { 'no transport server is known' }
-}
-
-function Test-ConnectedTo {
-    # A dialog or a job may have let another Connect finish in between (S3)
-    param([string]$Server)
-    [bool]($script:Connected -and $Server -and $script:ConnectedServer -eq $Server)
+function Get-RequestScope {
+    # Server and ScopeError of the Scope box, to splat into a request
+    Get-AppScope -Selected (Get-SelectedScope)
 }
 
 function Clear-GridChoice {
@@ -346,7 +320,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.7.11 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.7.12 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -379,15 +353,7 @@ function Show-ExchangeRetryGUI {
         }
     } catch {}
     $txtServer.AutoCompleteCustomSource = $autoComplete
-    # Try saved server, then auto-detect from EMS
-    try {
-        if ($script:Settings.LastServer) {
-            $txtServer.Text = $script:Settings.LastServer
-        } else {
-            $detected = Get-LocalExchangeServer
-            if ($detected) { $txtServer.Text = $detected }
-        }
-    } catch {}
+    try { $txtServer.Text = Get-InitialServer -LastServer "$($script:Settings.LastServer)" } catch {}
 
     $btnConnect = New-Btn -Text 'Connect' -W 90 -Color 'Blue'
     $btnDisconnect = New-Btn -Text 'Disconnect' -W 90 -Color 'Red'
@@ -469,12 +435,8 @@ function Show-ExchangeRetryGUI {
 
     $refreshDashboard = {
         Update-StatusBar 'Refreshing dashboard...'
-        $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'Dashboard' -ScriptBlock {
-            param($Server, $ScopeError)
-            $data = Get-DashboardData -Server $Server -ScopeError $ScopeError
-            return $data
-        } -Parameters @{ Server = $scopeVal; ScopeError = (Get-ScopeError) } -OnComplete {
+        $scope = Get-RequestScope
+        Start-Request -Request (New-DashboardRequest @scope) -OnComplete {
             param($result)
             try {
                 $data = @($result) | Select-Object -First 1
@@ -690,11 +652,8 @@ function Show-ExchangeRetryGUI {
     }
     $refreshQueues = {
         Update-StatusBar 'Refreshing queues...'
-        $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'Queues' -ScriptBlock {
-            param($Server, $ScopeError)
-            return Get-QueueRead -Server $Server -ScopeError $ScopeError
-        } -Parameters @{ Server = $scopeVal; ScopeError = (Get-ScopeError) } -OnComplete {
+        $scope = Get-RequestScope
+        Start-Request -Request (New-QueuesRequest @scope) -OnComplete {
             param($result, $state)
             try {
                 $read = @($result) | Select-Object -First 1
@@ -724,27 +683,36 @@ function Show-ExchangeRetryGUI {
         } catch {}
     })
 
+    # Jobs finish while a question is open: a Connect or Disconnect may have changed
+    # the connection, and the action was confirmed for the earlier one (S3). Returns
+    # whether to go on, says why not.
+    $testSameConnection = {
+        param([hashtable]$stamp, [string]$what)
+        $reason = Get-StaleReason -Stamp $stamp
+        if (-not $reason) { return $true }
+        Update-StatusBar "$what not done: $reason"
+        [void][System.Windows.Forms.MessageBox]::Show("$what not done: $reason", 'Connection changed', 'OK', 'Warning')
+        return $false
+    }
+
     # Retry / Suspend / Resume Queue share one flow: confirm, run the lib function
-    # in a job, write the outcome to the operator log. The queue identity reaches
-    # the callbacks through -State: the click handler's variables are gone by then.
+    # in a job, write the outcome to the operator log. Queue and connection are
+    # those of the click, whatever is selected or connected when the answer comes.
     $runQueueAction = {
         param([string]$Action, [string]$Verb)
         if ($dgvQueues.SelectedRows.Count -eq 0) { Update-StatusBar "$Verb queue: select a queue first"; return }
         $identity = "$($dgvQueues.SelectedRows[0].Cells['Identity'].Value)"
+        $stamp = New-RequestStamp
         $confirm = [System.Windows.Forms.MessageBox]::Show("$Verb queue '$identity'?", 'Confirm', 'YesNo', 'Question')
         if ($confirm -ne 'Yes') { return }
-        Start-AsyncJob -Name "$Action $identity" -ScriptBlock {
-            param($Action, $Identity)
-            switch ($Action) {
-                'RetryQueue'   { Invoke-QueueRetry -QueueIdentity $Identity }
-                'SuspendQueue' { Invoke-QueueSuspend -QueueIdentity $Identity }
-                'ResumeQueue'  { Invoke-QueueResume -QueueIdentity $Identity }
-            }
-        } -Parameters @{ Action = $Action; Identity = $identity } -State @{ Action = $Action; Identity = $identity } -OnComplete {
+        if (-not (& $testSameConnection $stamp "$Verb queue '$identity'")) { return }
+        Start-Request -Request (New-QueueActionRequest -Action $Action -Identity $identity) -Stamp $stamp -State @{ Action = $Action; Identity = $identity } -OnComplete {
             param($r, $state)
             $view = Get-QueueActionView -Action $state.Action -Identity $state.Identity -Result @($r)
             Write-OperatorLog -Action $state.Action -Target $state.Identity -Details $view.LogDetails
             Update-StatusBar $view.Status
+            # The tab shows another server by now, or none
+            if (-not (Test-ShownServer -Stamp $state.Stamp)) { return }
             if ($view.Outcome -eq 'Done') { & $refreshQueues }
             if ($view.Label) {
                 $lblQueueState.Text = $view.Label
@@ -789,10 +757,7 @@ function Show-ExchangeRetryGUI {
             if ($e.RowIndex -lt 0) { return }
             $identity = "$($dgvQueues.Rows[$e.RowIndex].Cells['Identity'].Value)"
             Update-StatusBar "Loading messages for $identity..."
-            Start-AsyncJob -Name "Messages $identity" -ScriptBlock {
-                param($Identity)
-                return @(Get-QueueMessages -QueueIdentity $Identity)
-            } -Parameters @{ Identity = $identity } -OnComplete {
+            Start-Request -Request (New-QueueMessagesRequest -Identity $identity) -OnComplete {
                 param($result)
                 try {
                     $script:LastMessageData = @($result)
@@ -831,81 +796,47 @@ function Show-ExchangeRetryGUI {
         return $sel
     }
 
-    # Shared completion handler: per-item results from lib functions -> status + operator log
-    $reportMessageOpResults = {
-        param($results, $action)
-        $view = Get-MessageActionView -Action $action -Results @($results)
+    # Retry / Suspend / Remove share one flow: take the selected messages, confirm,
+    # run the lib function in a job, write one operator log entry per message. That
+    # also covers a job that failed as a whole, for example without Exchange cmdlets (R5).
+    $reportMessageAction = {
+        param([string]$action, $view)
         foreach ($entry in $view.LogEntries) {
             try { Write-OperatorLog -Action $action -Target $entry.Target -Details $entry.Details } catch {}
         }
         Update-StatusBar $view.Status
     }
+    $runMessageAction = {
+        param([string]$Action, [string]$Verb, [bool]$WithNDR)
+        $sel = @(& $getSelectedMessages)
+        if ($sel.Count -eq 0) { Update-StatusBar 'Select a message first'; return }
+        $ids = @($sel | ForEach-Object { $_.Identity })
+        $stamp = New-RequestStamp
+        $icon = if ($Action -eq 'RemoveMessage') { 'Warning' } else { 'Question' }
+        $msg = Format-MessageActionPrompt -Verb $Verb -Messages $sel -WithNDR:$WithNDR
+        if ([System.Windows.Forms.MessageBox]::Show($msg, 'Confirm', 'YesNo', $icon) -ne 'Yes') { return }
+        if (-not (& $testSameConnection $stamp "$Verb $($ids.Count) message(s)")) { return }
+        $logAction = if ($Action -eq 'RemoveMessage') { "RemoveMessage(NDR=$WithNDR)" } else { $Action }
+        $request = New-MessageActionRequest -Action $Action -Identity $ids -WithNDR $WithNDR
+        Start-Request -Request $request -Stamp $stamp -State @{ Action = $logAction; Ids = $ids } -OnComplete {
+            param($r, $state)
+            & $reportMessageAction $state.Action (Get-MessageActionView -Action $state.Action -Results @($r))
+        } -OnError {
+            param($err, $state)
+            & $reportMessageAction $state.Action (Get-MessageActionFailureView -Action $state.Action -Identity $state.Ids -Reason "$err")
+        }
+    }
 
     $btnMsgRetry.Add_Click({
-        try {
-            $sel = @(& $getSelectedMessages)
-            if ($sel.Count -eq 0) { Update-StatusBar 'Select a message first'; return }
-            $ids = @($sel | ForEach-Object { $_.Identity })
-            $confirm = [System.Windows.Forms.MessageBox]::Show((Format-MessageActionPrompt -Verb 'Retry' -Messages $sel), 'Confirm', 'YesNo', 'Question')
-            if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "RetryMessages ($($ids.Count))" -ScriptBlock {
-                    param($MessageIds)
-                    return @(Invoke-MessageRetry -MessageIdentities $MessageIds)
-                } -Parameters @{ MessageIds = $ids } -OnComplete {
-                    param($r)
-                    & $reportMessageOpResults $r 'RetryMessage'
-                } -OnError {
-                    param($err)
-                    Update-StatusBar "Retry error: $err"
-                }
-            }
-        } catch { Update-StatusBar "Retry messages error: $_" }
+        try { & $runMessageAction 'RetryMessage' 'Retry' $false } catch { Update-StatusBar "Retry messages error: $_" }
     })
     $ctxMsgRetry.Add_Click({ $btnMsgRetry.PerformClick() })
-
     $btnMsgSuspend.Add_Click({
-        try {
-            $sel = @(& $getSelectedMessages)
-            if ($sel.Count -eq 0) { Update-StatusBar 'Select a message first'; return }
-            $ids = @($sel | ForEach-Object { $_.Identity })
-            $confirm = [System.Windows.Forms.MessageBox]::Show((Format-MessageActionPrompt -Verb 'Suspend' -Messages $sel), 'Confirm', 'YesNo', 'Question')
-            if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "SuspendMessages ($($ids.Count))" -ScriptBlock {
-                    param($MessageIds)
-                    return @(Suspend-QueueMessages -MessageIdentities $MessageIds)
-                } -Parameters @{ MessageIds = $ids } -OnComplete {
-                    param($r)
-                    & $reportMessageOpResults $r 'SuspendMessage'
-                } -OnError {
-                    param($err)
-                    Update-StatusBar "Suspend error: $err"
-                }
-            }
-        } catch { Update-StatusBar "Suspend messages error: $_" }
+        try { & $runMessageAction 'SuspendMessage' 'Suspend' $false } catch { Update-StatusBar "Suspend messages error: $_" }
     })
     $ctxMsgSuspend.Add_Click({ $btnMsgSuspend.PerformClick() })
-
     $btnMsgRemove.Add_Click({
-        try {
-            $sel = @(& $getSelectedMessages)
-            if ($sel.Count -eq 0) { Update-StatusBar 'Select a message first'; return }
-            $ids = @($sel | ForEach-Object { $_.Identity })
-            $ndr = $chkNDR.Checked
-            $msg = Format-MessageActionPrompt -Verb 'Remove' -Messages $sel -WithNDR:$ndr
-            $confirm = [System.Windows.Forms.MessageBox]::Show($msg, 'Confirm', 'YesNo', 'Warning')
-            if ($confirm -eq 'Yes') {
-                Start-AsyncJob -Name "RemoveMessages ($($ids.Count))" -ScriptBlock {
-                    param($MessageIds, $WithNDR)
-                    return @(Remove-QueueMessages -MessageIdentities $MessageIds -WithNDR:$WithNDR)
-                } -Parameters @{ MessageIds = $ids; WithNDR = $ndr } -State @{ WithNDR = [bool]$ndr } -OnComplete {
-                    param($r, $state)
-                    & $reportMessageOpResults $r ('RemoveMessage(NDR={0})' -f $state.WithNDR)
-                } -OnError {
-                    param($err)
-                    Update-StatusBar "Remove error: $err"
-                }
-            }
-        } catch { Update-StatusBar "Remove messages error: $_" }
+        try { & $runMessageAction 'RemoveMessage' 'Remove' $chkNDR.Checked } catch { Update-StatusBar "Remove messages error: $_" }
     })
     $ctxMsgRemove.Add_Click({ $btnMsgRemove.PerformClick() })
 
@@ -943,11 +874,8 @@ function Show-ExchangeRetryGUI {
     }
     $refreshErrors = {
         Update-StatusBar 'Refreshing errors...'
-        $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name 'RecentErrors' -ScriptBlock {
-            param($Server, $ScopeError)
-            return Get-RecentErrorRead -Server $Server -ScopeError $ScopeError
-        } -Parameters @{ Server = $scopeVal; ScopeError = (Get-ScopeError) } -OnComplete {
+        $scope = Get-RequestScope
+        Start-Request -Request (New-RecentErrorsRequest @scope) -OnComplete {
             param($result)
             try {
                 $read = @($result) | Select-Object -First 1
@@ -1194,15 +1122,11 @@ function Show-ExchangeRetryGUI {
             $script:TrackEndSetting = $true
             try { $dtpEnd.Value = $endValue } finally { $script:TrackEndSetting = $false }
         }
-        $searchParams = New-TrackingSearchParams -Start $dtpStart.Value -End $endValue `
+        $scope = Get-RequestScope
+        $request = New-MessageTrackingRequest -Start $dtpStart.Value -End $endValue `
             -MessageId $txtTrackMsgId.Text -Sender $txtTrackSender.Text -Recipient $txtTrackRecip.Text `
-            -Subject $txtTrackSubject.Text -EventId "$($cmbEventId.SelectedItem)" -Server (Get-ScopeServers)
-        $searchParams['ScopeError'] = Get-ScopeError
-
-        Start-AsyncJob -Name 'MessageTracking' -ScriptBlock {
-            param($Params)
-            return Get-MessageTrackingRead @Params
-        } -Parameters @{ Params = $searchParams } -OnComplete {
+            -Subject $txtTrackSubject.Text -EventId "$($cmbEventId.SelectedItem)" @scope
+        Start-Request -Request $request -OnComplete {
             param($result)
             try {
                 $read = @($result) | Select-Object -First 1
@@ -1346,15 +1270,13 @@ function Show-ExchangeRetryGUI {
             $mid = "$($dgvTracking.SelectedRows[0].Cells['MessageId'].Value)"
             if (-not $mid) { return }
             Update-StatusBar "Cross-server trace for $mid..."
-            $serverList = Get-ScopeServers
+            $scope = Get-RequestScope
+            $serverList = $scope.Server
             if ($serverList.Count -eq 0) {
-                if (-not $script:ConnectedServer) { Update-StatusBar 'Cross-server trace: connect to a server first'; return }
-                $serverList = @($script:ConnectedServer)
+                if (-not $script:AppState.Connected) { Update-StatusBar 'Cross-server trace: connect to a server first'; return }
+                $serverList = @($script:AppState.Server)
             }
-            Start-AsyncJob -Name "CrossTrace $mid" -ScriptBlock {
-                param($MessageId, $Servers)
-                return @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers)
-            } -Parameters @{ MessageId = $mid; Servers = $serverList } -State @{ MessageId = $mid; Servers = ($serverList -join ', '); ScopeError = (Get-ScopeError) } -OnComplete {
+            Start-Request -Request (New-CrossTraceRequest -MessageId $mid -Server $serverList) -State @{ MessageId = $mid; Servers = ($serverList -join ', '); ScopeError = $scope.ScopeError } -OnComplete {
                 param($result, $state)
                 try {
                     & $showCrossTrace $state (Get-CrossTraceView -Rows @($result) -ScopeError $state.ScopeError)
@@ -1479,19 +1401,8 @@ function Show-ExchangeRetryGUI {
     $btnProtoLoad.Add_Click({
         if (-not $txtProtoPath.Text) { return }
         Update-StatusBar 'Parsing protocol logs...'
-        $logPath = $txtProtoPath.Text
-        $maxFiles = [int]$nudProtoMax.Value
-        $filterText = $txtProtoFilter.Text
-        Start-AsyncJob -Name 'ProtocolLogs' -ScriptBlock {
-            param($LogPath, $MaxFiles, $Filter)
-            $unread = New-Object System.Collections.ArrayList
-            $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Unread = $unread }
-            if ($Filter) { $p['Filter'] = $Filter }
-            # A missing command or parameter ends only its statement: without the
-            # rethrow the tab would show 0 entries as if the logs were read
-            try { $rows = @(Parse-SmtpProtocolLog @p) } catch { throw }
-            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
-        } -Parameters @{ LogPath = $logPath; MaxFiles = $maxFiles; Filter = $filterText } -OnComplete {
+        $request = New-ProtocolLogRequest -LogPath $txtProtoPath.Text -MaxFiles ([int]$nudProtoMax.Value) -Filter $txtProtoFilter.Text
+        Start-Request -Request $request -OnComplete {
             param($result)
             try {
                 $read = @($result) | Select-Object -First 1
@@ -1534,17 +1445,14 @@ function Show-ExchangeRetryGUI {
     }
     # The connection decides the server, not the text in the server field (B6)
     $getLoggingServer = {
-        if ($script:Connected -and $script:ConnectedServer) { return $script:ConnectedServer }
+        if ($script:AppState.Connected) { return $script:AppState.Server }
         $lblLoggingStatus.Text = 'Connect to a server first'
         Update-StatusBar 'Protocol logging: connect to a server first'
     }
     $refreshLoggingStatus = {
         $serverVal = & $getLoggingServer
         if (-not $serverVal) { return }
-        Start-AsyncJob -Name 'CheckLogging' -ScriptBlock {
-            param($Server)
-            return Get-TransportLoggingStatus -Server $Server
-        } -Parameters @{ Server = $serverVal } -OnComplete {
+        Start-Request -Request (New-LoggingStatusRequest -Server $serverVal) -OnComplete {
             param($result)
             try {
                 $script:LastLoggingStatus = @($result) | Select-Object -First 1
@@ -1567,16 +1475,18 @@ function Show-ExchangeRetryGUI {
         if (-not $serverVal) { return }
         $logType = & $getProtoLogType
         Update-StatusBar "Reading logging state of $serverVal..."
-        Start-AsyncJob -Name 'CheckLogging' -ScriptBlock {
-            param($Server)
-            return Get-TransportLoggingStatus -Server $Server
-        } -Parameters @{ Server = $serverVal } -State @{ Server = $serverVal; LogType = $logType } -OnComplete {
+        # A check that still runs is older than this read
+        $null = New-RequestStamp -Slot 'LoggingStatus'
+        $request = New-LoggingStatusRequest -Server $serverVal -ForChange
+        Start-Request -Request $request -State @{ Server = $serverVal; LogType = $logType; Click = (New-RequestStamp) } -OnStale {
+            param($result, $state)
+            $null = & $testSameConnection $state.Click 'Protocol logging change'
+        } -OnComplete {
             param($result, $state)
             try {
-                if (-not (Test-ConnectedTo $state.Server)) { & $showConnectionChanged $state.Server; return }
                 $script:LastLoggingStatus = @($result) | Select-Object -First 1
                 & $showLoggingState
-                & $confirmLoggingChange $state.Server $state.LogType
+                & $confirmLoggingChange $state.Server $state.LogType $state.Click
             } catch {
                 Update-StatusBar "Logging change error: $_"
             }
@@ -1586,16 +1496,8 @@ function Show-ExchangeRetryGUI {
         }
     })
 
-    $showConnectionChanged = {
-        param([string]$server)
-        $now = if ($script:Connected) { "connected to $($script:ConnectedServer)" } else { 'disconnected' }
-        $text = "Protocol logging not changed: it was asked for $server, but the window is now $now"
-        Update-StatusBar $text
-        [System.Windows.Forms.MessageBox]::Show($text, 'Protocol Logging', 'OK', 'Warning')
-    }
-
     $confirmLoggingChange = {
-        param([string]$server, [string]$type)
+        param([string]$server, [string]$type, [hashtable]$stamp)
         $view = Get-ProtocolLoggingView -Status $script:LastLoggingStatus -LogType $type
         if (-not $view.Known) {
             [System.Windows.Forms.MessageBox]::Show("Nothing was changed: $($view.Reason)", 'Protocol Logging', 'OK', 'Warning')
@@ -1607,26 +1509,22 @@ function Show-ExchangeRetryGUI {
         }
         $confirm = [System.Windows.Forms.MessageBox]::Show((Format-ProtocolLoggingPrompt -View $view -Server $server), 'Confirm', 'YesNo', 'Question')
         if ($confirm -ne 'Yes') { Update-StatusBar 'Protocol logging not changed'; return }
-        # Jobs finish while the question is open: a Connect may have switched servers (S3)
-        if (-not (Test-ConnectedTo $server)) { & $showConnectionChanged $server; return }
+        if (-not (& $testSameConnection $stamp 'Protocol logging change')) { return }
 
         $target = if ($view.Kind -eq 'Send') { 'organization' } else { $server }
         $logState = @{ Action = "$($view.Action)$($type)Logging"; Target = $target; Connectors = ($view.Connectors -join '; ') }
         Update-StatusBar "$($view.Action) $type logging..."
-        Start-AsyncJob -Name "$($view.Action) $type" -ScriptBlock {
-            param($Server, $LogType, $Enabled, $Connector)
-            Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector
-        } -Parameters @{ Server = $server; LogType = $type; Enabled = $view.NewState; Connector = $view.Connectors } -State $logState -OnComplete {
+        Start-Request -Request (New-LoggingChangeRequest -Server $server -LogType $type -View $view) -Stamp $stamp -State $logState -OnComplete {
             param($result, $state)
             Write-OperatorLog -Action $state.Action -Target $state.Target -Details "OK: $($state.Connectors)"
             Update-StatusBar "$($state.Action): done"
-            & $refreshLoggingStatus
+            if (Test-ShownServer -Stamp $state.Stamp) { & $refreshLoggingStatus }
         } -OnError {
             param($err, $state)
             # Some connectors may have changed before the error: read the state again
             Write-OperatorLog -Action $state.Action -Target $state.Target -Details "FAILED: $err (connectors: $($state.Connectors))"
             Update-StatusBar "$($state.Action) error: $err"
-            & $refreshLoggingStatus
+            if (Test-ShownServer -Stamp $state.Stamp) { & $refreshLoggingStatus }
             [System.Windows.Forms.MessageBox]::Show("Error: $err", 'Logging Error', 'OK', 'Error')
         }
     }
@@ -1711,16 +1609,7 @@ function Show-ExchangeRetryGUI {
     $btnLogSearch.Add_Click({
         if (-not $txtLogPath.Text -or -not $txtLogPattern.Text) { return }
         Update-StatusBar 'Searching logs...'
-        $logPathVal = $txtLogPath.Text
-        $patternVal = $txtLogPattern.Text
-        Start-AsyncJob -Name 'LogSearch' -ScriptBlock {
-            param($LogPath, $Pattern)
-            $unread = New-Object System.Collections.ArrayList
-            # A missing command or parameter ends only its statement: without the
-            # rethrow the tab would show 0 entries as if the logs were read
-            try { $rows = @(Search-TransportLogs -LogPath $LogPath -Pattern $Pattern -Unread $unread) } catch { throw }
-            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
-        } -Parameters @{ LogPath = $logPathVal; Pattern = $patternVal } -OnComplete {
+        Start-Request -Request (New-LogSearchRequest -LogPath $txtLogPath.Text -Pattern $txtLogPattern.Text) -OnComplete {
             param($result)
             try {
                 $read = @($result) | Select-Object -First 1
@@ -1909,28 +1798,10 @@ function Show-ExchangeRetryGUI {
     $tabDNS.Controls.Add($dnsToolbar)
 
     $btnDnsCheck.Add_Click({
-        if (-not $txtDnsDomain.Text) { return }
         $domain = $txtDnsDomain.Text.Trim()
-        $extDns = $txtDnsExternal.Text.Trim()
+        if (-not $domain) { return }
         Update-StatusBar "Checking DNS for $domain (internal + external)..."
-        Start-AsyncJob -Name "DNS $domain" -ScriptBlock {
-            param($Domain, $ExternalDns)
-            # Internal view: the system resolver (usually AD DNS with the internal zone).
-            # External view: a public resolver, i.e. what the rest of the world sees.
-            $internal = Test-DomainMailHealth -Domain $Domain
-            $external = $null
-            $externalError = $null
-            if ($ExternalDns) {
-                try { $external = Test-DomainMailHealth -Domain $Domain -DnsServer $ExternalDns }
-                catch { $externalError = "$_" }
-            }
-            return @{
-                Internal      = $internal
-                External      = $external
-                ExternalDns   = $ExternalDns
-                ExternalError = $externalError
-            }
-        } -Parameters @{ Domain = $domain; ExternalDns = $extDns } -State @{ Domain = $domain } -OnComplete {
+        Start-Request -Request (New-DnsHealthRequest -Domain $domain -ExternalDns $txtDnsExternal.Text.Trim()) -State @{ Domain = $domain } -OnComplete {
             param($result, $state)
             try {
                 $data = @($result) | Select-Object -First 1
@@ -1972,9 +1843,7 @@ function Show-ExchangeRetryGUI {
     }
     $btnLoadRules.Add_Click({
         Update-StatusBar 'Loading transport rules...'
-        Start-AsyncJob -Name 'TransportRules' -ScriptBlock {
-            return @(Get-ExchangeTransportRules)
-        } -OnComplete {
+        Start-Request -Request (New-TransportRulesRequest) -OnComplete {
             param($result)
             try {
                 $script:LastRulesData = @($result)
@@ -2049,12 +1918,7 @@ function Show-ExchangeRetryGUI {
     }
     $btnLoadCerts.Add_Click({
         Update-StatusBar 'Loading certificates...'
-        Start-AsyncJob -Name 'Certificates' -ScriptBlock {
-            $certs = @(Get-ExchangeCertificates)
-            $failures = New-Object System.Collections.ArrayList
-            $bindings = @(Get-ConnectorCertificateBindings -Failures $failures)
-            return @{ Certs = $certs; Bindings = $bindings; Failures = @($failures) }
-        } -OnComplete {
+        Start-Request -Request (New-CertificatesRequest) -OnComplete {
             param($result)
             try {
                 $data = @($result) | Select-Object -First 1
@@ -2154,17 +2018,9 @@ function Show-ExchangeRetryGUI {
 
     $btnConnLogLoad.Add_Click({
         if (-not $txtConnLogPath.Text) { return }
-        $connPath = $txtConnLogPath.Text
-        $maxFiles = [int]$nudConnLogMax.Value
         Update-StatusBar 'Parsing connectivity logs...'
-        Start-AsyncJob -Name 'ConnectivityLogs' -ScriptBlock {
-            param($LogPath, $MaxFiles)
-            $unread = New-Object System.Collections.ArrayList
-            # A missing command or parameter ends only its statement: without the
-            # rethrow the tab would show 0 entries as if the logs were read
-            try { $rows = @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles -Unread $unread) } catch { throw }
-            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
-        } -Parameters @{ LogPath = $connPath; MaxFiles = $maxFiles } -OnComplete {
+        $request = New-ConnectivityLogRequest -LogPath $txtConnLogPath.Text -MaxFiles ([int]$nudConnLogMax.Value)
+        Start-Request -Request $request -OnComplete {
             param($result)
             try {
                 $read = @($result) | Select-Object -First 1
@@ -2272,26 +2128,9 @@ function Show-ExchangeRetryGUI {
     $btnLoadStats.Add_Click({
         Update-StatusBar 'Loading statistics...'
         $periodText = $cmbStatsPeriod.SelectedItem.ToString()
-        $hours = switch ($periodText) {
-            'Last 1h'  { 1 }
-            'Last 6h'  { 6 }
-            'Last 24h' { 24 }
-            'Last 7d'  { 168 }
-            default    { 24 }
-        }
-        $statsParams = @{
-            Start = (Get-Date).AddHours(-$hours)
-            End   = Get-Date
-        }
-        $scopeVal = Get-ScopeServers
-        if (@($scopeVal).Count -gt 0) { $statsParams['Server'] = $scopeVal }
-        $statsParams['ScopeError'] = Get-ScopeError
-
-        # Every event of the period, the same reader as the Dashboard and Summary (W1)
-        Start-AsyncJob -Name "Statistics ($periodText)" -ScriptBlock {
-            param($Params)
-            return Get-StatisticsData @Params
-        } -Parameters @{ Params = $statsParams } -State @{ Period = $periodText } -OnComplete {
+        $scope = Get-RequestScope
+        $request = New-StatisticsRequest -Period $periodText @scope
+        Start-Request -Request $request -State @{ Period = $periodText } -OnComplete {
             param($result, $state)
             try {
                 $data = @($result) | Select-Object -First 1
@@ -2379,13 +2218,8 @@ function Show-ExchangeRetryGUI {
     $btnRunReport.Add_Click({
         $reportType = $cmbReportType.SelectedItem.ToString()
         Update-StatusBar "Running $reportType report..."
-        $scopeVal = Get-ScopeServers
-        Start-AsyncJob -Name "Report: $reportType" -ScriptBlock {
-            param($ReportType, $Server, $ScopeError)
-            $p = @{ ReportType = $ReportType; ScopeError = $ScopeError }
-            if (@($Server).Count -gt 0) { $p['Server'] = $Server }
-            return (Get-TransportReportData @p)
-        } -Parameters @{ ReportType = $reportType; Server = $scopeVal; ScopeError = (Get-ScopeError) } -State @{ ReportType = $reportType } -OnComplete {
+        $scope = Get-RequestScope
+        Start-Request -Request (New-ReportRequest -ReportType $reportType @scope) -State @{ ReportType = $reportType } -OnComplete {
             param($result, $state)
             try {
                 $script:LastReportText = $result
@@ -2460,13 +2294,47 @@ function Show-ExchangeRetryGUI {
         Update-StatusBar "Log paths: $reason"
     }
 
-    # Helper: finish connect UI (shared by EMS and remote paths)
+    # Helper: empty the tabs that show the connected server. Rows of the earlier
+    # server under the name of the new one would be taken for its own, and an action
+    # on them would go to the wrong place. Header Analyzer and the DNS results do not
+    # depend on the connection and stay.
+    $clearServerTabs = {
+        param([string]$text)
+        $script:LastDashboardData = $null
+        foreach ($n in 'LastQueueData', 'LastMessageData', 'LastErrorData', 'LastTrackingResults', 'LastProtocolData',
+            'LastLogSearchResults', 'LastRulesData', 'LastCertData', 'LastConnLogData', 'ConnLogUnread') {
+            Set-Variable -Scope Script -Name $n -Value @()
+        }
+        foreach ($k in @($script:StatsByTab.Keys)) { $script:StatsByTab[$k] = @() }
+        $script:LastQueueTime = $null
+        $script:LastReportText = $null
+        $script:LastLoggingStatus = $null
+        $script:HighlightedMessageId = $null
+        # Typing in the filter must not turn 'no data' into '0 / 0 entries'
+        $script:ConnLogFailed = $true
+        foreach ($grid in $dgvQueues, $dgvMessages, $dgvErrors, $dgvTracking, $dgvProtocol, $dgvLogSearch, $dgvRules, $dgvCerts, $dgvConnLog,
+            $dgvStatSender, $dgvStatRecip, $dgvStatDomain, $dgvStatHourly, $dgvStatConnector) {
+            Set-DGVData -DGV $grid -Data @()
+        }
+        foreach ($label in $lblQueueState, $lblErrorSummary, $lblTrackCount, $lblProtoCount, $lblLogCount, $lblConnLogCount,
+            $lblRulesState, $lblCertsState, $lblStatsState, $lblAlerts) {
+            $label.Text = $text
+            $label.ForeColor = [System.Drawing.Color]::DimGray
+        }
+        $lblAlerts.Text = "ALERTS: $text"
+        foreach ($box in $txtDashboard, $txtAlerts, $txtReport) { $box.Text = $text }
+        foreach ($item in $lblMsgState, $lblLoggingStatus, $txtLogContext, $txtCertBindings) { $item.Text = '' }
+        foreach ($bar in $barProtoState, $barLogState, $barConnLogState) { $bar.Text = ''; $bar.Visible = $false }
+        $txtDnsDomain.Items.Clear()
+        & $showLoggingState
+        & $setLogPaths $null
+    }
+
+    # Helper: show the connection that Set-AppConnected has just registered
     $completeConnect = {
-        param([string]$server, $transportServers, [string]$serversError)
-        $script:Connected = $true
-        $script:ConnectedServer = $server
-        $script:TransportServers = @($transportServers | Where-Object { $_ })
-        $script:TransportServersError = $serversError
+        $server = $script:AppState.Server
+        $serversError = $script:AppState.TransportServersError
+        & $clearServerTabs "No data from $server yet"
 
         $lblConnStatus.Text = "Connected: $server"
         $lblConnStatus.ForeColor = [System.Drawing.Color]::Green
@@ -2482,10 +2350,7 @@ function Show-ExchangeRetryGUI {
         # Populate scope combo
         $script:ScopeCombo.Items.Clear()
         [void]$script:ScopeCombo.Items.Add('(All Servers)')
-        foreach ($ts in $script:TransportServers) {
-            $name = if ($ts -is [string]) { $ts } else { $ts.Name }
-            [void]$script:ScopeCombo.Items.Add($name)
-        }
+        foreach ($name in $script:AppState.TransportServers) { [void]$script:ScopeCombo.Items.Add($name) }
         $script:ScopeCombo.SelectedIndex = 0
         # Restore last used scope if it still exists
         try {
@@ -2499,14 +2364,8 @@ function Show-ExchangeRetryGUI {
         Update-StatusBar "Connected to $server"
 
         # Fetch log paths from transport config
-        & $setLogPaths $null
-        Start-AsyncJob -Name 'LogPaths' -ScriptBlock {
-            param($Server)
-            return Get-TransportLogPaths -Server $Server
-        } -Parameters @{ Server = $server } -State @{ Server = $server } -OnComplete {
-            param($result, $state)
-            # An answer of the server connected before must not touch the paths of this one
-            if (-not (Test-ConnectedTo $state.Server)) { return }
+        Start-Request -Request (New-LogPathsRequest -Server $server) -OnComplete {
+            param($result)
             try {
                 $paths = ConvertTo-LogPathTable -Paths (@($result) | Select-Object -First 1)
                 if (-not $paths['ServerName']) { throw 'the server returned no transport service' }
@@ -2519,15 +2378,12 @@ function Show-ExchangeRetryGUI {
                 & $showLogPathsFailure "$_"
             }
         } -OnError {
-            param($err, $state)
-            if (-not (Test-ConnectedTo $state.Server)) { return }
+            param($err)
             & $showLogPathsFailure "$err"
         }
 
         # Populate the DNS check dropdown with the organization's accepted domains
-        Start-AsyncJob -Name 'AcceptedDomains' -ScriptBlock {
-            return @(Get-ExchangeAcceptedDomains)
-        } -OnComplete {
+        Start-Request -Request (New-AcceptedDomainsRequest) -OnComplete {
             param($result)
             try {
                 $txtDnsDomain.Items.Clear()
@@ -2555,15 +2411,15 @@ function Show-ExchangeRetryGUI {
 
     # Helper: a Connect that failed. An earlier connection, if any, still works
     # (its module stays registered), so say so instead of 'Connection failed' (V2)
-    $script:ConnectedServer = $null
     $showConnectFailure = {
         param([string]$server, [string]$reason)
         $btnConnect.Enabled = $true
-        if ($script:Connected -and $script:ConnectedServer) {
-            $lblConnStatus.Text = "Connected: $($script:ConnectedServer) (connect to $server failed)"
+        if ($script:AppState.Connected) {
+            $lblConnStatus.Text = "Connected: $($script:AppState.Server) (connect to $server failed)"
             $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
-            $txtServer.Text = $script:ConnectedServer
+            $txtServer.Text = $script:AppState.Server
         } else {
+            $btnDisconnect.Visible = $false
             $lblConnStatus.Text = 'Connection failed'
             $lblConnStatus.ForeColor = [System.Drawing.Color]::Red
         }
@@ -2571,11 +2427,9 @@ function Show-ExchangeRetryGUI {
     }
 
     # Helper: the new module is registered, so jobs go to the new server, but the
-    # rest of completeConnect failed. State and label follow the module (W6).
+    # rest of completeConnect failed. The label follows the module (W6).
     $showConnectSetupError = {
         param([string]$server, [string]$reason)
-        $script:Connected = $true
-        $script:ConnectedServer = $server
         $btnConnect.Enabled = $true
         $btnDisconnect.Visible = $true
         $txtServer.Text = $server
@@ -2595,36 +2449,32 @@ function Show-ExchangeRetryGUI {
         $lblConnStatus.Text = 'Connecting...'
         $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,150,0)
         $btnConnect.Enabled = $false
+        # Also before the first connection: it cancels a Connect that hangs
+        $btnDisconnect.Visible = $true
 
-        if ($script:IsEMS) {
-            # Already inside Exchange Management Shell - cmdlets are loaded, no PSSession needed
-            try {
-                $list = Get-TransportServerList
-                & $completeConnect $server $list.Servers $list.Error
-            } catch {
-                & $showConnectFailure $server "EMS connect error: $_"
-            }
-        } else {
-            # Remote connection via PSSession
-            # Open-ExchangeRemoteModule throws when the module was not exported, so
-            # the job fails and OnError reports why; nothing is marked Connected.
-            # With a registered snap-in the jobs load Exchange cmdlets from it, so a
-            # failed export is only a warning there (V4).
-            Start-AsyncJob -Name "Connect $server" -ScriptBlock {
-                param($Server, $AllowMissingModule)
-                return Open-ExchangeRemoteModule -Server $Server -AllowMissingModule:$AllowMissingModule
-            } -Parameters @{ Server = $server; AllowMissingModule = [bool]$script:ExchangeSnapin } -State @{ Server = $server } -OnComplete {
+        # One job for both ways: inside the Exchange Management Shell it checks the
+        # server with the snap-in the other jobs use, elsewhere it exports a module
+        $request = New-ConnectRequest -Server $server -InShell ([bool]($script:IsEMS -and $script:ExchangeSnapin)) `
+            -AllowMissingModule ([bool]$script:ExchangeSnapin)
+        try {
+            Start-Request -Request $request -State @{ Server = $server } -OnStale {
+                param($result, $state)
+                # Disconnect was pressed meanwhile; nobody else knows this module folder
+                & $removeRemoteModule "$($result.ModulePath)"
+            } -OnComplete {
                 param($result, $state)
                 $switched = $false
                 try {
-                    if ($result.ModuleWarning) { Write-AsyncLog WARN "$($result.ModuleWarning); jobs use snap-in $($script:ExchangeSnapin)" }
+                    $new = @($result) | Select-Object -First 1
+                    if ($new.ModuleWarning) { Write-AsyncLog WARN "$($new.ModuleWarning); jobs use snap-in $($script:ExchangeSnapin)" }
                     # The module was exported in the Connect job's runspace; register it
                     # before completeConnect starts the first background jobs
                     $oldModule = Get-AsyncExchangeModule
-                    Set-AsyncExchangeModule -Path $result.ModulePath
+                    Set-AsyncExchangeModule -Path $new.ModulePath
+                    Set-AppConnected -Server $state.Server -TransportServers $new.TransportServers -TransportServersError $new.TransportServersError
                     $switched = $true
-                    if ($oldModule -and $oldModule -ne $result.ModulePath) { & $removeRemoteModule $oldModule }
-                    & $completeConnect $state.Server $result.TransportServers $result.TransportServersError
+                    if ($oldModule -and $oldModule -ne $new.ModulePath) { & $removeRemoteModule $oldModule }
+                    & $completeConnect
                 } catch {
                     if ($switched) {
                         # Jobs already run against the new server: the label must say so,
@@ -2639,19 +2489,27 @@ function Show-ExchangeRetryGUI {
                 & $showConnectFailure $state.Server "$err"
                 [System.Windows.Forms.MessageBox]::Show("Failed to connect to $($state.Server): $err",'Connection Error','OK','Error')
             }
+        } catch {
+            & $showConnectFailure $server "$_"
         }
     })
 
     $btnDisconnect.Add_Click({
         try {
-            $script:Connected = $false
-            $script:ConnectedServer = $null
+            Set-AppDisconnected
             $oldModule = Get-AsyncExchangeModule
             Set-AsyncExchangeModule -Path $null
             & $removeRemoteModule $oldModule
             $lblConnStatus.Text = 'Disconnected'
             $lblConnStatus.ForeColor = [System.Drawing.Color]::Gray
             $btnDisconnect.Visible = $false
+            # A Connect that was still running is cancelled
+            $btnConnect.Enabled = $true
+            & $clearServerTabs 'Disconnected'
+            # The servers of that connection are no choice any more
+            $script:ScopeCombo.Items.Clear()
+            [void]$script:ScopeCombo.Items.Add('(All Servers)')
+            $script:ScopeCombo.SelectedIndex = 0
             Update-StatusBar 'Disconnected'
         } catch {}
     })
@@ -2665,10 +2523,9 @@ function Show-ExchangeRetryGUI {
     $autoRefreshTimer.Interval = $interval
 
     $autoRefreshTimer.Add_Tick({
-        if (-not $script:Connected) { return }
-        # Only auto-refresh if no jobs are currently running (avoid pileup)
-        $running = Get-RunningJobCount
-        if ($running -gt 0) { return }
+        if (-not $script:AppState.Connected) { return }
+        # Not while an answer is still awaited (avoid pileup)
+        if ((Get-AwaitedJobCount) -gt 0) { return }
         try {
             & $refreshDashboard
             & $refreshQueues
@@ -2744,7 +2601,8 @@ function Show-ExchangeRetryGUI {
             $settings.WindowWidth = $form.Width
             $settings.WindowHeight = $form.Height
             $settings.LastServer = $txtServer.Text
-            if ($script:ScopeCombo.SelectedItem) {
+            # Disconnected, the box has no servers: keep the scope saved before
+            if ($script:AppState.Connected -and $script:ScopeCombo.SelectedItem) {
                 $settings.LastScope = $script:ScopeCombo.SelectedItem.ToString()
             }
             $settings.SplitterPositions = @{
@@ -2757,6 +2615,11 @@ function Show-ExchangeRetryGUI {
         # Stop timers
         try { $asyncPoller.Stop(); $asyncPoller.Dispose() } catch {}
         try { $autoRefreshTimer.Stop(); $autoRefreshTimer.Dispose() } catch {}
+
+        # An action cut off here must not go without a trace
+        try {
+            foreach ($e in @(Get-UnfinishedActionEntry -Jobs $script:AsyncJobs)) { Write-OperatorLog -Action $e.Action -Target $e.Target -Details $e.Details }
+        } catch {}
 
         # Cleanup async jobs
         try {

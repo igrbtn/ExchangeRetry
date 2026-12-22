@@ -274,7 +274,9 @@ function Write-OperatorLog {
         } | Export-Csv -Path $logFile -Append -NoTypeInformation -Encoding UTF8
     }
     catch {
-        Write-Verbose "Write-OperatorLog error: $_"
+        # Usually the file is open in Excel. The CLI has no job console.
+        $text = "operator log not written ($Action $Target $Details): $_"
+        if (Get-Command Write-AsyncLog -ErrorAction SilentlyContinue) { Write-AsyncLog ERROR $text } else { Write-Warning $text }
     }
 }
 

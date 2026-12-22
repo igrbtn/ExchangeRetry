@@ -410,7 +410,7 @@ Describe 'GUI wiring of W2, W3, W5' {
     BeforeAll {
         $gui = Join-Path $script:RepoRoot 'ExchangeRetry.ps1'
         $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile($gui, [ref]$null, [ref]$null)
-        $script:Jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-AsyncJob' }, $true))
+        $script:Jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' }, $true))
         # Scriptblock passed to <Control>.Add_<Event>(...)
         $script:Handler = {
             param([string]$Control, [string]$Event)
@@ -421,7 +421,7 @@ Describe 'GUI wiring of W2, W3, W5' {
     }
 
     It 'a failed Dashboard job replaces the alerts with the unavailable view (W2)' {
-        $job = @($script:Jobs | Where-Object { $_.Extent.Text -match "-Name 'Dashboard'" })
+        $job = @($script:Jobs | Where-Object { $_.Extent.Text -match 'New-DashboardRequest' })
         $job.Count | Should -Be 1
         $els = $job[0].CommandElements
         $i = [array]::IndexOf(@($els | ForEach-Object { if ($_ -is [System.Management.Automation.Language.CommandParameterAst]) { $_.ParameterName } else { '' } }), 'OnError')
@@ -441,8 +441,11 @@ Describe 'GUI wiring of W2, W3, W5' {
 
     It 'every message action confirms with the list of messages (W3)' {
         foreach ($btn in 'btnMsgRetry', 'btnMsgSuspend', 'btnMsgRemove') {
-            & $script:Handler $btn 'Click' | Should -Match 'Format-MessageActionPrompt' -Because $btn
+            & $script:Handler $btn 'Click' | Should -Match '& \$runMessageAction ' -Because $btn
         }
+        $flow = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($a.Left)" -eq '$runMessageAction' }, $true).Extent.Text
+        $flow.IndexOf('Format-MessageActionPrompt') | Should -BeGreaterThan 0
+        $flow.IndexOf('Format-MessageActionPrompt') | Should -BeLessThan $flow.IndexOf('Start-Request')
     }
 
     It "'Now' makes End follow the clock again and updates the indicator (W5)" {

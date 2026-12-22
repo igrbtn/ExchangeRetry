@@ -162,6 +162,7 @@ Dashboard, Summary report, Statistics and the CLI summary read every tracking ev
 $env:EXCHANGE_SERVER = "exchange01.domain.local"
 .\ExchangeRetry.ps1  # auto-fills server field
 ```
+It comes before the server of the last run; without both, the local server is used inside the Exchange Management Shell.
 
 ## Message Tracking EventId Colors
 
@@ -231,6 +232,8 @@ ExchangeRetry/
 |   +-- Views.ps1               # Texts, table rows and row levels for a window
 |   +-- AsyncRunner.ps1         # Async framework (runspaces, EMS snap-in), no controls
 |   +-- AsyncRunnerWinForms.ps1 # Job console, progress bar, poller timer
+|   +-- AppState.ps1            # Connection state, which answers are still current
+|   +-- Requests.ps1            # What each job runs, Start-Request
 +-- tests/
 |   +-- ExchangeRetry.Tests.ps1 # Syntax + AST call-site validation, lib unit tests
 |   +-- ExchangeTrace.Tests.ps1 # Header/log parsing and export tests
@@ -243,6 +246,8 @@ ExchangeRetry/
 |   +-- Views.Tests.ps1         # Texts, rows and levels of lib/Views.ps1
 |   +-- AsyncRunner.Tests.ps1   # Job runner without a window, order of events
 |   +-- SourceFailure.Tests.ps1 # A failed read: error on the tab, empty table
+|   +-- Requests.Tests.ps1      # Every request against the real function signatures
+|   +-- AppState.Tests.ps1      # Connect, Disconnect, failure; late answers are dropped
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -267,6 +272,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.7.12** - Preparation for the new window (T-39). Only the last request of a tab is shown: a slow answer of an earlier search, of the server connected before or from before Disconnect no longer replaces the current rows, the job console names it as STALE. Connect and Disconnect empty the tabs of the earlier server (Header Analyzer and the DNS result stay). A queue, message or protocol logging action whose question was still open while the connection changed is not run, and the window says so. Inside the Exchange Management Shell Connect runs as a job like the remote one and refuses a server that Exchange does not know. Disconnect cancels a Connect that still runs, also the first one. `EXCHANGE_SERVER` fills the server field. A message action whose job failed as a whole is written to the operator log as UNKNOWN, so is an action cut off by closing the window; an operator log that cannot be written is reported in the job console.
 
 **0.7.11** - Preparation for the new window (T-38), the window itself looks as before. A failed or incomplete read is shown on its tab: Protocol Logs, Log Search and Connectivity Logs empty the table and show the reason and the time instead of keeping the rows of the earlier request; log files that could not be read are named and the counter says INCOMPLETE; a failed report can no longer be saved as the earlier one; after a reconnect the log paths of the previous server are dropped. Cross-Server Trace keeps the Subject column and names the servers that did not answer. Alerts that could not be evaluated show UNAVAILABLE instead of All clear. Protocol Logs takes the path of the selected log type. The progress indicator shows from the start of a job, the Jobs and Clear buttons are inside the window and work. Certificates no longer shows an empty ERROR line. Header Analyzer clears the hops and X-headers of the earlier message when the new text has none. The Connectivity Logs filter looks for the typed text literally, `*` is no wildcard any more. On PowerShell 5.1 the log tabs and the CLI now also read log files in subfolders, as their message always said.
 

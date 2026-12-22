@@ -7,6 +7,7 @@ BeforeAll {
     . (Join-Path $script:RepoRoot 'lib/Diagnostics.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
     . (Join-Path $script:RepoRoot 'lib/Views.ps1')
+    . (Join-Path $script:RepoRoot 'lib/Requests.ps1')
 
     $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
     # Scriptblock assigned to a variable of the window, as code of this file
@@ -16,12 +17,20 @@ BeforeAll {
             $n.Right -is [System.Management.Automation.Language.CommandExpressionAst] -and $n.Right.Expression -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true)
         [scriptblock]::Create($a.Right.Expression.ScriptBlock.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
     }
-    # OnComplete or OnError of the job with this name
+    # OnComplete or OnError of the request made by New-<Job>Request; the request is an
+    # argument of Start-Request or a variable assigned right before it
     $script:Callback = {
         param([string]$Job, [string]$Kind)
-        $call = @($script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Start-AsyncJob' -and
-            $n.CommandElements[2].Extent.Text.Trim("'`"") -like $Job }, $true))
-        if ($call.Count -ne 1) { throw "$($call.Count) jobs named $Job" }
+        $call = @($script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Start-Request' }, $true) | Where-Object {
+            $arg = $_.CommandElements[2]
+            if ($arg -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $block = $_.Parent
+                while ($block -isnot [System.Management.Automation.Language.NamedBlockAst]) { $block = $block.Parent }
+                $arg = $block.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($_.Left)" -eq '$request' } | Select-Object -Last 1
+            }
+            $arg.Extent.Text -match "New-${Job}Request\b"
+        })
+        if ($call.Count -ne 1) { throw "$($call.Count) requests New-${Job}Request" }
         $els = $call[0].CommandElements
         for ($i = 0; $i -lt $els.Count; $i++) {
             if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -eq $Kind) {
@@ -78,13 +87,13 @@ Describe 'A failed job empties its tab' {
 
     It '<Job>: the error is on the tab, the grid and the export data are empty' -TestCases @(
         @{ Job = 'Queues'; Grid = 'dgvQueues'; Data = 'LastQueueData'; Label = 'lblQueueState' }
-        @{ Job = 'Messages *'; Grid = 'dgvMessages'; Data = 'LastMessageData'; Label = 'lblMsgState' }
+        @{ Job = 'QueueMessages'; Grid = 'dgvMessages'; Data = 'LastMessageData'; Label = 'lblMsgState' }
         @{ Job = 'RecentErrors'; Grid = 'dgvErrors'; Data = 'LastErrorData'; Label = 'lblErrorSummary' }
-        @{ Job = 'ProtocolLogs'; Grid = 'dgvProtocol'; Data = 'LastProtocolData'; Label = 'barProtoState' }
+        @{ Job = 'ProtocolLog'; Grid = 'dgvProtocol'; Data = 'LastProtocolData'; Label = 'barProtoState' }
         @{ Job = 'LogSearch'; Grid = 'dgvLogSearch'; Data = 'LastLogSearchResults'; Label = 'barLogState' }
         @{ Job = 'TransportRules'; Grid = 'dgvRules'; Data = 'LastRulesData'; Label = 'lblRulesState' }
         @{ Job = 'Certificates'; Grid = 'dgvCerts'; Data = 'LastCertData'; Label = 'lblCertsState' }
-        @{ Job = 'ConnectivityLogs'; Grid = 'dgvConnLog'; Data = 'LastConnLogData'; Label = 'barConnLogState' }
+        @{ Job = 'ConnectivityLog'; Grid = 'dgvConnLog'; Data = 'LastConnLogData'; Label = 'barConnLogState' }
     ) {
         Set-Variable -Scope Script -Name $Data -Value @(1, 2)
         & (& $script:Callback $Job 'OnError') 'no answer' @{}
@@ -96,13 +105,13 @@ Describe 'A failed job empties its tab' {
 
     It '<Job>: the same when the rows arrived but could not be shown' -TestCases @(
         @{ Job = 'Queues'; Data = 'LastQueueData'; Label = 'lblQueueState'; Result = @{ Queues = @([PSCustomObject]@{ Identity = 'q' }); Errors = @() } }
-        @{ Job = 'Messages *'; Data = 'LastMessageData'; Label = 'lblMsgState'; Result = @{ Identity = 'm' } }
+        @{ Job = 'QueueMessages'; Data = 'LastMessageData'; Label = 'lblMsgState'; Result = @{ Identity = 'm' } }
         @{ Job = 'RecentErrors'; Data = 'LastErrorData'; Label = 'lblErrorSummary'; Result = @{ Events = @(1); Errors = @() } }
-        @{ Job = 'ProtocolLogs'; Data = 'LastProtocolData'; Label = 'barProtoState'; Result = @{ Rows = @(1); Unread = @() } }
+        @{ Job = 'ProtocolLog'; Data = 'LastProtocolData'; Label = 'barProtoState'; Result = @{ Rows = @(1); Unread = @() } }
         @{ Job = 'LogSearch'; Data = 'LastLogSearchResults'; Label = 'barLogState'; Result = @{ Rows = @(1); Unread = @() } }
         @{ Job = 'TransportRules'; Data = 'LastRulesData'; Label = 'lblRulesState'; Result = @{ Name = 'r' } }
         @{ Job = 'Certificates'; Data = 'LastCertData'; Label = 'lblCertsState'; Result = @{ Certs = @([PSCustomObject]@{ Subject = 'c' }); Bindings = @(); Failures = @() } }
-        @{ Job = 'ConnectivityLogs'; Data = 'LastConnLogData'; Label = 'barConnLogState'; Result = @{ Rows = @([PSCustomObject]@{ a = 1 }); Unread = @() } }
+        @{ Job = 'ConnectivityLog'; Data = 'LastConnLogData'; Label = 'barConnLogState'; Result = @{ Rows = @([PSCustomObject]@{ a = 1 }); Unread = @() } }
     ) {
         $script:BreakGrid = $true
         & (& $script:Callback $Job 'OnComplete') ([PSCustomObject]$Result) @{}
@@ -113,9 +122,9 @@ Describe 'A failed job empties its tab' {
 
     It 'a good read after a failed one takes the error away' {
         $row = [PSCustomObject]@{ a = 1 }
-        foreach ($t in @{ Job = 'ProtocolLogs'; Counter = 'lblProtoCount'; Bar = 'barProtoState'; Text = '1 entries' },
+        foreach ($t in @{ Job = 'ProtocolLog'; Counter = 'lblProtoCount'; Bar = 'barProtoState'; Text = '1 entries' },
             @{ Job = 'LogSearch'; Counter = 'lblLogCount'; Bar = 'barLogState'; Text = '1 entries' },
-            @{ Job = 'ConnectivityLogs'; Counter = 'lblConnLogCount'; Bar = 'barConnLogState'; Text = '1 / 1 entries' }) {
+            @{ Job = 'ConnectivityLog'; Counter = 'lblConnLogCount'; Bar = 'barConnLogState'; Text = '1 / 1 entries' }) {
             & (& $script:Callback $t.Job 'OnError') 'no answer' @{}
             & (& $script:Callback $t.Job 'OnComplete') ([PSCustomObject]@{ Rows = @($row); Unread = @() }) @{}
             (Get-Variable -Name $t.Counter -ValueOnly).Text | Should -Be $t.Text
@@ -128,14 +137,14 @@ Describe 'A failed job empties its tab' {
         $barConnLogState.Text = 'LOG PATHS UNAVAILABLE at 10:00:00: no answer'
         & $applyConnLogFilter
         $barConnLogState.Text | Should -Match '^LOG PATHS'
-        & (& $script:Callback 'ConnectivityLogs' 'OnComplete') ([PSCustomObject]@{ Rows = @(); Unread = @() }) @{}
+        & (& $script:Callback 'ConnectivityLog' 'OnComplete') ([PSCustomObject]@{ Rows = @(); Unread = @() }) @{}
         $barConnLogState.Text | Should -Be ''
     }
 
-    It 'the <Job> job fails when its command is not there, instead of returning no rows' -TestCases @(@{ Job = 'ProtocolLogs' }, @{ Job = 'LogSearch' }, @{ Job = 'ConnectivityLogs' }) {
+    It 'the <Job> job fails when its command is not there, instead of returning no rows' -TestCases @(@{ Job = 'ProtocolLog'; More = @{ LogPath = 'x' } }, @{ Job = 'LogSearch'; More = @{ LogPath = 'x'; Pattern = 'y' } }, @{ Job = 'ConnectivityLog'; More = @{ LogPath = 'x' } }) {
         $ps = [powershell]::Create()
         try {
-            $null = $ps.AddScript((& $script:Callback $Job 'ScriptBlock').ToString()).AddParameter('LogPath', 'x')
+            $null = $ps.AddScript((& "New-${Job}Request" @More).ScriptBlock.ToString()).AddParameter('LogPath', 'x')
             { $ps.Invoke() } | Should -Throw '*is not recognized*'
         } finally { $ps.Dispose() }
     }
@@ -155,7 +164,7 @@ Describe 'A failed job empties its tab' {
 
     It 'a file that was not read is named, also after the filter changes' {
         $read = [PSCustomObject]@{ Rows = @([PSCustomObject]@{ a = 'x' }, [PSCustomObject]@{ a = 'y' }); Unread = @([PSCustomObject]@{ File = 'B.LOG'; Reason = 'locked' }) }
-        & (& $script:Callback 'ConnectivityLogs' 'OnComplete') $read @{}
+        & (& $script:Callback 'ConnectivityLog' 'OnComplete') $read @{}
         $txtConnLogFilter.Text = 'x'
         & $applyConnLogFilter
         $lblConnLogCount.Text | Should -Be '1 / 2 entries, INCOMPLETE'
@@ -163,14 +172,14 @@ Describe 'A failed job empties its tab' {
     }
 
     It 'typing in the filter keeps a failed load failed' {
-        & (& $script:Callback 'ConnectivityLogs' 'OnError') 'no answer' @{}
+        & (& $script:Callback 'ConnectivityLog' 'OnError') 'no answer' @{}
         & $applyConnLogFilter
         $lblConnLogCount.Text | Should -Match '^LOAD FAILED'
     }
 
     It 'a failed report cannot be saved as the earlier one' {
         $script:LastReportText = 'earlier report'
-        & (& $script:Callback 'Report: *' 'OnError') 'no answer' @{}
+        & (& $script:Callback 'Report' 'OnError') 'no answer' @{}
         $script:LastReportText | Should -BeNullOrEmpty
         $txtReport.Text | Should -Match '^REPORT FAILED at .*: no answer$'
     }
@@ -203,14 +212,7 @@ Describe 'Set-DGVData' {
 }
 
 Describe 'Log paths of the connected server' {
-    BeforeAll {
-        # The check of the window itself, not a copy
-        $f = $script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-ConnectedTo' }, $true)
-        Set-Item -Path function:script:Test-ConnectedTo -Value ([scriptblock]::Create($f.Body.Extent.Text.Trim().TrimStart('{').TrimEnd('}')))
-    }
     BeforeEach {
-        $script:Connected = $true
-        $script:ConnectedServer = 'EX1'
         foreach ($n in 'txtProtoPath', 'txtLogPath', 'txtConnLogPath', 'barProtoState', 'barLogState', 'barConnLogState') { Set-Variable -Name $n -Value (New-FakeLabel); (Get-Variable -Name $n -ValueOnly).Text = '' }
         $cmbProtoType = [PSCustomObject]@{ SelectedItem = 'Receive Protocol' }
         $cmbLogType = [PSCustomObject]@{ SelectedItem = 'Message Tracking' }
@@ -220,44 +222,32 @@ Describe 'Log paths of the connected server' {
     }
 
     It 'follow the selected log type' {
-        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{}
         $txtProtoPath.Text, $txtLogPath.Text, $txtConnLogPath.Text | Should -Be @('R', 'T', 'C')
     }
 
     It 'are emptied when they could not be read, and the tabs say so; a good read takes that away' {
         # Connect does this before it starts the job
         & $setLogPaths $null
-        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{}
         "$($txtProtoPath.Text)$($txtLogPath.Text)$($txtConnLogPath.Text)" | Should -Be ''
         $script:LogPaths | Should -BeNullOrEmpty
         foreach ($b in $barProtoState, $barLogState, $barConnLogState) { $b.Text | Should -Match '^LOG PATHS UNAVAILABLE at .*: no answer$'; $b.Visible | Should -BeTrue }
-        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{}
         $barProtoState.Visible | Should -BeFalse
-    }
-
-    It 'an answer of the server connected before changes nothing: <Kind>' -TestCases @(@{ Kind = 'OnError' }, @{ Kind = 'OnComplete' }) {
-        & (& $script:Callback 'LogPaths' 'OnComplete') $script:Paths @{ Server = 'EX1' }
-        $late = if ($Kind -eq 'OnError') { 'timed out' } else { [PSCustomObject]@{ SendProtocolLog = 'S0'; ReceiveProtocolLog = 'R0'; MessageTrackingLog = 'T0'; ConnectivityLog = 'C0'; ServerName = 'EX0' } }
-        & (& $script:Callback 'LogPaths' $Kind) $late @{ Server = 'EX0' }
-        $txtProtoPath.Text, $txtLogPath.Text, $txtConnLogPath.Text | Should -Be @('R', 'T', 'C')
-        $barProtoState.Text | Should -Be ''
-    }
-
-    It 'the job tells its callbacks the server' {
-        (& $script:Assigned 'completeConnect').ToString() | Should -Match "-Parameters @\{ Server = \`$server \} -State @\{ Server = \`$server \} -OnComplete"
     }
 
     It 'a failure keeps a path typed meanwhile and the unread files named on a tab' {
         $txtProtoPath.Text = 'typed'
         $barLogState.Text = 'INCOMPLETE, 1 log file(s) not read: b.LOG'
-        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnError') 'no answer' @{}
         $txtProtoPath.Text | Should -Be 'typed'
         $barLogState.Text | Should -Match '^INCOMPLETE'
         $barProtoState.Text | Should -Match '^LOG PATHS'
     }
 
     It 'an answer without a server is a failure' {
-        & (& $script:Callback 'LogPaths' 'OnComplete') ([PSCustomObject]@{ ServerName = '' }) @{ Server = 'EX1' }
+        & (& $script:Callback 'LogPaths' 'OnComplete') ([PSCustomObject]@{ ServerName = '' }) @{}
         $barProtoState.Text | Should -Match '^LOG PATHS UNAVAILABLE'
     }
 
@@ -271,14 +261,15 @@ Describe 'Log paths of the connected server' {
 
     It 'are dropped at once on Connect' {
         $text = (& $script:Assigned 'completeConnect').ToString()
-        $text.IndexOf('& $setLogPaths $null') | Should -BeGreaterThan 0
-        $text.IndexOf('& $setLogPaths $null') | Should -BeLessThan $text.IndexOf("-Name 'LogPaths'")
+        $text.IndexOf('& $clearServerTabs') | Should -BeGreaterThan 0
+        (& $script:Assigned 'clearServerTabs').ToString() | Should -Match '& \$setLogPaths \$null'
+        $text.IndexOf('& $clearServerTabs') | Should -BeLessThan $text.IndexOf('New-LogPathsRequest')
     }
 }
 
 Describe 'Log files that cannot be read' {
     BeforeAll {
-        Mock Read-LogLines { throw [System.IO.IOException]::new('used by another process') } -ParameterFilter { $Path -like '*bad*' }
+        Mock Read-LogLines { throw [System.IO.IOException]::new('used by another process') } -ParameterFilter { (Split-Path $Path -Leaf) -like 'bad*' }
     }
 
     It '<Name>: rows of the others, the file by name, nothing in the error stream' -TestCases @(

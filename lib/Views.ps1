@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.7.11
+    Version: 0.7.12
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -176,6 +176,21 @@ function Get-MessageActionView {
         })
         Status     = if ($failed.Count -gt 0) { "${Action}: $ok ok, $($failed.Count) failed - $($failed[0].Error)" }
             else { "${Action}: $ok message(s) processed" }
+    }
+}
+
+function Get-MessageActionFailureView {
+    <#
+    .SYNOPSIS
+        The same as Get-MessageActionView when the whole job failed: which messages
+        it reached is not known, so every one of them is logged as unknown (R5).
+    #>
+    [CmdletBinding()]
+    param([string]$Action, [string[]]$Identity = @(), [string]$Reason)
+
+    [PSCustomObject]@{
+        LogEntries = @(foreach ($id in $Identity) { [PSCustomObject]@{ Target = $id; Details = "UNKNOWN, the job failed: $Reason" } })
+        Status     = "${Action}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason"
     }
 }
 

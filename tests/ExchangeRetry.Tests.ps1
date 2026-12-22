@@ -14,6 +14,8 @@ BeforeAll {
         'lib/Views.ps1'
         'lib/AsyncRunner.ps1'
         'lib/AsyncRunnerWinForms.ps1'
+        'lib/Requests.ps1'
+        'lib/AppState.ps1'
     )
 }
 
@@ -181,11 +183,11 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
             $names
         }
 
-        # Every -OnComplete / -OnError scriptblock with the Start-AsyncJob call it belongs to
-        $script:Callbacks = foreach ($cmd in $script:GuiAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-AsyncJob' }, $true)) {
+        # Every -OnComplete / -OnError scriptblock with the Start-Request call it belongs to
+        $script:Callbacks = foreach ($cmd in $script:GuiAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' }, $true)) {
             $els = $cmd.CommandElements
             for ($i = 0; $i -lt $els.Count - 1; $i++) {
-                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnComplete', 'OnError') {
+                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnComplete', 'OnError', 'OnStale') {
                     [PSCustomObject]@{ Call = $cmd; Kind = $els[$i].ParameterName; Block = $els[$i + 1].ScriptBlock }
                 }
             }
@@ -193,7 +195,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
     }
 
     It 'finds the callbacks of every job' {
-        @($script:Callbacks).Count | Should -BeGreaterThan 40
+        @($script:Callbacks).Count | Should -BeGreaterThan 35
     }
 
     It 'no callback reads a variable of the scriptblock that started its job' {
@@ -267,7 +269,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
                 $nested = $false
                 while ($inner -and $inner -ne $block) {
                     if ($inner -is [System.Management.Automation.Language.ScriptBlockAst] -and $inner.Parent -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and
-                        $inner.Parent.Parent -is [System.Management.Automation.Language.CommandAst] -and $inner.Parent.Parent.GetCommandName() -eq 'Start-AsyncJob') { $nested = $true; break }
+                        $inner.Parent.Parent -is [System.Management.Automation.Language.CommandAst] -and $inner.Parent.Parent.GetCommandName() -eq 'Start-Request') { $nested = $true; break }
                     $inner = $inner.Parent
                 }
                 if ($nested) { continue }
@@ -295,7 +297,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
 
     It 'a failed queue or message read clears the grids instead of leaving old rows (N7)' {
         $gui = [System.IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'ExchangeRetry.ps1'))
-        foreach ($pair in @("-Name 'Queues'", 'showQueueFailure'), @('-Name "Messages ', 'showMessagesFailure')) {
+        foreach ($pair in @('New-QueuesRequest', 'showQueueFailure'), @('New-QueueMessagesRequest', 'showMessagesFailure')) {
             $cb = @($script:Callbacks | Where-Object { $_.Kind -eq 'OnError' -and $_.Call.Extent.Text.Contains($pair[0]) })
             $cb.Count | Should -Be 1 -Because $pair[0]
             $cb[0].Block.Extent.Text | Should -Match ('& \$' + $pair[1])

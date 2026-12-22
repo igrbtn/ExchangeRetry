@@ -37,7 +37,7 @@ function Write-AsyncLog {
     # One line of the job log. A window that cannot show it must not break the job.
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('START', 'DONE', 'WARN', 'FAIL', 'ERROR')][string]$Level,
+        [Parameter(Mandatory)][ValidateSet('START', 'DONE', 'WARN', 'FAIL', 'ERROR', 'STALE')][string]$Level,
         [Parameter(Mandatory)][AllowEmptyString()][string]$Text
     )
     if (-not $script:AsyncWriteLog) { return }
@@ -178,7 +178,12 @@ function Start-AsyncJob {
         # Values the callbacks need from the caller. Callbacks run later from the
         # poller timer, when the caller's local variables are gone, so they get
         # this hashtable as their second argument: param($result, $state)
-        [hashtable]$State = @{}
+        [hashtable]$State = @{},
+        # param($state): text when the answer must not be shown any more, nothing
+        # when it is still wanted. Asked right before the callback.
+        [scriptblock]$StaleReason,
+        # Runs instead of OnComplete and OnError for such an answer, same arguments
+        [scriptblock]$OnStale
     )
 
     $script:AsyncJobId++
@@ -220,6 +225,8 @@ function Start-AsyncJob {
         OnComplete  = $OnComplete
         OnError     = $OnError
         State       = $State
+        StaleReason = $StaleReason
+        OnStale     = $OnStale
         Result      = $null
         Error       = $null
         InitError   = $initFailure
@@ -232,6 +239,14 @@ function Start-AsyncJob {
     Update-AsyncProgress
 
     return $job
+}
+
+function Get-AwaitedJobCount {
+    # Running jobs whose answer is still wanted. A dropped one, such as a cancelled
+    # Connect waiting for its timeout, must not hold up the auto-refresh.
+    [CmdletBinding()]
+    param()
+    @($script:AsyncJobs | Where-Object { $_.Status -eq 'Running' -and -not ($_.StaleReason -and "$(& $_.StaleReason $_.State)") }).Count
 }
 
 function Invoke-AsyncCallback {
@@ -255,6 +270,24 @@ function Invoke-AsyncCallback {
         $Job.CallbackError = "$_ (line $($_.InvocationInfo.ScriptLineNumber))"
         Write-AsyncLog ERROR "#$($Job.Id) $($Job.Name) callback: $($Job.CallbackError)"
     }
+}
+
+function Complete-AsyncJob {
+    # Hand the answer to its callback, unless it is stale: then only the job log
+    # and OnStale hear of it
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$Job,
+        [scriptblock]$Callback,
+        $Argument
+    )
+
+    $reason = if ($Job.StaleReason) { "$(& $Job.StaleReason $Job.State)" }
+    if ($reason) {
+        Write-AsyncLog STALE "#$($Job.Id) $($Job.Name) not shown: $reason"
+        $Callback = $Job.OnStale
+    }
+    if ($Callback) { Invoke-AsyncCallback -Job $Job -Callback $Callback -Argument $Argument }
 }
 
 function Update-AsyncJobs {
@@ -290,7 +323,7 @@ function Update-AsyncJobs {
                     Write-AsyncLog FAIL "#$($job.Id) $($job.Name) ($([math]::Round($job.Duration.TotalSeconds, 1))s) $($job.Error)"
                     Update-AsyncProgress
 
-                    if ($job.OnError) { Invoke-AsyncCallback -Job $job -Callback $job.OnError -Argument $job.Error }
+                    Complete-AsyncJob -Job $job -Callback $job.OnError -Argument $job.Error
                 } else {
                     # Non-terminating errors with a usable result: complete, but surface a warning
                     $job.Status = 'Completed'
@@ -301,7 +334,7 @@ function Update-AsyncJobs {
                     Write-AsyncLog DONE "#$($job.Id) $($job.Name) ($([math]::Round($job.Duration.TotalSeconds, 1))s)"
                     Update-AsyncProgress
 
-                    if ($job.OnComplete) { Invoke-AsyncCallback -Job $job -Callback $job.OnComplete -Argument $result }
+                    Complete-AsyncJob -Job $job -Callback $job.OnComplete -Argument $result
                 }
             }
             catch {
@@ -318,7 +351,7 @@ function Update-AsyncJobs {
                 Write-AsyncLog ERROR "#$($job.Id) $($job.Name): $($job.Error)"
                 Update-AsyncProgress
 
-                if ($job.OnError) { Invoke-AsyncCallback -Job $job -Callback $job.OnError -Argument $job.Error }
+                Complete-AsyncJob -Job $job -Callback $job.OnError -Argument $job.Error
             }
             finally {
                 # Cleanup runspace and release references so completed jobs do not hold memory
