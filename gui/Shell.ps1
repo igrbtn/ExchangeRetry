@@ -8,7 +8,7 @@
     the window. Its own timers fell silent while the mouse rested over a table
     (docs/gui-wpf.md, 4.3), so none is used here.
 .NOTES
-    Version: 0.8.2
+    Version: 0.8.3
 #>
 
 function Initialize-Shell {
@@ -19,6 +19,8 @@ function Initialize-Shell {
     $seconds = try { [int]$Settings.RefreshIntervalSec } catch { 0 }
     $script:App = @{
         Window          = $null
+        # Folder of the XAML files, for windows that open later
+        XamlRoot        = $null
         # Named elements by XAML file
         Ui              = @{ Shell = @{} }
         # Actions of the tabs in the order of the tab control (Add-ShellTab)
@@ -68,6 +70,21 @@ function Add-ShellTab {
     $ui.LblNoTabs.Visibility = 'Collapsed'
     $ui.Tabs.Visibility = 'Visible'
     if ($ui.Tabs.SelectedIndex -lt 0) { $ui.Tabs.SelectedIndex = 0 }
+}
+
+function Show-ShellTab {
+    # Open a tab by its title
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Title)
+    $tabs = $script:App.Ui.Shell.Tabs
+    for ($i = 0; $i -lt $tabs.Items.Count; $i++) { if ("$($tabs.Items[$i].Header)" -eq $Title) { $tabs.SelectedIndex = $i } }
+}
+
+function Invoke-ShellLater {
+    # Run the code when the event that is being handled is over
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][scriptblock]$Code, $Argument)
+    [void]$script:App.Window.Dispatcher.BeginInvoke([System.Action[object]]$Code, [object[]]@(, $Argument))
 }
 
 function Invoke-ShellTab {
@@ -437,6 +454,7 @@ function New-ShellWindow {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$XamlRoot)
 
+    $script:App.XamlRoot = $XamlRoot
     $path = Join-Path $XamlRoot 'MainWindow.xaml'
     $script:App.Window = Import-Xaml -Path $path
     $script:App.Window.Resources.MergedDictionaries.Add((Import-Xaml -Path (Join-Path $XamlRoot 'Theme.xaml')))

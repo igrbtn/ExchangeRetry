@@ -4,7 +4,7 @@
 .DESCRIPTION
     XAML can create any object, so only files of the program folder are loaded.
 .NOTES
-    Version: 0.8.2
+    Version: 0.8.3
 #>
 
 function Import-Xaml {

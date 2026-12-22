@@ -143,6 +143,7 @@
                 <ContextMenu Style="{DynamicResource Menu}">
                   <MenuItem x:Name="MnuRetryMsg" Header="Retry" IsEnabled="False"/>
                   <MenuItem x:Name="MnuSuspendMsg" Header="Suspend" IsEnabled="False"/>
+                  <MenuItem x:Name="MnuTrackMsg" Header="Track in Message Tracking" IsEnabled="False"/>
                   <MenuItem x:Name="MnuCopyMsg" Header="Copy MessageId" IsEnabled="False"/>
                   <Separator/>
                   <MenuItem x:Name="MnuRemoveMsg" Header="Remove" IsEnabled="False"/>

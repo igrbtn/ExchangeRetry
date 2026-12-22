@@ -440,7 +440,7 @@ Describe 'S5: a failed tracking search' {
         $f = & $script:Assigned 'showTrackFailure'
         $f | Should -Match '\$script:LastTrackingResults = @\(\)'
         $f | Should -Match 'Set-DGVData -DGV \$dgvTracking -Data @\(\)'
-        $f | Should -Match 'lblTrackCount\.Text = "SEARCH FAILED'
+        $f | Should -Match 'lblTrackCount\.Text = \(Get-ReadFailureView -Label .SEARCH FAILED. -Reason \$reason\)'
         $job = (& $script:JobWith 'Get-TrackingResultView')[0].Extent.Text
         $job.Substring($job.IndexOf('-OnError')) | Should -Match '\$showTrackFailure'
     }
@@ -522,7 +522,7 @@ Describe 'S7, S8: statistics by sender and recipient' {
 Describe 'S9: Cross-Server Trace' {
     It 'takes the servers of the scope' {
         $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnCrossTrace' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
-        $click | Should -Match '\$serverList = \$scope\.Server'
+        $click | Should -Match '\$serverList = @\(Get-TraceServer -Scope \$scope\)'
         $click | Should -Not -Match '\.Name\b'
     }
 

@@ -10,7 +10,7 @@
     shown (B2). An action takes a stamp when the operator clicks, so it cannot
     reach a server connected while its confirmation was open.
 .NOTES
-    Version: 0.8.2
+    Version: 0.8.3
 #>
 
 $script:AppState = $null
@@ -141,6 +141,21 @@ function Get-AppScope {
     # without -Server takes the local one, which may be another
     $servers = if ($s.TransportServers.Count -gt 0) { $s.TransportServers } elseif ($s.Connected) { $s.Server }
     @{ Server = @($servers | Where-Object { $_ }); ScopeError = $reason }
+}
+
+function Get-TraceServer {
+    <#
+    .SYNOPSIS
+        Servers a cross-server trace asks: those of the scope, without any the connected
+        one. Nothing when there is no connection either.
+    .PARAMETER Scope
+        Of Get-AppScope.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Scope)
+    $servers = @($Scope.Server | Where-Object { $_ })
+    if ($servers.Count -gt 0) { return $servers }
+    if ($script:AppState.Connected) { $script:AppState.Server }
 }
 
 function Get-InitialServer {

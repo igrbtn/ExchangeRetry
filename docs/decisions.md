@@ -2,6 +2,22 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.8.3 (T-43)
+
+- Start and End are one text field each, `yyyy-MM-dd HH:mm`, with a calendar for the day. A field that is no time, or Start after End, is not searched: the reason stands beside the fields and the rows stay.
+- The head of the table names the search the rows answer (period, filters, time), because the fields may have been edited since.
+- The jump from Queues starts the search itself. It clears Sender, Recipient, Subject and EventId, and Start goes to three days before the message or error (two days of retries and some reserve), End follows the clock (decided by the leading session on the night mandate of the owner). The old window only fills in the Message-ID and opens the tab.
+- "Track in Message Tracking" needs exactly one selected message with a Message-ID.
+- The highlight follows the first selected row, also with the arrow keys. The old window highlights on a click and takes it back on a second one. Events without a Message-ID are never highlighted together.
+- Four levels colour the EventId cell (error, warning, notice, delivered) instead of twelve colours of the old window: the highlight has the row for itself.
+- Message path and cross-server trace open in windows beside the main one that do not block it. A trace that failed opens the same window with the reason.
+- The key of an event in the table is made of nine columns, and events equal in all of them get a number: the log has events of one message with the same time and name.
+- The chosen columns are not saved, as in the old window. Tracking is not searched by auto-refresh, as in the old window.
+- After the review: the head names the servers that were asked, and what is missing begins with the reached limit and the server names, because the line may be cut. The message path repeats both: its window outlives the table.
+- Both windows: a cross-server trace that got as many events as it asked for says so, keeps events of one second that differ in recipient or connector (one of two failed recipients was dropped before) and leaves events of one second in the order of the server. The times of a message path are written `yyyy-MM-dd HH:mm:ss`.
+- Old window: Export CSV writes through the same function as Export, so the text of an error names the file and a missing folder is created.
+- A typed time is a local one, as the clock is: without the kind the server would take it as its own time zone.
+
 ## 2026-12-22, v0.8.2 (T-42)
 
 - The target of an action (queue or messages, NDR, connection) is read from the tab once, at the click. The question and the job are made from the same values; nothing is read from the screen after the answer.
@@ -14,7 +30,6 @@ Small reversible decisions made during development. Owner decisions are marked.
 - Recent errors: the choice to hide them is kept, but a window lower than 800 opens with them hidden without changing that choice.
 - After the independent review, in both windows (decided by the leading session on the night mandate of the owner): a message the job said nothing about is logged as UNKNOWN and makes the outcome an error, before it was silently left out; an operator log that could not be written is said beside the outcome, before only in Jobs; line breaks in a sender or subject are blanks in the question, so mail cannot add lines to it.
 - While an action runs its line says "running...": the outcome of the action before must not be taken for the new one.
-- Not there until step 10: Track in Message Tracking, from the menu of the messages and by a double click on an error.
 
 ## 2026-12-22, v0.8.1 (T-41)
 

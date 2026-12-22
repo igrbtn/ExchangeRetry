@@ -85,7 +85,7 @@ Describe 'Handlers of the Queues tab' {
             foreach ($m in [regex]::Matches([System.IO.File]::ReadAllText((Join-Path $script:GuiRoot 'xaml/Queues.xaml')), '<(\w+) x:Name="(\w+)"')) {
                 $name = $m.Groups[2].Value
                 $ui[$name] = switch ($m.Groups[1].Value) {
-                    'DataGrid' { & $script:NewControl $name @{ Name = $name; Items = @(); SelectedItem = $null; SelectedItems = @() } 'SelectionChanged', 'PreviewMouseWheel', 'PreviewMouseRightButtonDown' }
+                    'DataGrid' { & $script:NewControl $name @{ Name = $name; Items = @(); SelectedItem = $null; SelectedItems = @() } 'SelectionChanged', 'PreviewMouseWheel', 'PreviewMouseRightButtonDown', 'MouseDoubleClick' }
                     'TextBox' { & $script:NewControl $name @{ Text = ''; Focused = $false } 'TextChanged' | Add-Member ScriptMethod Focus { $this.Focused = $true } -PassThru }
                     default { & $script:NewControl $name @{ Text = ''; Tag = ''; Visibility = 'Collapsed'; IsEnabled = $false; IsChecked = $false; DataContext = $null; Content = '' } 'Click', 'SizeChanged' }
                 }
@@ -383,6 +383,51 @@ Describe 'Handlers of the Queues tab' {
             $wheel = [PSCustomObject]@{ Delta = 120; Handled = $false }
             & $script:Handlers["$Grid.PreviewMouseWheel"] 'grid' $wheel
             "$($script:Tab.Page.VerticalOffset) $($wheel.Handled)" | Should -Be '52 True'
+        }
+    }
+
+    Context 'Jump to Message Tracking' {
+        BeforeEach {
+            # The tab itself has its own tests (Tracking.Tests.ps1)
+            $script:Tracked = @()
+            function script:Show-TrackedMessage { param($MessageId, $Time) $script:Tracked += "$MessageId $(([datetime]$Time).ToString('MM-dd HH:mm'))" }
+            Mock Invoke-ShellLater { $script:Later += 1; & $Code $Argument }
+            $script:Later = 0
+            $script:DoubleClick = { param($Row, $Button = 'Left') Mock Get-GridRowAt { $Source }; & $script:Handlers['GridErrors.MouseDoubleClick'] $script:Tab.GridErrors ([PSCustomObject]@{ ChangedButton = $Button; OriginalSource = $(if ($Row) { [PSCustomObject]@{ Item = $Row } }) }) }
+        }
+
+        It 'the menu tracks the one selected message from the time it was received' {
+            & $script:Open
+            $script:Tab.MnuTrackMsg.IsEnabled | Should -BeFalse
+            & $script:Click 'MnuTrackMsg'
+            $script:Tracked.Count | Should -Be 0
+            & $script:Pick 'GridMessages' 'EX1\3\2'
+            $script:Tab.MnuTrackMsg.IsEnabled | Should -BeTrue
+            & $script:Click 'MnuTrackMsg'
+            $script:Tracked | Should -Be '<m2@x> 12-22 09:00'
+            & $script:Pick 'GridMessages' 'EX1\3\2', 'EX1\3\3'
+            $script:Tab.MnuTrackMsg.IsEnabled | Should -BeFalse
+            & $script:Pick 'GridMessages' 'EX1\3\2'
+            $script:Tab.GridMessages.SelectedItem['MessageId'] = ''
+            & $script:Handlers['GridMessages.SelectionChanged']
+            $script:Tab.MnuTrackMsg.IsEnabled | Should -BeFalse
+        }
+
+        It 'a double click on an error tracks the message of the row under the mouse' {
+            & $script:Open
+            $row = $script:Tab.GridErrors.Items[1]
+            & $script:DoubleClick $row
+            $script:Tracked | Should -Be '<e2@x> 12-22 09:02'
+            # Within the click the grid would take the focus and with it this tab back
+            $script:Later | Should -Be 1
+            & $script:DoubleClick $row 'Right'
+            # On a header or below the last row
+            & $script:DoubleClick $null
+            $script:Tracked.Count | Should -Be 1
+            $row['MessageId'] = ''
+            & $script:DoubleClick $row
+            $script:Tracked.Count | Should -Be 1
+            $script:Ui.LblStatus.Text | Should -Match 'no Message-ID'
         }
     }
 
@@ -736,6 +781,27 @@ Describe 'The real Queues tab' -Skip:(-not $script:OnWindows) {
         $script:Seen.Saved.WpfQueues.ErrorsShown | Should -Be (-not $Open)
         ($script:Seen.Rows + $script:Seen.OtherRows).Count | Should -Be 5
         foreach ($n in $script:Seen.Rows + $script:Seen.OtherRows) { $n | Should -BeGreaterOrEqual 3; $n | Should -BeLessThan 30 }
+    }
+
+    It 'a double click leads away from the tab after the click is over, also when the grid takes the focus' {
+        function script:Show-TrackedMessage { param($MessageId, $Time) $script:Seen.Tracked = $MessageId; Show-ShellTab -Title 'Other' }
+        & $script:Run 1000 {
+            Add-ShellTab -Title 'Other' -Root (New-Object System.Windows.Controls.TextBox)
+            Update-RecentErrors
+            & $script:Reply1 'RecentErrors' (& $script:NewErrors)
+            $script:App.Window.UpdateLayout()
+            $grid = $script:Tab.GridErrors
+            $cell = $grid.Columns[1].GetCellContent($grid.Items[1])
+            $e = New-Object System.Windows.Input.MouseButtonEventArgs ([System.Windows.Input.Mouse]::PrimaryDevice), 0, 'Left'
+            $e.RoutedEvent = [System.Windows.Controls.Control]::MouseDoubleClickEvent
+            $e.Source = $cell
+            $grid.RaiseEvent($e)
+            [void]$cell.Parent.Focus()
+            $script:Seen.During = $script:App.Ui.Shell.Tabs.SelectedIndex
+            $script:App.Window.Dispatcher.Invoke([System.Action] {}, [System.Windows.Threading.DispatcherPriority]::Background)
+            $script:Seen.After = $script:App.Ui.Shell.Tabs.SelectedIndex
+        }
+        "$($script:Seen.Tracked) $($script:Seen.During) $($script:Seen.After)" | Should -Be '<e2@x> 0 1'
     }
 
     It 'a tooltip comes on a cut cell and where it says more, not where it repeats the cell' {

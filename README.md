@@ -232,7 +232,7 @@ Click any row to **highlight all events with the same MessageId** in blue bold.
 ```
 ExchangeRetry/
 +-- ExchangeRetry.ps1           # GUI (WinForms) - 9 tabs, async, job console
-+-- ExchangeRetry.Wpf.ps1       # New window (WPF), so far with the Dashboard tab
++-- ExchangeRetry.Wpf.ps1       # New window (WPF), so far Dashboard, Queues, Message Tracking
 +-- gui/                        # What only the new window needs
 |   +-- Shell.ps1               # Header, status line, Jobs, polling, keys, size and position
 |   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
@@ -272,7 +272,11 @@ ExchangeRetry/
 |   +-- Window.Tests.ps1        # The real handlers of ExchangeRetry.ps1
 |   +-- Wpf.Tests.ps1           # The real handlers of the new window, its XAML files
 |   +-- Dashboard.Tests.ps1     # The Dashboard tab of the new window: handlers, bindings
-|   +-- WpfStandIns.ps1         # Stand-ins of the WPF controls for both
+|   +-- QueueTables.Tests.ps1   # Tables, texts and operator log behind the Queues tab
+|   +-- Queues.Tests.ps1        # The Queues tab: handlers, bindings, on Windows the real tab
+|   +-- TrackingTables.Tests.ps1 # What both windows share for Message Tracking
+|   +-- Tracking.Tests.ps1      # The Message Tracking tab: handlers, bindings, the real tab
+|   +-- WpfStandIns.ps1         # Stand-ins of the WPF controls for these
 +-- docs/
 |   +-- architecture.md         # GUI layout diagrams, tab structure
 |   +-- data-flow.md            # Data flow diagrams for all features
@@ -297,6 +301,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.8.3** - Message Tracking tab of the new window (T-43): search by Message-ID, sender, recipient, subject, event and period, the events in a table, the events of the selected message highlighted, column chooser, export. The head says which search the rows answer, and in red what is missing: servers not read, the limit of 1000 events per server. Start and End are fields to type in, with a calendar beside them; End follows the clock until it is edited. Message path and cross-server trace open in windows of their own beside the main one. From the Queues tab, "Track in Message Tracking" on a message and a double click on a recent error search for that message, without the filters entered before. Both windows use the same search, tables, path, trace and export. In both, a cross-server trace now says when it reached its limit of events and no longer drops one of two recipients that failed in the same second. Otherwise the old window works as before.
 
 **0.8.2** - Queues tab of the new window (T-42): queues, messages of the selected queue and recent errors, with Retry, Suspend and Resume for a queue and Retry, Suspend and Remove for messages. The target is taken once, at the click: the question names server, queue, messages and whether the senders get an NDR, and exactly those go to the server, whatever is selected or refreshed meanwhile. After a reconnect under the open question nothing is done. The outcome stays on the tab until the next action. A refresh keeps selection, sorting and scrolling. Both windows now share the writing of the operator log, and an action whose job could not start is logged as well. New in the old window: an operator log that could not be written is said beside the outcome, and a message without an answer is logged as UNKNOWN. A click on a header of the Dashboard retry table sorts it (0.8.1 showed an error).
 

@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.2 - Exchange Transport Manager GUI.
+    ExchangeRetry v0.8.3 - Exchange Transport Manager GUI.
 .DESCRIPTION
     WinForms GUI for monitoring and managing Microsoft Exchange transport.
     All Exchange operations run asynchronously via runspaces (lib/AsyncRunner.ps1).
     GUI never freezes; errors are caught gracefully.
 .NOTES
-    Version: 0.8.2
+    Version: 0.8.3
 #>
 
 #Requires -Version 5.1
@@ -320,7 +320,7 @@ function Show-ExchangeRetryGUI {
 
     # --- Form ----------------------------------------------------------------
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'ExchangeRetry v0.8.2 - Exchange Transport Manager'
+    $form.Text = 'ExchangeRetry v0.8.3 - Exchange Transport Manager'
     $form.Size = New-Object System.Drawing.Size(1400, 900)
     $form.MinimumSize = New-Object System.Drawing.Size(1100, 700)
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -980,7 +980,7 @@ function Show-ExchangeRetryGUI {
     $cmbEventId.DropDownStyle = 'DropDownList'
     $cmbEventId.Width = 120
     $cmbEventId.Margin = New-Object System.Windows.Forms.Padding(3,6,10,4)
-    @('All','RECEIVE','SEND','DELIVER','SUBMIT','FAIL','DSN','DEFER','EXPAND','REDIRECT','RESOLVE','TRANSFER','POISONMESSAGE') | ForEach-Object { [void]$cmbEventId.Items.Add($_) }
+    Get-TrackingEventName | ForEach-Object { [void]$cmbEventId.Items.Add($_) }
     $cmbEventId.SelectedIndex = 0
     $lblTrkSubject = New-InlineLabel -Text 'Subject:'
     $txtTrackSubject = New-Object System.Windows.Forms.TextBox
@@ -1102,7 +1102,7 @@ function Show-ExchangeRetryGUI {
         # Rows of an earlier search would pass for the answer to this one (S5)
         $script:LastTrackingResults = @()
         Set-DGVData -DGV $dgvTracking -Data @()
-        $lblTrackCount.Text = "SEARCH FAILED at $((Get-Date).ToString('HH:mm:ss')): $reason"
+        $lblTrackCount.Text = (Get-ReadFailureView -Label 'SEARCH FAILED' -Reason $reason).Text
         $lblTrackCount.ForeColor = [System.Drawing.Color]::Red
         Update-StatusBar "Tracking error: $reason"
     }
@@ -1154,8 +1154,7 @@ function Show-ExchangeRetryGUI {
                 foreach ($col in $dgvTracking.Columns) {
                     if ($col.Visible) { $visibleCols += $col.Name }
                 }
-                $script:LastTrackingResults | Select-Object $visibleCols |
-                    Export-Csv -Path $sfd.FileName -NoTypeInformation -Encoding UTF8
+                $null = Export-ResultsToFile -Data $script:LastTrackingResults -FilePath $sfd.FileName -Format CSV -Columns $visibleCols
                 Update-StatusBar "Exported to $($sfd.FileName)"
             }
         } catch { Update-StatusBar "CSV export error: $_" }
@@ -1262,11 +1261,8 @@ function Show-ExchangeRetryGUI {
             if (-not $mid) { return }
             Update-StatusBar "Cross-server trace for $mid..."
             $scope = Get-RequestScope
-            $serverList = $scope.Server
-            if ($serverList.Count -eq 0) {
-                if (-not $script:AppState.Connected) { Update-StatusBar 'Cross-server trace: connect to a server first'; return }
-                $serverList = @($script:AppState.Server)
-            }
+            $serverList = @(Get-TraceServer -Scope $scope)
+            if ($serverList.Count -eq 0) { Update-StatusBar 'Cross-server trace: connect to a server first'; return }
             Start-Request -Request (New-CrossTraceRequest -MessageId $mid -Server $serverList) -State @{ MessageId = $mid; Servers = ($serverList -join ', '); ScopeError = $scope.ScopeError } -OnComplete {
                 param($result, $state)
                 try {

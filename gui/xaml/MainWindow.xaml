@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ExchangeRetry v0.8.2 - Exchange Transport Manager (new window)"
+        Title="ExchangeRetry v0.8.3 - Exchange Transport Manager (new window)"
         Style="{DynamicResource ShellWindow}" UseLayoutRounding="True" SnapsToDevicePixels="True">
   <Window.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>

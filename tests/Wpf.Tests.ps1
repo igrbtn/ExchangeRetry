@@ -41,7 +41,7 @@ Describe 'XAML files' {
 
     It 'have every element the code uses, and the code uses every named one' {
         # The shell with MainWindow.xaml, each tab with the file of its name
-        $pairs = @(@{ Area = 'Shell'; Xaml = 'MainWindow.xaml'; Code = 'Shell.ps1' }) + @(
+        $pairs = @(@{ Area = 'Shell'; Xaml = 'MainWindow.xaml'; Code = 'Shell.ps1' }, @{ Area = 'Result'; Xaml = 'ResultWindow.xaml'; Code = 'ResultWindow.ps1' }) + @(
             Get-ChildItem (Join-Path $script:GuiRoot 'tabs') -Filter '*.ps1' | ForEach-Object { @{ Area = $_.BaseName; Xaml = "$($_.BaseName).xaml"; Code = $_.Name } })
         $pairs.Count | Should -Be ($script:XamlFiles.Count - 1) -Because 'only Theme.xaml has no code'
         foreach ($p in $pairs) {
@@ -54,8 +54,8 @@ Describe 'XAML files' {
             $used = @($used | Select-Object -Unique)
             $used.Count | Should -BeGreaterThan 2 -Because $p.Area
             @($used | Where-Object { $names -cnotcontains $_ }) | Should -BeNullOrEmpty -Because "$($p.Code) asks for it"
-            # BtnJobs shows and hides the panel by a binding
-            @($names | Where-Object { $used -cnotcontains $_ -and $_ -ne 'BtnJobs' }) | Should -BeNullOrEmpty -Because "nothing uses it in $($p.Xaml)"
+            # BtnJobs and BtnColumns show and hide something by a binding
+            @($names | Where-Object { $used -cnotcontains $_ -and $_ -notin 'BtnJobs', 'BtnColumns' }) | Should -BeNullOrEmpty -Because "nothing uses it in $($p.Xaml)"
         }
     }
 

@@ -1315,6 +1315,55 @@ function Resolve-TrackingEnd {
     if ($UserSet) { $End } else { $Now }
 }
 
+function Format-TrackingTime {
+    # As the Start and End fields of the new window show it, in every culture
+    param([Parameter(Mandatory)][datetime]$Time)
+    $Time.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
+}
+
+function ConvertTo-TrackingTime {
+    # Time of a Start or End field, nothing when the text is none
+    param([string]$Text)
+    $time = [datetime]::MinValue
+    $formats = [string[]]('yyyy-MM-dd H:mm', 'yyyy-MM-dd H:mm:ss')
+    if ([datetime]::TryParseExact($Text.Trim(), $formats, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$time)) {
+        # Local, as the clock is: without it a server in another time zone takes the text as its own time
+        [datetime]::SpecifyKind($time, 'Local')
+    }
+}
+
+function Read-TrackingPeriod {
+    <#
+    .SYNOPSIS
+        Period of a search from the text of the Start and End fields.
+    .OUTPUTS
+        Start, End, and Error with what is wrong with the fields, or empty.
+    #>
+    [CmdletBinding()]
+    param([string]$Start, [string]$End, [bool]$EndFixed, [datetime]$Now = (Get-Date))
+
+    $from = ConvertTo-TrackingTime $Start
+    $to = if ($EndFixed) { ConvertTo-TrackingTime $End } else { $Now }
+    $wrong = if (-not $from) { 'Start is not a time: write it as 2026-12-31 09:30' }
+        elseif (-not $to) { 'End is not a time: write it as 2026-12-31 09:30, or press Now' }
+        elseif ($from -ge $to) { 'Start must be before End' }
+    [PSCustomObject]@{ Start = $from; End = $to; Error = "$wrong" }
+}
+
+function Get-MessageSearchStart {
+    <#
+    .SYNOPSIS
+        Start of a search for one message known from a queue or an error of that time.
+        Three days before it: a message is retried for two days by default, and the
+        events before the error tell where it came from. Unknown time: 30 days.
+    #>
+    [CmdletBinding()]
+    param($Time, [datetime]$Now = (Get-Date))
+    $at = $Time -as [datetime]
+    # An empty .NET date is year 1, there is nothing before it
+    if ($at -and $at.Year -gt 2000) { $at.AddDays(-3) } else { $Now.AddDays(-30) }
+}
+
 function Get-TrackingEndView {
     <#
     .SYNOPSIS
@@ -1875,33 +1924,53 @@ function Trace-CrossServerMessage {
                               @{N='Subject';E={$_.MessageSubject}},
                               TotalBytes, RecipientCount
 
+            $logs = @($logs)
             foreach ($entry in $logs) {
                 $allResults.Add($entry)
             }
+            if ($logs.Count -ge $ResultSize) {
+                $failures.Add((New-TraceNote -EventId 'QUERY_LIMIT' -Server $srv -MessageId $MessageId -Text "the first $ResultSize events"))
+            }
         }
         catch {
-            # Same columns as an event: a table takes its columns from the first row
-            $failures.Add([PSCustomObject]@{
-                Timestamp      = $null
-                ClientIp       = $null; ClientHostname = $null; ServerIp = $null
-                ServerHostname = $srv
-                ConnectorId    = $null
-                Source         = 'CrossServerTrace'
-                EventId        = 'QUERY_ERROR'
-                InternalMessageId = $null; MessageId = $MessageId; Recipients = $null
-                Sender         = $null; ReturnPath = $null; Directionality = $null
-                Subject        = $null; TotalBytes = $null; RecipientCount = $null
-                SourceContext  = $_.Exception.Message
-            })
+            $failures.Add((New-TraceNote -EventId 'QUERY_ERROR' -Server $srv -MessageId $MessageId -Text $_.Exception.Message))
         }
     }
 
-    # Deduplicate by Timestamp + ServerHostname + EventId + Source
-    $unique = $allResults |
-        Sort-Object Timestamp, ServerHostname, EventId, Source -Unique
+    # One event may come from two servers. Recipients and connector belong to the key: a
+    # message for two people that fails for both has two events of the same time
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    $unique = @(foreach ($entry in $allResults) {
+        $key = @("$(([datetime]$entry.Timestamp).Ticks)", $entry.ServerHostname, $entry.EventId, $entry.Source, $entry.ConnectorId, $entry.InternalMessageId, $entry.Recipients) -join '|'
+        if ($seen.Add($key)) { $entry }
+    })
 
     # Servers that did not answer go last
-    return @($unique | Sort-Object Timestamp) + @($failures)
+    return @(Sort-ByTime $unique) + @($failures)
+}
+
+function New-TraceNote {
+    # What a server did not tell, with the columns of an event: a table takes them from the first row
+    param([string]$EventId, [string]$Server, [string]$MessageId, [string]$Text)
+    [PSCustomObject]@{
+        Timestamp      = $null
+        ClientIp       = $null; ClientHostname = $null; ServerIp = $null
+        ServerHostname = $Server
+        ConnectorId    = $null
+        Source         = 'CrossServerTrace'
+        EventId        = $EventId
+        InternalMessageId = $null; MessageId = $MessageId; Recipients = $null
+        Sender         = $null; ReturnPath = $null; Directionality = $null
+        Subject        = $null; TotalBytes = $null; RecipientCount = $null
+        SourceContext  = $Text
+    }
+}
+
+function Sort-ByTime {
+    # Events of the same second stay in the order they came: Sort-Object alone may turn them round
+    param([array]$Events = @())
+    $at = 0
+    $Events | ForEach-Object { [PSCustomObject]@{ Time = $_.Timestamp; At = $at++; Event = $_ } } | Sort-Object Time, At | ForEach-Object { $_.Event }
 }
 
 function Get-RecentErrorRead {
@@ -3151,9 +3220,13 @@ function Export-ResultsToFile {
 
         [Parameter(Mandatory)]
         [ValidateSet('CSV','JSON')]
-        [string]$Format
+        [string]$Format,
+
+        # Only these, in this order
+        [string[]]$Columns = @()
     )
 
+    if ($Columns.Count -gt 0) { $Data = @($Data | Select-Object -Property $Columns) }
     try {
         $dir = Split-Path -Path $FilePath -Parent
         if ($dir -and -not (Test-Path $dir)) {
