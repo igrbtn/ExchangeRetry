@@ -51,6 +51,8 @@ Describe 'Handlers of the Dashboard tab' {
                 Body       = [PSCustomObject]@{ DataContext = $null }
                 BtnRefresh = & $script:NewControl 'BtnRefresh' @{} 'Click'
                 LblBusy    = [PSCustomObject]@{ Visibility = 'Collapsed' }
+                GridRetry  = & $script:NewControl 'GridRetry' @{} 'PreviewMouseWheel'
+                Page       = [PSCustomObject]@{ VerticalOffset = 100 } | Add-Member ScriptMethod ScrollToVerticalOffset { param($y) $this.VerticalOffset = $y } -PassThru
             }
         }
         Mock Add-ShellTab { $script:App.Tabs.Add($Actions); $script:Ui.Tabs.SelectedIndex = 0; $script:TabTitle = "$Title $Root" }
@@ -165,6 +167,19 @@ Describe 'Handlers of the Dashboard tab' {
         (& $script:Reads)[-1].Request.Parameters.Server | Should -Be @('EX7')
     }
 
+    It 'the wheel over the retry table moves the page, unless the table has rows to scroll' {
+        $part = [PSCustomObject]@{ ScrollableHeight = 0 }
+        $template = [PSCustomObject]@{ Part = $part } | Add-Member ScriptMethod FindName { param($n, $g) if ($n -eq 'DG_ScrollViewer') { $this.Part } } -PassThru
+        $grid = [PSCustomObject]@{ Template = $template }
+        $wheel = [PSCustomObject]@{ Delta = -120; Handled = $false }
+        & $script:Handlers['GridRetry.PreviewMouseWheel'] $grid $wheel
+        "$($script:Tab.Page.VerticalOffset) $($wheel.Handled)" | Should -Be '148 True'
+        $part.ScrollableHeight = 5
+        $wheel.Handled = $false
+        & $script:Handlers['GridRetry.PreviewMouseWheel'] $grid $wheel
+        "$($script:Tab.Page.VerticalOffset) $($wheel.Handled)" | Should -Be '148 False'
+    }
+
     It 'Ctrl+E has nothing to export, as in the old window' {
         & $script:Press 'E' 'Control' | Should -BeTrue
         $script:Ui.LblStatus.Text | Should -Be 'Ctrl+E: No export for this tab'
@@ -252,6 +267,9 @@ Describe 'The real Dashboard tab' -Skip:(-not $script:OnWindows) {
                 $read = $script:Started[-1]
                 & $read.OnComplete (& $script:NewData) $read.State
                 & $script:Look 'Data'
+                # The part Move-DashboardPage looks for
+                $grid = $script:App.Ui.Dashboard.GridRetry
+                $script:Seen.Inner = $grid.Template.FindName('DG_ScrollViewer', $grid) -is [System.Windows.Controls.ScrollViewer]
                 & $read.OnError 'no answer' $read.State
                 & $script:Look 'Failed'
             } catch { $script:Seen.Error = "$_" }
@@ -261,6 +279,7 @@ Describe 'The real Dashboard tab' -Skip:(-not $script:OnWindows) {
         # A tick may still be posted; a later test that pumps messages would run it
         $script:App.Window.Dispatcher.Invoke([System.Action] {}, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
         $script:Seen.Error | Should -BeNullOrEmpty
+        $script:Seen.Inner | Should -BeTrue
         $script:Seen.Empty -replace '<.*' | Should -Be @('Refresh', 'Not connected')
         $script:Seen.Busy -replace '<.*' | Should -Contain 'Refreshing...'
         $data = $script:Seen.Data

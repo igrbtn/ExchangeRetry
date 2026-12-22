@@ -17,6 +17,7 @@ function Initialize-DashboardTab {
     $root = Import-Xaml -Path $path
     $script:App.Ui.Dashboard = Get-XamlElement -Root $root -Path $path
     $script:App.Ui.Dashboard.BtnRefresh.Add_Click({ Update-DashboardTab })
+    $script:App.Ui.Dashboard.GridRetry.Add_PreviewMouseWheel({ param($s, $e) Move-DashboardPage -Grid $s -Wheel $e })
     Show-DashboardView -View (Get-DashboardEmptyView -Text 'Not connected')
     # No Export: this tab has no table to save, neither had the old one
     Add-ShellTab -Title 'Dashboard' -Root $root -Actions @{
@@ -34,6 +35,17 @@ function Show-DashboardView {
     $ui.LblBusy.Visibility = 'Collapsed'
     $ui.Body.DataContext = $View
     if ($View.Status) { Set-ShellStatus $View.Status }
+}
+
+function Move-DashboardPage {
+    # A table takes the wheel even when all its rows are visible, and the page under it would stand still
+    [CmdletBinding()]
+    param($Grid, $Wheel)
+    if ($Grid.Template.FindName('DG_ScrollViewer', $Grid).ScrollableHeight -gt 0) { return }
+    $page = $script:App.Ui.Dashboard.Page
+    # 48 for a notch of 120, as WPF scrolls by default
+    $page.ScrollToVerticalOffset($page.VerticalOffset - $Wheel.Delta * 0.4)
+    $Wheel.Handled = $true
 }
 
 function Update-DashboardTab {

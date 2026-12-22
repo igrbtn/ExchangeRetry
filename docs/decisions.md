@@ -12,6 +12,7 @@ Small reversible decisions made during development. Owner decisions are marked.
 - While a refresh runs, the earlier figures stay with their time and "Refreshing..." beside it. After a failure they go.
 - Refresh without a connection only says so. The old window starts a read that must fail.
 - No export: the old Dashboard has none, Ctrl+E gives the same text.
+- The mouse wheel over the retry table moves the page when the table has nothing to scroll. WPF gives the wheel to the table in any case, and at 1280x720 the page stood still under the mouse (seen in the lab).
 - Table cells have no tooltip by default any more. The last error has one, because its cell shows less than the value (Q12). The rule "tooltip only on a cut cell" comes with step 9.
 
 ## 2026-12-22, v0.8.0 (T-40)
