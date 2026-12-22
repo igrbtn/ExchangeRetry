@@ -1195,6 +1195,8 @@ Describe 'Changing connectors one by one' {
         $script:Touch = { if ("$Identity" -eq $script:Refuse) { if ($script:Silent) { throw [System.Exception]::new('') }; Write-Error 'denied' }; $script:Touched += "$Identity" }
         function Set-ReceiveConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) . $script:Touch }
         function Set-SendConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) . $script:Touch }
+        # 5.1 shows the type of an exception without a text, 7 shows nothing
+        $script:NoText = '(no reason given|System\.Exception)'
         $script:Set = { param([string]$LogType, [string[]]$Name) @(Set-TransportLogging -Server 'EX2' -LogType $LogType -Enabled $true -Connector $Name -PerConnector) }
         $script:Say = { param($Result) @($Result | ForEach-Object { "$($_.Identity) $($_.Success) $($_.Error)".Trim() }) -join '; ' }
     }
@@ -1215,9 +1217,9 @@ Describe 'Changing connectors one by one' {
         $script:Refuse = 'EX2\Default'
         $script:Silent = $Quiet
         $result = & $script:Set $LogType 'Default', 'Relay'
-        & $script:Say $result | Should -Be "Default False $(if ($Quiet) { 'no reason given' } else { 'denied' }); Relay True"
+        & $script:Say $result | Should -Match "^Default False $(if ($Quiet) { $script:NoText } else { 'denied' }); Relay True$"
         $script:Touched -join ',' | Should -Be 'EX2\Relay'
-        (Get-MessageActionView -Action 'x' -Results $result -Noun 'connector(s)').LogEntries[0].Details | Should -Match '^FAILED: (denied|no reason given)$'
+        (Get-MessageActionView -Action 'x' -Results $result -Noun 'connector(s)').LogEntries[0].Details | Should -Match "^FAILED: (denied|$($script:NoText))$"
     }
 
     It '<LogType>: a read that breaks off after a connector changes nothing, and says so' -TestCases @(@{ LogType = 'SendProtocol' }, @{ LogType = 'ReceiveProtocol' }) {
