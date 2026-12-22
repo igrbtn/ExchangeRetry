@@ -241,6 +241,14 @@ function Start-AsyncJob {
     return $job
 }
 
+function Get-AwaitedJobCount {
+    # Running jobs whose answer is still wanted. A dropped one, such as a cancelled
+    # Connect waiting for its timeout, must not hold up the auto-refresh.
+    [CmdletBinding()]
+    param()
+    @($script:AsyncJobs | Where-Object { $_.Status -eq 'Running' -and -not ($_.StaleReason -and "$(& $_.StaleReason $_.State)") }).Count
+}
+
 function Invoke-AsyncCallback {
     <#
     .SYNOPSIS

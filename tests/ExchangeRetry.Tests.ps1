@@ -15,6 +15,7 @@ BeforeAll {
         'lib/AsyncRunner.ps1'
         'lib/AsyncRunnerWinForms.ps1'
         'lib/Requests.ps1'
+        'lib/AppState.ps1'
     )
 }
 
@@ -186,7 +187,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
         $script:Callbacks = foreach ($cmd in $script:GuiAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' }, $true)) {
             $els = $cmd.CommandElements
             for ($i = 0; $i -lt $els.Count - 1; $i++) {
-                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnComplete', 'OnError') {
+                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnComplete', 'OnError', 'OnStale') {
                     [PSCustomObject]@{ Call = $cmd; Kind = $els[$i].ParameterName; Block = $els[$i + 1].ScriptBlock }
                 }
             }

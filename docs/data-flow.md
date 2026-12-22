@@ -6,7 +6,9 @@ Two ways, chosen at startup (`Test-ExchangeManagementShell`):
 
 ```
 A) GUI started inside EMS (Exchange cmdlets already loaded)
-   Connect click -> Get-ExchangeTransportServers in the UI runspace -> completeConnect
+   Connect click -> async job "Connect <server>" (New-ConnectRequest -InShell)
+     Open-ExchangeShellConnection: Get-ExchangeServer checks the name, then the transport servers
+   -> OnComplete as in B, without a module.
    Job runspaces load the Exchange snap-in themselves (Add-PSSnapin).
 
 B) Remote (no EMS on this machine)
@@ -47,7 +49,7 @@ Details that matter:
 - **Values for callbacks.** OnComplete / OnError run later from the poller timer,
   when the click handler's local variables are gone. Everything a callback needs from
   the click (server, queue identity, NDR flag, report type) goes into
-  `Start-AsyncJob -State @{...}` and arrives as the second callback parameter:
+  `Start-Request -State @{...}` and arrives as the second callback parameter:
   `param($result, $state)`. A Pester test checks every callback in ExchangeRetry.ps1.
 - **Job runspace init** (`New-AsyncInitScript`): lib files, then the snap-in when one
   is registered, else the remoting module. The module is imported by its .psd1/.psm1

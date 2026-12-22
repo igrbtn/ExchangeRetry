@@ -72,9 +72,11 @@ Describe 'Connection state' {
 
     It 'the scope is the chosen server, all known servers, or none with the reason' {
         (Get-AppScope).ScopeError | Should -Be 'not connected yet'
+        (Get-AppScope).Server.Count | Should -Be 0
         Set-AppConnected -Server 'EX1' -TransportServersError 'access denied'
         (Get-AppScope).ScopeError | Should -Be 'access denied'
-        (Get-AppScope).Server.Count | Should -Be 0
+        # Named, or the Exchange shell would read the local server
+        (Get-AppScope).Server | Should -Be @('EX1')
         $one = Get-AppScope -Selected 'EX9'
         $one.Server | Should -Be @('EX9')
         $one.ScopeError | Should -BeNullOrEmpty
@@ -181,6 +183,7 @@ Describe 'Connect' {
     It 'a failure keeps the earlier connection, and says Connection failed without one' {
         function script:Update-StatusBar { param($Text) }
         $btnConnect = [PSCustomObject]@{ Enabled = $false }
+        $btnDisconnect = [PSCustomObject]@{ Visible = $true }
         $txtServer = [PSCustomObject]@{ Text = 'bad' }
         $lblConnStatus = [PSCustomObject]@{ Text = ''; ForeColor = $null }
         # Colours exist on Windows only

@@ -269,7 +269,7 @@ Describe 'Log paths of the connected server' {
 
 Describe 'Log files that cannot be read' {
     BeforeAll {
-        Mock Read-LogLines { throw [System.IO.IOException]::new('used by another process') } -ParameterFilter { $Path -like '*bad*' }
+        Mock Read-LogLines { throw [System.IO.IOException]::new('used by another process') } -ParameterFilter { (Split-Path $Path -Leaf) -like 'bad*' }
     }
 
     It '<Name>: rows of the others, the file by name, nothing in the error stream' -TestCases @(

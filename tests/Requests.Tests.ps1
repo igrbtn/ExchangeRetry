@@ -149,8 +149,8 @@ Describe 'R5: a message action whose job failed is in the operator log' {
 
     It 'one entry per selected message, with the reason' {
         & $script:OnError 'Resume-Message is not recognized' @{ Action = 'RetryMessage'; Ids = @('EX1\3\1', 'EX1\3\2') }
-        $script:Log | Should -Be @('RetryMessage|EX1\3\1|FAILED: Resume-Message is not recognized', 'RetryMessage|EX1\3\2|FAILED: Resume-Message is not recognized')
-        $script:Status | Should -Be 'RetryMessage: failed for 2 message(s) - Resume-Message is not recognized'
+        $script:Log | Should -Be @('RetryMessage|EX1\3\1|UNKNOWN, the job failed: Resume-Message is not recognized', 'RetryMessage|EX1\3\2|UNKNOWN, the job failed: Resume-Message is not recognized')
+        $script:Status | Should -Be 'RetryMessage: job failed, outcome unknown for 2 message(s), refresh the queue - Resume-Message is not recognized'
     }
 
     It 'a finished job is logged by message as before' {

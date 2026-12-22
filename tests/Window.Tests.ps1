@@ -1,0 +1,303 @@
+# The handlers of ExchangeRetry.ps1 themselves, run without controls: which action
+# goes to which object with which options, and what Connect and Disconnect change
+# (independent review of T-39)
+
+BeforeAll {
+    $script:RepoRoot = Split-Path $PSScriptRoot -Parent
+    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    $script:ExchangeSnapin = $null
+    $script:IsEMS = $false
+    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
+
+    # Code of the window as a scriptblock of this file. The message box is a fake,
+    # colours exist on Windows only
+    $script:ToBlock = {
+        param($BlockAst)
+        $code = $BlockAst.Extent.Text.Trim()
+        $code = $code.Substring(1, $code.Length - 2)
+        $code = $code -replace '\[System\.Windows\.Forms\.MessageBox\]::Show', '$script:Box.Show'
+        [scriptblock]::Create(($code -replace '\[System\.Drawing\.Color\]::(FromArgb\([^)]*\)|\w+)', "''"))
+    }
+    $script:Assigned = {
+        param([string]$Name)
+        $a = $script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq "`$$Name" -and
+            $n.Right -is [System.Management.Automation.Language.CommandExpressionAst] -and $n.Right.Expression -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true)
+        & $script:ToBlock $a.Right.Expression.ScriptBlock
+    }
+    $script:Handler = {
+        param([string]$Control, [string]$Event = 'Add_Click')
+        $call = @($script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Expression)" -eq "`$$Control" -and "$($n.Member)" -eq $Event }, $true))
+        if ($call.Count -ne 1) { throw "$($call.Count) handlers $Control.$Event" }
+        & $script:ToBlock $call[0].Arguments[0].ScriptBlock
+    }
+    # The operator answers Yes; WhileOpen is what happens while the question is open
+    $script:Box = New-Object PSObject
+    $script:Box | Add-Member -MemberType ScriptMethod -Name Show -Value {
+        $script:Questions += "$($args[0])"
+        if ($script:WhileOpen) { & $script:WhileOpen }
+        $script:Answer
+    }
+    # Not script: functions, those of lib above would win over them
+    function Update-StatusBar { param($Text) $script:Status = $Text }
+    function Write-OperatorLog { param($Action, $Target, $Details) $script:Log += "$Action|$Target|$Details" }
+    function Start-Request {
+        param($Request, $OnComplete, $OnError, $OnStale, $State = @{}, $Stamp)
+        $script:Started += [PSCustomObject]@{ Request = $Request; OnComplete = $OnComplete; OnError = $OnError; OnStale = $OnStale; State = $State + @{ Stamp = $Stamp }; Stamp = $Stamp }
+    }
+}
+
+Describe 'Actions of the Queues tab' {
+    BeforeEach {
+        Reset-AppState
+        Set-AppConnected -Server 'EX1' -TransportServers 'EX1'
+        $script:Questions = @(); $script:Log = @(); $script:Started = @(); $script:Status = ''; $script:Refreshed = 0
+        $script:WhileOpen = $null; $script:Answer = 'Yes'
+        $row = [PSCustomObject]@{ Cells = @{ Identity = [PSCustomObject]@{ Value = 'EX1\3' } } }
+        $dgvQueues = [PSCustomObject]@{ SelectedRows = @($row) }
+        $lblQueueState = [PSCustomObject]@{ Text = ''; ForeColor = '' }
+        $chkNDR = [PSCustomObject]@{ Checked = $false }
+        $refreshQueues = { $script:Refreshed++ }
+        $getSelectedMessages = { foreach ($i in 1, 2) { [PSCustomObject]@{ Identity = "EX1\3\$i"; Subject = "s$i"; FromAddress = 'a@x'; Recipients = 'b@x'; Status = 'Ready' } } }
+        foreach ($n in 'testSameConnection', 'runQueueAction', 'runMessageAction', 'reportMessageAction') { Set-Variable -Name $n -Value (& $script:Assigned $n) }
+    }
+
+    It '<Control> runs <Calls> on the selected queue and logs it' -TestCases @(
+        @{ Control = 'btnRetryQueue'; Calls = 'Invoke-QueueRetry'; Action = 'RetryQueue' }
+        @{ Control = 'ctxQueueSuspend'; Calls = 'Invoke-QueueSuspend'; Action = 'SuspendQueue' }
+        @{ Control = 'ctxQueueResume'; Calls = 'Invoke-QueueResume'; Action = 'ResumeQueue' }
+    ) {
+        & (& $script:Handler $Control)
+        $script:Started.Count | Should -Be 1 -Because $script:Status
+        $s = $script:Started[0]
+        "$($s.Request.ScriptBlock)" | Should -Match $Calls
+        $s.Request.Parameters.Values | Should -Contain 'EX1\3'
+        $script:Questions[0] | Should -Match ([regex]::Escape("'EX1\3'"))
+        & $s.OnError 'gone' $s.State
+        & $s.OnComplete ([PSCustomObject]@{ Success = $true; Skipped = $false; Error = $null }) $s.State
+        $script:Log[0] | Should -Be "$Action|EX1\3|FAILED: gone"
+        $script:Log[1] | Should -BeLike "$Action|EX1\3|OK*"
+        $script:Refreshed | Should -Be 1
+    }
+
+    It '<Control> with NDR box <Box> runs <Calls>, NDR <NDR>' -TestCases @(
+        @{ Control = 'btnMsgRetry'; Box = $true; Calls = 'Invoke-MessageRetry'; NDR = $null; Action = 'RetryMessage' }
+        @{ Control = 'btnMsgSuspend'; Box = $true; Calls = 'Suspend-QueueMessages'; NDR = $null; Action = 'SuspendMessage' }
+        @{ Control = 'btnMsgRemove'; Box = $true; Calls = 'Remove-QueueMessages'; NDR = $true; Action = 'RemoveMessage(NDR=True)' }
+        @{ Control = 'btnMsgRemove'; Box = $false; Calls = 'Remove-QueueMessages'; NDR = $false; Action = 'RemoveMessage(NDR=False)' }
+    ) {
+        $chkNDR.Checked = $Box
+        & (& $script:Handler $Control)
+        $script:Started.Count | Should -Be 1 -Because $script:Status
+        $s = $script:Started[0]
+        "$($s.Request.ScriptBlock)" | Should -Match $Calls
+        @($s.Request.Parameters.Values | ForEach-Object { $_ }) | Should -Contain 'EX1\3\2'
+        if ($null -ne $NDR) { $s.Request.Parameters.WithNDR | Should -Be $NDR }
+        & $s.OnComplete @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true; Error = $null }) $s.State
+        $script:Log | Should -Be @("$Action|EX1\3\1|OK")
+    }
+
+    It 'nothing runs after No, or when the connection changed while the question was open' {
+        $script:Answer = 'No'
+        & (& $script:Handler 'btnRetryQueue'); & (& $script:Handler 'btnMsgRemove')
+        $script:Questions.Count | Should -Be 2
+        $script:Answer = 'Yes'
+        $script:WhileOpen = { $script:WhileOpen = $null; Set-AppConnected -Server 'EX2' }
+        & (& $script:Handler 'btnRetryQueue')
+        $script:Status | Should -Match "Retry queue 'EX1\\3' not done: .*EX2"
+        $script:WhileOpen = { $script:WhileOpen = $null; Set-AppDisconnected }
+        & (& $script:Handler 'btnMsgRemove')
+        $script:Status | Should -Match 'not done: .*disconnected'
+        $script:Started.Count | Should -Be 0
+    }
+
+    It 'the queues are read again after a reconnect to the same server, not to another one' {
+        & (& $script:Handler 'btnRetryQueue')
+        $s = $script:Started[0]
+        $ok = [PSCustomObject]@{ Success = $true; Skipped = $false; Error = $null }
+        Set-AppConnected -Server 'EX1'
+        & $s.OnComplete $ok $s.State
+        $script:Refreshed | Should -Be 1
+        Set-AppConnected -Server 'EX2'
+        & $s.OnComplete $ok $s.State
+        Set-AppDisconnected
+        & $s.OnComplete $ok $s.State
+        $script:Refreshed | Should -Be 1
+        $script:Log.Count | Should -Be 3
+    }
+}
+
+Describe 'Connect and Disconnect' {
+    BeforeEach {
+        Reset-AppState
+        Set-AsyncExchangeModule -Path $null
+        $script:Questions = @(); $script:Started = @(); $script:Removed = @(); $script:Completed = 0; $script:Status = ''; $script:WhileOpen = $null
+        $btnConnect = [PSCustomObject]@{ Enabled = $true }
+        $btnDisconnect = [PSCustomObject]@{ Visible = $false }
+        $txtServer = [PSCustomObject]@{ Text = ' EX1 ' }
+        $lblConnStatus = [PSCustomObject]@{ Text = ''; ForeColor = '' }
+        $script:ScopeCombo = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@('(All Servers)', 'EX1'); SelectedIndex = 1 }
+        $removeRemoteModule = { param($Path) if ($Path) { $script:Removed += $Path } }
+        $completeConnect = { $script:Completed++ }
+        $clearServerTabs = { param($Text) $script:Cleared = $Text }
+        foreach ($n in 'showConnectFailure', 'showConnectSetupError') { Set-Variable -Name $n -Value (& $script:Assigned $n) }
+        $script:Connect = & $script:Handler 'btnConnect'
+        $script:Disconnect = & $script:Handler 'btnDisconnect'
+        $script:Reply = [PSCustomObject]@{ ModulePath = 'mod1'; ModuleWarning = $null; TransportServers = @('EX1', 'EX2'); TransportServersError = $null }
+    }
+    AfterEach { Set-AsyncExchangeModule -Path $null }
+
+    It 'Connect registers the server, its transport servers and its module' {
+        & $script:Connect
+        $s = $script:Started[0]
+        $s.Request.Parameters.Server | Should -Be 'EX1'
+        $s.Request.Parameters.InShell | Should -BeFalse
+        $btnConnect.Enabled | Should -BeFalse
+        & $s.OnComplete $script:Reply $s.State
+        $script:AppState.Connected | Should -BeTrue
+        $script:AppState.Server | Should -Be 'EX1'
+        $script:AppState.TransportServers | Should -Be @('EX1', 'EX2')
+        Get-AsyncExchangeModule | Should -Be 'mod1'
+        $script:Completed | Should -Be 1
+    }
+
+    It 'the reason of an unread server list is kept' {
+        & $script:Connect
+        $script:Reply.TransportServers = @(); $script:Reply.TransportServersError = 'denied'
+        & $script:Started[0].OnComplete $script:Reply $script:Started[0].State
+        (Get-AppScope).ScopeError | Should -Be 'denied'
+    }
+
+    It 'in the shell: <Ems> and a snap-in: <Snapin> give the shell way: <Shell>' -TestCases @(
+        @{ Ems = $true; Snapin = 'S'; Shell = $true }, @{ Ems = $true; Snapin = $null; Shell = $false }, @{ Ems = $false; Snapin = 'S'; Shell = $false }
+    ) {
+        $script:IsEMS = $Ems; $script:ExchangeSnapin = $Snapin
+        try { & $script:Connect } finally { $script:IsEMS = $false; $script:ExchangeSnapin = $null }
+        $script:Started[0].Request.Parameters.InShell | Should -Be $Shell
+    }
+
+    It 'a second Connect removes the module of the first one' {
+        foreach ($m in 'mod1', 'mod2') {
+            & $script:Connect
+            $script:Reply.ModulePath = $m
+            & $script:Started[-1].OnComplete $script:Reply $script:Started[-1].State
+        }
+        $script:Removed | Should -Be @('mod1')
+        Get-AsyncExchangeModule | Should -Be 'mod2'
+    }
+
+    It 'Disconnect forgets the server, its module and its scope' {
+        & $script:Connect
+        & $script:Started[0].OnComplete $script:Reply $script:Started[0].State
+        & $script:Disconnect
+        $script:AppState.Connected | Should -BeFalse
+        Get-AsyncExchangeModule | Should -BeNullOrEmpty
+        $script:Removed | Should -Be @('mod1')
+        $script:Cleared | Should -Be 'Disconnected'
+        $script:ScopeCombo.Items | Should -Be @('(All Servers)')
+        $script:ScopeCombo.SelectedIndex | Should -Be 0
+        $btnDisconnect.Visible | Should -BeFalse
+    }
+
+    It 'the first Connect can be cancelled, its late module is removed' {
+        & $script:Connect
+        $btnDisconnect.Visible | Should -BeTrue
+        & $script:Disconnect
+        $btnConnect.Enabled | Should -BeTrue
+        & $script:Started[0].OnStale $script:Reply $script:Started[0].State
+        $script:Removed | Should -Be @('mod1')
+        $script:AppState.Connected | Should -BeFalse
+    }
+
+    It 'a failed first Connect hides Disconnect again' {
+        & $script:Connect
+        & $script:Started[0].OnError 'no answer' $script:Started[0].State
+        $btnDisconnect.Visible | Should -BeFalse
+        $lblConnStatus.Text | Should -Be 'Connection failed'
+        $script:Questions[0] | Should -Match 'EX1: no answer'
+    }
+
+    It 'the server field starts with Get-InitialServer' {
+        $script:Ast.Extent.Text | Should -Match '\$txtServer\.Text = .*Get-InitialServer'
+    }
+}
+
+Describe 'DNS check' {
+    It 'a domain of spaces starts nothing, others are trimmed' {
+        $script:Started = @()
+        $txtDnsExternal = [PSCustomObject]@{ Text = ' 8.8.8.8 ' }
+        $txtDnsDomain = [PSCustomObject]@{ Text = '  ' }
+        $click = & $script:Handler 'btnDnsCheck'
+        & $click
+        $script:Started.Count | Should -Be 0
+        $txtDnsDomain.Text = ' x.test '
+        & $click
+        $script:Started[0].Request.Parameters.Domain | Should -Be 'x.test'
+    }
+}
+
+Describe 'Running jobs' {
+    BeforeAll { . (Join-Path $script:RepoRoot 'lib/Requests.ps1') }
+    BeforeEach { Reset-AppState }
+
+    It 'an action cut off by closing the window is logged as unknown, reads are not' {
+        $act = New-RequestStamp
+        $jobs = @(
+            @{ Status = 'Running'; State = @{ Stamp = $act; Action = 'RemoveMessage(NDR=False)'; Ids = @('Q\1', 'Q\2') } }
+            @{ Status = 'Running'; State = @{ Stamp = $act; Action = 'RetryQueue'; Identity = 'Q' } }
+            @{ Status = 'Running'; State = @{ Stamp = $act; Action = 'EnableSendLogging'; Target = 'organization' } }
+            @{ Status = 'Completed'; State = @{ Stamp = $act; Action = 'RetryQueue'; Identity = 'done' } }
+            @{ Status = 'Running'; State = @{ Stamp = (New-RequestStamp -Slot 'Queues'); Identity = 'read' } }
+        )
+        $e = @(Get-UnfinishedActionEntry -Jobs $jobs)
+        @($e | ForEach-Object { "$($_.Action) $($_.Target)" }) | Should -Be @('RemoveMessage(NDR=False) Q\1', 'RemoveMessage(NDR=False) Q\2', 'RetryQueue Q', 'EnableSendLogging organization')
+        $e[0].Details | Should -Match '^UNKNOWN'
+        $close = (& $script:Handler 'form' 'Add_FormClosing').ToString()
+        $close.IndexOf('Get-UnfinishedActionEntry') | Should -BeGreaterThan 0
+        $close.IndexOf('Get-UnfinishedActionEntry') | Should -BeLessThan $close.IndexOf('.PowerShell.Stop()')
+    }
+
+    It 'a dropped answer does not hold up the auto-refresh' {
+        $wait = @{ Name = 'slow'; Slot = 'Queues'; ScriptBlock = { Start-Sleep -Milliseconds 700 }; Parameters = @{} }
+        $null = Start-Request -Request $wait
+        Get-AwaitedJobCount | Should -Be 1
+        Set-AppConnected -Server 'EX1'
+        Get-AwaitedJobCount | Should -Be 0
+        Get-RunningJobCount | Should -Be 1
+        $until = (Get-Date).AddSeconds(30)
+        while ((Get-RunningJobCount) -gt 0 -and (Get-Date) -lt $until) { Update-AsyncJobs; Start-Sleep -Milliseconds 50 }
+        (& $script:Handler 'autoRefreshTimer' 'Add_Tick').ToString() | Should -Match 'Get-AwaitedJobCount'
+    }
+
+    It 'a job that could not start leaves the earlier request current' {
+        $first = New-RequestStamp -Slot 'Queues'
+        Mock Start-AsyncJob { throw 'no runspace' }
+        { Start-Request -Request @{ Name = 'q'; Slot = 'Queues'; ScriptBlock = {}; Parameters = @{} } } | Should -Throw '*no runspace*'
+        Get-StaleReason -Stamp $first | Should -BeNullOrEmpty
+    }
+
+    It 'a job runspace has every function the requests call' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/Requests.ps1'), [ref]$null, [ref]$null)
+        $names = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true) | ForEach-Object {
+            foreach ($pair in $_.KeyValuePairs) { if ("$($pair.Item1)" -eq 'ScriptBlock') { $pair.Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } } }
+        } | Where-Object { $_ } | Select-Object -Unique)
+        $names.Count | Should -BeGreaterThan 20
+        $ps = [powershell]::Create()
+        try {
+            Invoke-AsyncInitScript -PowerShell $ps -Init (New-AsyncInitScript -ScriptRoot (Join-Path $script:RepoRoot 'lib') -WorkingDirectory $script:RepoRoot) | Should -BeNullOrEmpty
+            $null = $ps.AddScript({ param($Names) $Names | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) } }).AddParameter('Names', $names)
+            @($ps.Invoke()) | Should -BeNullOrEmpty
+        } finally { $ps.Dispose() }
+    }
+}
+
+Describe 'Operator log that cannot be written' {
+    It 'is reported' {
+        . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
+        $script:AppDataPath = Join-Path $TestDrive 'log'
+        # A folder in place of the file: no program can write to it
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:AppDataPath 'operator-log.csv') -Force
+        Mock Write-AsyncLog {}
+        Write-OperatorLog -Action 'RetryQueue' -Target 'Q' -Details 'OK'
+        Should -Invoke Write-AsyncLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'ERROR' -and $Text -match 'not written .RetryQueue Q OK' }
+    }
+}

@@ -711,8 +711,8 @@ function Show-ExchangeRetryGUI {
             $view = Get-QueueActionView -Action $state.Action -Identity $state.Identity -Result @($r)
             Write-OperatorLog -Action $state.Action -Target $state.Identity -Details $view.LogDetails
             Update-StatusBar $view.Status
-            # The tab shows another connection by now
-            if (Get-StaleReason -Stamp $state.Stamp) { return }
+            # The tab shows another server by now, or none
+            if (-not (Test-ShownServer -Stamp $state.Stamp)) { return }
             if ($view.Outcome -eq 'Done') { & $refreshQueues }
             if ($view.Label) {
                 $lblQueueState.Text = $view.Label
@@ -1518,13 +1518,13 @@ function Show-ExchangeRetryGUI {
             param($result, $state)
             Write-OperatorLog -Action $state.Action -Target $state.Target -Details "OK: $($state.Connectors)"
             Update-StatusBar "$($state.Action): done"
-            if (-not (Get-StaleReason -Stamp $state.Stamp)) { & $refreshLoggingStatus }
+            if (Test-ShownServer -Stamp $state.Stamp) { & $refreshLoggingStatus }
         } -OnError {
             param($err, $state)
             # Some connectors may have changed before the error: read the state again
             Write-OperatorLog -Action $state.Action -Target $state.Target -Details "FAILED: $err (connectors: $($state.Connectors))"
             Update-StatusBar "$($state.Action) error: $err"
-            if (-not (Get-StaleReason -Stamp $state.Stamp)) { & $refreshLoggingStatus }
+            if (Test-ShownServer -Stamp $state.Stamp) { & $refreshLoggingStatus }
             [System.Windows.Forms.MessageBox]::Show("Error: $err", 'Logging Error', 'OK', 'Error')
         }
     }
@@ -1798,8 +1798,8 @@ function Show-ExchangeRetryGUI {
     $tabDNS.Controls.Add($dnsToolbar)
 
     $btnDnsCheck.Add_Click({
-        if (-not $txtDnsDomain.Text) { return }
         $domain = $txtDnsDomain.Text.Trim()
+        if (-not $domain) { return }
         Update-StatusBar "Checking DNS for $domain (internal + external)..."
         Start-Request -Request (New-DnsHealthRequest -Domain $domain -ExternalDns $txtDnsExternal.Text.Trim()) -State @{ Domain = $domain } -OnComplete {
             param($result, $state)
@@ -2419,6 +2419,7 @@ function Show-ExchangeRetryGUI {
             $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,120,0)
             $txtServer.Text = $script:AppState.Server
         } else {
+            $btnDisconnect.Visible = $false
             $lblConnStatus.Text = 'Connection failed'
             $lblConnStatus.ForeColor = [System.Drawing.Color]::Red
         }
@@ -2448,6 +2449,8 @@ function Show-ExchangeRetryGUI {
         $lblConnStatus.Text = 'Connecting...'
         $lblConnStatus.ForeColor = [System.Drawing.Color]::FromArgb(200,150,0)
         $btnConnect.Enabled = $false
+        # Also before the first connection: it cancels a Connect that hangs
+        $btnDisconnect.Visible = $true
 
         # One job for both ways: inside the Exchange Management Shell it checks the
         # server with the snap-in the other jobs use, elsewhere it exports a module
@@ -2503,6 +2506,10 @@ function Show-ExchangeRetryGUI {
             # A Connect that was still running is cancelled
             $btnConnect.Enabled = $true
             & $clearServerTabs 'Disconnected'
+            # The servers of that connection are no choice any more
+            $script:ScopeCombo.Items.Clear()
+            [void]$script:ScopeCombo.Items.Add('(All Servers)')
+            $script:ScopeCombo.SelectedIndex = 0
             Update-StatusBar 'Disconnected'
         } catch {}
     })
@@ -2517,9 +2524,8 @@ function Show-ExchangeRetryGUI {
 
     $autoRefreshTimer.Add_Tick({
         if (-not $script:AppState.Connected) { return }
-        # Only auto-refresh if no jobs are currently running (avoid pileup)
-        $running = Get-RunningJobCount
-        if ($running -gt 0) { return }
+        # Not while an answer is still awaited (avoid pileup)
+        if ((Get-AwaitedJobCount) -gt 0) { return }
         try {
             & $refreshDashboard
             & $refreshQueues
@@ -2595,7 +2601,8 @@ function Show-ExchangeRetryGUI {
             $settings.WindowWidth = $form.Width
             $settings.WindowHeight = $form.Height
             $settings.LastServer = $txtServer.Text
-            if ($script:ScopeCombo.SelectedItem) {
+            # Disconnected, the box has no servers: keep the scope saved before
+            if ($script:AppState.Connected -and $script:ScopeCombo.SelectedItem) {
                 $settings.LastScope = $script:ScopeCombo.SelectedItem.ToString()
             }
             $settings.SplitterPositions = @{
@@ -2608,6 +2615,11 @@ function Show-ExchangeRetryGUI {
         # Stop timers
         try { $asyncPoller.Stop(); $asyncPoller.Dispose() } catch {}
         try { $autoRefreshTimer.Stop(); $autoRefreshTimer.Dispose() } catch {}
+
+        # An action cut off here must not go without a trace
+        try {
+            foreach ($e in @(Get-UnfinishedActionEntry -Jobs $script:AsyncJobs)) { Write-OperatorLog -Action $e.Action -Target $e.Target -Details $e.Details }
+        } catch {}
 
         # Cleanup async jobs
         try {

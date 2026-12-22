@@ -81,6 +81,13 @@ function New-RequestStamp {
     }
 }
 
+function Undo-RequestStamp {
+    # The request of this stamp was never started
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Stamp)
+    if ($script:AppState.Requests[$Stamp.Slot] -eq $Stamp.Number) { $script:AppState.Requests[$Stamp.Slot]-- }
+}
+
 function Get-StaleReason {
     <#
     .SYNOPSIS
@@ -102,6 +109,15 @@ function Get-StaleReason {
     }
 }
 
+function Test-ShownServer {
+    # Whether the window shows the server of the stamp now, also after a reconnect to
+    # it. For reading again after an action; whether an action may run is a matter of
+    # Get-StaleReason.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Stamp)
+    [bool]($script:AppState.Connected -and $script:AppState.Server -eq $Stamp.Server)
+}
+
 function Get-AppScope {
     <#
     .SYNOPSIS
@@ -121,7 +137,10 @@ function Get-AppScope {
     $reason = if ($s.TransportServers.Count -gt 0) { '' }
         elseif ($s.TransportServersError) { $s.TransportServersError }
         else { 'no transport server is known' }
-    @{ Server = @($s.TransportServers); ScopeError = $reason }
+    # Without a list name the connected server: inside the Exchange shell a read
+    # without -Server takes the local one, which may be another
+    $servers = if ($s.TransportServers.Count -gt 0) { $s.TransportServers } elseif ($s.Connected) { $s.Server }
+    @{ Server = @($servers | Where-Object { $_ }); ScopeError = $reason }
 }
 
 function Get-InitialServer {

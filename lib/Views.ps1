@@ -183,14 +183,14 @@ function Get-MessageActionFailureView {
     <#
     .SYNOPSIS
         The same as Get-MessageActionView when the whole job failed: which messages
-        it reached is not known, so every one of them is logged as failed (R5).
+        it reached is not known, so every one of them is logged as unknown (R5).
     #>
     [CmdletBinding()]
     param([string]$Action, [string[]]$Identity = @(), [string]$Reason)
 
     [PSCustomObject]@{
-        LogEntries = @(foreach ($id in $Identity) { [PSCustomObject]@{ Target = $id; Details = "FAILED: $Reason" } })
-        Status     = "${Action}: failed for $($Identity.Count) message(s) - $Reason"
+        LogEntries = @(foreach ($id in $Identity) { [PSCustomObject]@{ Target = $id; Details = "UNKNOWN, the job failed: $Reason" } })
+        Status     = "${Action}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason"
     }
 }
 

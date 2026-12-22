@@ -51,7 +51,31 @@ function Start-Request {
         if ($reason) { throw "$($Request.Name) not done: $reason" }
     }
     $job['State'] = $State + @{ Stamp = $Stamp }
-    Start-AsyncJob @job
+    try { Start-AsyncJob @job }
+    catch {
+        # No job, no answer: the earlier request of the slot is still the current one
+        if ($Request.Slot) { Undo-RequestStamp -Stamp $Stamp }
+        throw
+    }
+}
+
+function Get-UnfinishedActionEntry {
+    <#
+    .SYNOPSIS
+        Operator log entries (Action, Target, Details) for the actions that still run
+        when the window closes: their jobs are stopped, how far they got is not known.
+    #>
+    [CmdletBinding()]
+    param([array]$Jobs = @())
+
+    foreach ($job in $Jobs) {
+        if ($job.Status -ne 'Running' -or -not $job.State.Stamp -or $job.State.Stamp.Slot) { continue }
+        # Messages, a queue, or the server of a logging change
+        $targets = foreach ($key in 'Ids', 'Identity', 'Target') { $job.State[$key] }
+        foreach ($t in @($targets | Where-Object { $_ })) {
+            [PSCustomObject]@{ Action = $job.State.Action; Target = "$t"; Details = 'UNKNOWN: the window was closed while the action ran' }
+        }
+    }
 }
 
 # --- Dashboard, queues, messages ---------------------------------------------

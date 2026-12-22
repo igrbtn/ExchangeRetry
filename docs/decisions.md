@@ -6,10 +6,11 @@ Small reversible decisions made during development. Owner decisions are marked.
 
 - Every Connect and Disconnect starts a new generation, also a Connect to the same server: the operator confirmed an action for what was on the screen before it.
 - One slot per place on the screen: a later request of the slot replaces the earlier one. The dropped job still runs to its end on the server; only its answer is ignored (log level STALE).
-- Actions have no slot. Their outcome always goes to the operator log; the tab is refreshed only when the connection is still the one of the click.
+- Actions have no slot. Their outcome always goes to the operator log; the tab is refreshed when the window shows the same server, also after a reconnect to it.
 - An action whose confirmation outlived the connection is not run, and is not moved to the new connection either. The operator starts it again.
 - Connect and Disconnect empty every tab that shows the connected server. Header Analyzer and the DNS result do not depend on it and stay, so does a path typed for `Custom...` and the domain typed for DNS.
 - Inside the Exchange Management Shell the Connect job checks the name with Get-ExchangeServer. Without a registered snap-in the background jobs have no Exchange cmdlets there, so the remote way is used.
+- When a message job fails as a whole, or the window closes while an action runs, the operator log says UNKNOWN, not FAILED: some messages may already be processed. Closing does not ask.
 - `EXCHANGE_SERVER` wins over the server of the last run: it is set on purpose.
 
 ## 2026-12-22, v0.7.11 (T-38)
