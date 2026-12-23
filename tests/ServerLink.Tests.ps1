@@ -88,7 +88,7 @@ Describe 'Clean-up of a finished job' {
         $until = (Get-Date).AddSeconds(20)
         while (($job.Status -eq 'Running' -or $script:AsyncCleanups.Count -gt 0) -and (Get-Date) -lt $until) { Update-AsyncJobs; Start-Sleep -Milliseconds 20 }
         $script:AsyncCleanups.Count | Should -Be 0
-        foreach ($part in 'Link', 'PowerShell', 'Runspace', 'Result') { $job[$part] | Should -BeNullOrEmpty -Because "$part holds memory" }
+        foreach ($part in 'Link', 'PowerShell', 'Runspace', 'Result') { $null -eq $job[$part] | Should -BeTrue -Because "$part holds memory" }
         $pool = $script:AsyncCleaner
         Close-AsyncCleaner
         "$($pool.RunspacePoolStateInfo.State)" | Should -Be 'Closed'
