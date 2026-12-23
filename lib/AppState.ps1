@@ -138,11 +138,13 @@ function Set-AppProblem {
 }
 
 function Get-AppProblem {
-    # Entries of a tab for the window with the problems (Merge-Problem)
+    # Entries of a tab for the window with the problems (Merge-Problem), or of one of its tables
     [CmdletBinding()]
-    param([string]$Tab)
+    param([string]$Tab, [string]$Table)
     if (-not $Tab -or -not $script:AppState.Problems[$Tab]) { return }
-    Merge-Problem -Problem @($script:AppState.Problems[$Tab].Values | ForEach-Object { $_.Rows })
+    $of = $script:AppState.Problems[$Tab]
+    $reads = if ($PSBoundParameters.ContainsKey('Table')) { if ($Table) { $of[$Table] } } else { $of.Values }
+    Merge-Problem -Problem @($reads | ForEach-Object { $_.Rows })
 }
 
 function Clear-AppProblem {

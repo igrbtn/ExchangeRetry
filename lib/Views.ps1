@@ -174,6 +174,13 @@ function Get-ProblemsView {
     }
 }
 
+function Get-ProblemMarkName {
+    # Name and tooltip of the icon in the head of a table. Empty: no problem, no icon
+    [CmdletBinding()]
+    param([string]$Table, [int]$Count)
+    if ($Count -gt 0) { "${Table}: $Count problem$(if ($Count -ne 1) { 's' }), open the list" } else { '' }
+}
+
 function Get-ReadProblem {
     <#
     .SYNOPSIS
@@ -1645,9 +1652,9 @@ function Get-ServerReadView {
         The reasons of that, for the window of Problems.
     #>
     [CmdletBinding()]
-    param([string]$Server, [string]$Missing, [array]$Failures = @(), [string]$Part, [datetime]$At = (Get-Date))
+    param([string]$Server, [string]$Missing, [array]$Failures = @(), [datetime]$At = (Get-Date))
     [PSCustomObject]@{
-        At = $At; Problems = @(foreach ($f in $Failures) { if ($f) { New-Problem -Kind Incomplete -Text "$f" -Server $Server -Part $Part } })
+        At = $At; Problems = @(foreach ($f in $Failures) { if ($f) { New-Problem -Kind Incomplete -Text "$f" -Server $Server } })
         Info  = "from $Server, as of $($At.ToString('HH:mm:ss'))"
         Text  = if ($Missing) { "INCOMPLETE, $Missing" } else { '' }
         Level = if ($Missing) { 'Error' } else { '' }

@@ -55,6 +55,7 @@ function Initialize-TrackingTab {
         Failed  = { param($f, $reason) Show-TrackingFailure -Reason $reason }
     }
 
+    Add-ProblemMark -Button $ui.MarkResults -Tab 'Message Tracking' -Table 'Results'
     foreach ($name in Get-TrackingEventName) { [void]$ui.CmbEvent.Items.Add($name) }
     $ui.CmbEvent.SelectedIndex = 0
     $ui.TxtStart.Text = Format-TrackingTime (Get-Date).AddDays(-1)

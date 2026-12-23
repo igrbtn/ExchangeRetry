@@ -190,6 +190,29 @@ Describe 'Handlers of the Logs tab' {
             Should -Invoke Start-AsyncJob -ParameterFilter { $Name -eq 'FollowProtocolLogs' -and $Quiet }
         }
 
+        It 'the icon follows the reads of Follow, and at once the mode that is open' {
+            $mark = { "$($script:Tab.MarkLogs.Visibility) $($script:Tab.MarkLogs.Tag)" }
+            & $script:On
+            & $mark | Should -Be 'Hidden '
+            $null = & $script:Due
+            $null = & $script:Tell (& $script:JobOf 'FollowProtocolLogs') $null 'the share is gone'
+            & $mark | Should -Be 'Visible Protocol log entries: 1 problem, open the list'
+            # Another mode: nothing about the table of the first one
+            & $script:Mode 1
+            & $mark | Should -Be 'Hidden '
+            $script:Tab.TxtPath.Text = Join-Path $TestDrive 'nowhere'
+            & $script:LoadAll
+            & $mark | Should -Be 'Visible Connectivity log entries: 1 problem, open the list'
+            & $script:Mode 2
+            & $mark | Should -Be 'Hidden '
+            & $script:Mode 0
+            & $mark | Should -Be 'Visible Protocol log entries: 1 problem, open the list'
+            $null = & $script:Next
+            & $mark | Should -Be 'Hidden '
+            & $script:Mode 1
+            & $mark | Should -Be 'Visible Connectivity log entries: 1 problem, open the list'
+        }
+
         It 'reads after the interval, and never while the read before still runs' {
             $script:App.FollowInterval.TotalSeconds | Should -Be 10
             & $script:On

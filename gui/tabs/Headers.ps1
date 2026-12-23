@@ -26,6 +26,8 @@ function Initialize-HeadersTab {
     $ui.BtnExport.Add_Click({ Export-HeaderHops })
     $ui.TxtInput.Add_TextChanged({ if ($script:App.Headers.Shown) { Clear-HeaderResult } })
 
+    Add-ProblemMark -Button $ui.MarkResult -Tab 'Header Analyzer' -Table 'Header Analyzer'
+
     Clear-HeaderResult
     Add-ShellTab -Title 'Header Analyzer' -Root $root -Actions @{
         Refresh = { Start-HeaderAnalysis }

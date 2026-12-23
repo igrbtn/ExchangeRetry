@@ -36,6 +36,8 @@ function Initialize-Shell {
         FollowInterval  = Get-FollowInterval -Settings $Settings
         # State of Follow by the name of its table (Add-Follow)
         Follows         = @{}
+        # Icons in the heads of the tables (Add-ProblemMark)
+        ProblemMarks    = [System.Collections.Generic.List[hashtable]]::new()
         # Read after Connect for the tabs that need them
         LogPaths        = $null
         AcceptedDomains = @()
@@ -148,10 +150,34 @@ function Set-ShellProblem {
     Show-ShellProblems
 }
 
+function Add-ProblemMark {
+    <#
+    .SYNOPSIS
+        Tie the icon in the head of a table to the problems of that table. A tab does this
+        once; whether the icon is there, Show-ShellProblems decides alone.
+    .PARAMETER Table
+        As in Set-ShellProblem. A head that several tables share gives a scriptblock that
+        returns the one it shows now, and the tab calls Show-ShellProblems when that changes.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Button, [Parameter(Mandatory)][string]$Tab, [Parameter(Mandatory)]$Table)
+    $script:App.ProblemMarks.Add(@{ Button = $Button; Tab = $Tab; Table = $Table })
+    $Button.Add_Click({ Show-ProblemsWindow })
+}
+
 function Show-ShellProblems {
-    # The badge counts the entries of the open tab, and the open window shows the same ones
+    # The badge counts the entries of the open tab, the open window shows the same ones, and
+    # every table that has some has an icon in its head
     [CmdletBinding()]
     param()
+    foreach ($mark in $script:App.ProblemMarks) {
+        $table = if ($mark.Table -is [scriptblock]) { "$(& $mark.Table)" } else { $mark.Table }
+        $name = Get-ProblemMarkName -Table $table -Count @(Get-AppProblem -Tab $mark.Tab -Table $table).Count
+        # Read out and shown as the tooltip
+        $mark.Button.Tag = $name
+        # Hidden keeps the place: the buttons beside it do not move
+        $mark.Button.Visibility = if ($name) { 'Visible' } else { 'Hidden' }
+    }
     $badge = $script:App.Ui.Shell.BtnProblems
     $tab = "$(Get-ShellTabTitle)"
     $view = Get-ProblemsView -Tab $tab -Entry @(Get-AppProblem -Tab $tab)

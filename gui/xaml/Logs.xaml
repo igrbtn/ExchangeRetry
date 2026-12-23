@@ -64,6 +64,7 @@
                     ToolTip="Show new lines of the logs as they are written, from the end of the newest file on"/>
           <TextBlock x:Name="LblMaxFiles" Tag="Error" Style="{DynamicResource StateText}" Margin="0,0,8,0"/>
           <!-- Last: it takes the rest of the line and is cut there -->
+          <Button x:Name="MarkPaths" Style="{DynamicResource ProblemMark}"/>
           <TextBlock x:Name="LblPath" Style="{DynamicResource StateText}"/>
         </DockPanel>
       </StackPanel>
@@ -74,6 +75,7 @@
         <Border Style="{DynamicResource PanelBar}">
           <DockPanel>
             <TextBlock Text="Protocol logging" Style="{DynamicResource BarTitle}"/>
+            <Button x:Name="MarkLogging" Style="{DynamicResource ProblemMark}"/>
             <Button x:Name="BtnCheckLogging" Content="Check Logging" IsEnabled="False" Style="{DynamicResource Btn}"/>
             <Button x:Name="BtnEnableLogging" Content="Enable Logging..." IsEnabled="False" Style="{DynamicResource Btn}" ToolTip="For the connectors of the chosen log type that do not log. Asks first"/>
             <Button x:Name="BtnDisableLogging" Content="Disable Logging..." IsEnabled="False" Style="{DynamicResource BtnDanger}" ToolTip="For the connectors of the chosen log type that log now. Asks first"/>
@@ -95,6 +97,7 @@
           <Border Style="{DynamicResource PanelBar}">
             <DockPanel>
               <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+              <Button x:Name="MarkLogs" Style="{DynamicResource ProblemMark}"/>
               <Button x:Name="BtnExport" Content="Export..." Style="{DynamicResource Btn}"/>
               <Button x:Name="BtnNew" DockPanel.Dock="Right" Visibility="Collapsed" Style="{DynamicResource BtnPrimary}" ToolTip="Take back the selection and the sorting, and follow the end of the list again"/>
               <TextBlock x:Name="LblBusy" DockPanel.Dock="Right" Text="Reading..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>

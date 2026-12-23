@@ -132,8 +132,9 @@
   <Style x:Key="PanelBar" TargetType="Border" BasedOn="{StaticResource PanelHead}">
     <Setter Property="Padding" Value="10,0"/>
   </Style>
+  <!-- The rest of the way to the buttons is the place of the ProblemMark -->
   <Style x:Key="BarTitle" TargetType="TextBlock" BasedOn="{StaticResource TitleText}">
-    <Setter Property="Margin" Value="0,0,16,0"/>
+    <Setter Property="Margin" Value="0,0,2,0"/>
   </Style>
   <Style x:Key="ActionText" TargetType="TextBlock" BasedOn="{StaticResource HeadLevelText}">
     <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -204,6 +205,31 @@
           <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="4">
             <ContentPresenter RecognizesAccessKey="True" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource BrushErrorHover}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <!-- In the head of a table, right after its title: this table was not read, or not whole.
+       Show-ShellProblems shows it. Drawn, so that nothing but its name is read out -->
+  <Style x:Key="ProblemMark" TargetType="Button">
+    <Setter Property="Visibility" Value="Hidden"/>
+    <Setter Property="Width" Value="22"/>
+    <Setter Property="Height" Value="20"/>
+    <Setter Property="Margin" Value="0,0,6,0"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="Background" Value="{DynamicResource BrushTextError}"/>
+    <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
+    <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid Background="Transparent">
+            <Ellipse Width="16" Height="16" Fill="{TemplateBinding Background}"/>
+            <Path Width="16" Height="16" Fill="White" Data="M7,3 H9 V9 H7 Z M7,11 H9 V13 H7 Z"/>
+          </Grid>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

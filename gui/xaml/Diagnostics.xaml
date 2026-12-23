@@ -60,6 +60,7 @@
             <TextBlock Text="External DNS:" Style="{DynamicResource LabelText}" Margin="8,0,6,0"/>
             <TextBox x:Name="TxtExternal" Text="8.8.8.8" Width="150" Style="{DynamicResource TextField}" ToolTip="Empty: the system DNS only" AutomationProperties.Name="External DNS"/>
             <Button x:Name="BtnCheck" Content="Check" Style="{DynamicResource BtnPrimary}"/>
+            <Button x:Name="MarkDomains" Style="{DynamicResource ProblemMark}"/>
             <TextBlock x:Name="LblDomains" Style="{DynamicResource StateText}"/>
           </WrapPanel>
         </Border>
@@ -67,6 +68,7 @@
           <Border Style="{DynamicResource PanelBar}" MinHeight="32">
             <DockPanel>
               <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+              <Button x:Name="MarkDns" Style="{DynamicResource ProblemMark}"/>
               <TextBlock x:Name="LblDnsBusy" DockPanel.Dock="Right" Text="Checking..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
               <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>
@@ -84,6 +86,7 @@
           <Border Style="{DynamicResource PanelBar}" MinHeight="32">
             <DockPanel>
               <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+              <Button x:Name="MarkRules" Style="{DynamicResource ProblemMark}"/>
               <Button x:Name="BtnRules" Content="Load Rules" Style="{DynamicResource BtnPrimary}"/>
               <TextBlock x:Name="LblRulesBusy" DockPanel.Dock="Right" Text="Loading..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
               <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
@@ -112,6 +115,7 @@
           <Border Style="{DynamicResource PanelBar}" MinHeight="32">
             <DockPanel>
               <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+              <Button x:Name="MarkCerts" Style="{DynamicResource ProblemMark}"/>
               <Button x:Name="BtnCerts" Content="Load Certificates" Style="{DynamicResource BtnPrimary}"/>
               <TextBlock x:Name="LblCertsBusy" DockPanel.Dock="Right" Text="Loading..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
               <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
@@ -135,7 +139,12 @@
           <GridSplitter Grid.Row="1" Style="{DynamicResource SplitterRows}"/>
           <Border Grid.Row="2" Style="{DynamicResource Panel}">
             <DockPanel>
-              <Border DockPanel.Dock="Top" Style="{DynamicResource PanelHead}"><TextBlock Text="Connector bindings" Style="{DynamicResource TitleText}"/></Border>
+              <Border DockPanel.Dock="Top" Style="{DynamicResource PanelHead}">
+                <DockPanel LastChildFill="False">
+                  <TextBlock Text="Connector bindings" Style="{DynamicResource BarTitle}"/>
+                  <Button x:Name="MarkBindings" Style="{DynamicResource ProblemMark}"/>
+                </DockPanel>
+              </Border>
               <Grid>
                 <TextBox x:Name="TxtBindings" Style="{DynamicResource LogBox}" BorderThickness="0" Padding="8" AutomationProperties.Name="Connector bindings"/>
                 <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadCerts}" Style="{DynamicResource EmptyNote}"/>

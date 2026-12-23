@@ -75,6 +75,7 @@
               <Border Style="{DynamicResource PanelBar}">
                 <DockPanel>
                   <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+                  <Button x:Name="MarkQueues" Style="{DynamicResource ProblemMark}"/>
                   <Button x:Name="BtnRefresh" Content="Refresh" Style="{DynamicResource BtnPrimary}"/>
                   <Button x:Name="BtnRetryQueue" Content="Retry Queue" IsEnabled="False" Style="{DynamicResource Btn}"/>
                   <Button x:Name="BtnSuspendQueue" Content="Suspend Queue" IsEnabled="False" Style="{DynamicResource Btn}"/>
@@ -121,6 +122,7 @@
               <Border Style="{DynamicResource PanelBar}">
                 <DockPanel>
                   <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+                  <Button x:Name="MarkMessages" Style="{DynamicResource ProblemMark}"/>
                   <Button x:Name="BtnRetryMsg" Content="Resume Selected" IsEnabled="False" Style="{DynamicResource Btn}"/>
                   <Button x:Name="BtnSuspendMsg" Content="Suspend Selected" IsEnabled="False" Style="{DynamicResource Btn}"/>
                   <!-- Apart from the others: this one cannot be taken back -->
@@ -170,6 +172,7 @@
               <Border Style="{DynamicResource PanelBar}">
                 <DockPanel>
                   <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+                  <Button x:Name="MarkErrors" Style="{DynamicResource ProblemMark}"/>
                   <Button x:Name="BtnErrors" Content="Hide" Style="{DynamicResource Btn}" AutomationProperties.Name="Show or hide recent errors"/>
                   <Button x:Name="BtnRefreshErrors" Content="Refresh Errors" Style="{DynamicResource Btn}"/>
                   <Button x:Name="BtnExportErrors" Content="Export..." Style="{DynamicResource Btn}"/>

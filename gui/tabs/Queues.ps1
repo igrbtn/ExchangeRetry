@@ -85,6 +85,9 @@ function Initialize-QueuesTab {
     $ui.BtnExportErrors.Add_Click({ Export-ShownData -Data $script:App.Queues.Events -DefaultName 'errors' })
     foreach ($part in $ui.Page, $ui.HeadQueues, $ui.HeadMessages, $ui.HeadErrors) { $part.Add_SizeChanged({ Set-QueuesHeight }) }
 
+    Add-ProblemMark -Button $ui.MarkQueues -Tab 'Queues' -Table 'Queues'
+    Add-ProblemMark -Button $ui.MarkMessages -Tab 'Queues' -Table 'Messages'
+    Add-ProblemMark -Button $ui.MarkErrors -Tab 'Queues' -Table 'Recent errors'
     Clear-QueuesTab -Text 'Not connected'
     Add-ShellTab -Title 'Queues' -Root $root -Actions @{
         Clear     = { param($text) Clear-QueuesTab -Text $text }
