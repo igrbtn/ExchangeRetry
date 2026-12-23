@@ -140,13 +140,14 @@ SKIPPED / FAILED; removals as `RemoveMessage(NDR=True|False)`.
 When reading queues fails (for example the Transport service is stopped), the queue grid
 and the message grid below it are emptied (a failed message read empties the message grid
 too) and the label next to the filter shows `QUEUES UNAVAILABLE at <time>` with the
-time of the last good read; the Dashboard builds its alerts only from its own read and
-raises `Queue data unavailable` instead of alerts from older data.
+time of the last good read; the Dashboard builds its alerts only from its own read, never
+from older data, and never says "All clear" then.
 
 When only some servers of the scope answer (`Get-QueueRead` returns Queues and Errors),
-the queues that were read are shown and the missing servers are named: `INCOMPLETE ...,
-servers not read: <server: reason>` in the Queues tab, Dashboard and Queues report, and
-a `Queue data incomplete` alert, so "All clear" is not shown.
+the queues that were read are shown. In the window the missing servers are entries in
+Problems, and the icon in the head of the table or panel opens them; the Alerts of the
+Dashboard never say "All clear" then. The Queues report names them (`INCOMPLETE ...,
+servers not read: <server: reason>`).
 
 ## Error Tracking Flow
 

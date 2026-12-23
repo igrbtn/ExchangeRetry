@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.11.0 - Exchange Transport Manager: a window with seven tabs,
+    ExchangeRetry v0.11.1 - Exchange Transport Manager: a window with seven tabs,
     Dashboard, Queues, Message Tracking, Logs, Header Analyzer, Diagnostics and Reports.
 .DESCRIPTION
     Starts from any folder, from the Exchange Management Shell, with -File, and by a right
@@ -11,7 +11,7 @@
 .EXAMPLE
     powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.ps1
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 #Requires -Version 5.1

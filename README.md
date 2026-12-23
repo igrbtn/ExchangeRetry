@@ -146,14 +146,15 @@ A new version copied over the folder of an old one does not remove files that ar
 
 ### Problems
 
-What a tab could not read is not written over its tables. **Problems: N** in red, beside **Jobs** in the status line, says how many problems the open tab has; without a problem it is not there. A click, or Alt+P, opens the list:
+What a tab could not read is not written over its tables. **Problems: N** in red, beside **Jobs** in the status line, says how many problems the open tab has; without a problem it is not there. A click, or Alt+P, opens the list. The same list opens from the **red icon in the head** of every table and panel that was not read completely, by click or with Tab and Space; its tooltip says how many entries concern this table. The icon goes away with the next good read.
+
 
 - One entry per server and reason, with the tables it concerns and the time of the last try. The same reason in three tables is one entry.
 - A reached limit of rows, a part that was not read, and a warning of Exchange about a damaged server object are entries too.
 - **Copy all** puts the list on the clipboard. While it is open the auto-refresh goes on, and the list follows it.
 - An entry goes away when the same table is read well, and with Disconnect or another connection. A warning about a damaged server object stays until then: it comes from the list of servers, which is read only when connecting. DNS and Header Analyzer need no connection: their entries stay with their result.
 
-A table that was not read at all says so in its own area, `Not read at 10:15:02, see Problems`, so it does not look like a table without rows. The Dashboard keeps its texts on the page and counts its problems as well. Answers to what you typed stay beside the field: an invalid regex, a wrong time, a DNS name that does not exist. The outcome of an action, the questions, the operator log, the reports and the job console are as before.
+A table that was not read at all says so in its own area, `Not read at 10:15:02, see Problems`, so it does not look like a table without rows. On the Dashboard every panel has its icon; **Alerts** lists real alerts only, and says `All clear` only when everything was read. Otherwise the head is `none in what was read`, or `UNAVAILABLE` when nothing was. The status line gives the number of problems, not the reasons. Answers to what you typed stay beside the field: an invalid regex, a wrong time, a DNS name that does not exist. The outcome of an action, the questions, the operator log, the reports and the job console are as before.
 
 ### Follow
 
@@ -366,6 +367,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.11.1** - A red icon in the head of every table and panel that was not read completely (T-52); it opens the list of problems (see [Problems](#problems)). The red lines of the Dashboard are gone, its Alerts keep real alerts only, and the status lines after a refresh are short.
 
 **0.11.0** - Follow (T-50): a switch on Logs (Protocol, Connectivity) and Message Tracking that shows new rows as they are written, with the filters of the tab (see [Follow](#follow)). Without it both tabs, their actions and exports are as before.
 

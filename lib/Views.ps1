@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -330,7 +330,7 @@ function Get-DashboardView {
 
 function Get-DashboardAlert {
     # The alerts of the rules about what was read. That something was not read is no alert
-    # here but a problem of its panel; reports and the CLI still ask the rules for both
+    # here but a problem of its panel, so the rules are not told about it
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Data)
 
