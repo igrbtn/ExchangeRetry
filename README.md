@@ -146,7 +146,7 @@ A new version copied over the folder of an old one does not remove files that ar
 
 ### A server that goes silent
 
-When the connection to the server is lost without an answer (a dropped VPN, a server without power), the window stays usable. A read that runs then ends after 20 to 60 seconds, a Dashboard refresh after up to about a minute and a half, and the tab gives the reason Windows reports.
+When the connection to the server is lost without an answer (a dropped VPN, a server without power), the window stays usable. A read that runs then ends after 20 to 65 seconds, a Dashboard refresh after up to about two minutes, and the tab gives the reason Windows reports. Until the first of them has ended the mark is still green, because nobody knows yet.
 
 - **The mark** beside Connect turns red: `Connection lost: <server> (since 10:15:02)`. It turns green again with the first read that was started after that and got an answer: the next auto-refresh, or F5. Without either it stays red also when the server is back.
 - **The status line** says what was not read; `Dashboard refreshed` appears only when everything was.
