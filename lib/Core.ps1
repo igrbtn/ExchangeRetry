@@ -3,8 +3,7 @@
 .SYNOPSIS
     Core Exchange transport functions library.
 .DESCRIPTION
-    Dot-sourced by ExchangeRetry.ps1 and ExchangeRetry.WinForms.ps1 (windows) and by
-    ExchangeTrace.ps1 (CLI).
+    Dot-sourced by ExchangeRetry.ps1 (window) and by ExchangeTrace.ps1 (CLI).
     All functions return data only - no Write-Host.
 #>
 
@@ -1391,7 +1390,7 @@ function Resolve-TrackingEnd {
 }
 
 function Format-TrackingTime {
-    # As the Start and End fields of the new window show it, in every culture
+    # As the Start and End fields of the window show it, in every culture
     param([Parameter(Mandatory)][datetime]$Time)
     $Time.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
 }

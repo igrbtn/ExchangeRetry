@@ -65,115 +65,36 @@
   +------------------+
 ```
 
-## Two windows, one core (since v0.8.0)
+## Window and core
 
 ```
-  ExchangeRetry.WinForms.ps1            ExchangeRetry.ps1 (WPF)
-  nine tabs, the way back               seven tabs, the working tool
+  ExchangeRetry.ps1 (WPF window)        ExchangeTrace.ps1 (command line)
+  gui/Shell.ps1, gui/tabs, gui/xaml           |
+  gui/XamlLoader.ps1, gui/Dialogs.ps1,        |
+  gui/Tables.ps1, gui/ResultWindow.ps1        |
         |                                     |
-  lib/AsyncRunnerWinForms.ps1           gui/XamlLoader.ps1, gui/Dialogs.ps1,
-  Jobs panel, WinForms timer            gui/Shell.ps1, gui/tabs, gui/xaml
-        |                                     |
-        +------------------+------------------+
-                           v
+        v                                     v
   lib/ without controls: Connection (states, texts, connect and disconnect),
   AppState, Requests, Views, AsyncRunner, Monitoring, Core, Diagnostics
 ```
 
-Since v0.9.0 `ExchangeRetry.ps1` opens the WPF window. Plan of the move: `docs/gui-wpf.md`, section 8.3. For messages its Queues tab has Resume Selected where the old window says Retry Selected; both call `Invoke-MessageRetry`.
-Where the functions of the nine tabs are now: README, "Where is it now".
+The command line loads `lib/Core.ps1` only. How the window is built and why: `docs/gui-wpf.md`.
 
-## Tab structure of the old window (ExchangeRetry.WinForms.ps1)
+## Tabs
 
-```
-+------------------------------------------------------------------+
-| Exchange Server: [____________] [Connect]  Connected   Scope: [v] |
-+------------------------------------------------------------------+
-| Dashboard | Queues | Tracking | Protocol | Logs | Headers | Reports|
-+------------------------------------------------------------------+
-|                                                                    |
-|  Tab content area                                                  |
-|                                                                    |
-+------------------------------------------------------------------+
-| Status: Ready                                                      |
-+------------------------------------------------------------------+
-```
+| Tab | What it has | Code and layout |
+|-----|-------------|-----------------|
+| Dashboard | Alerts, delivery, queues, connectors, a panel each | `Dashboard` |
+| Queues | Queues, messages of the selected queue, recent errors; actions for a queue and for messages | `Queues` |
+| Message Tracking | Search, events, Message Path and Cross-Server Trace in windows of their own | `Tracking` |
+| Logs | Modes Protocol, Connectivity and Text search; protocol logging on and off | `Logs` |
+| Header Analyzer | Hops, delays, authentication, X-headers; needs no connection | `Headers` |
+| Diagnostics | DNS, Transport Rules, Certificates, a page each | `Diagnostics` |
+| Reports | Five statistics tables and nine reports in one list | `Reports` |
 
-### Dashboard
-```
-+------------------------------------------------------------------+
-| [Refresh Dashboard]                                                |
-+------------------------------------------------------------------+
-|                                                                    |
-|   EXCHANGE TRANSPORT DASHBOARD                                     |
-|   Server: exchange01                                               |
-|   ============================================================     |
-|                                                                    |
-|   QUEUES                                                           |
-|   Total queues: 12    Total messages: 45                           |
-|     Ready: 8  Active: 3  Retry: 1 *** ATTENTION ***                |
-|                                                                    |
-|   DELIVERY (1h)                                                    |
-|   Received: 234  Delivered: 228  Failed: 2  Deferred: 4           |
-|   Delivery %: 99.1%                                               |
-|                                                                    |
-|   DELIVERY (24h)                                                   |
-|   Received: 5420  Delivered: 5380  Failed: 15  Deferred: 25       |
-|   Delivery %: 99.7%                                               |
-|                                                                    |
-|   CONNECTORS                                                       |
-|   Send: 3 active, 1 disabled                                      |
-|   Receive: 5 active, 0 disabled                                   |
-|                                                                    |
-+------------------------------------------------------------------+
-```
+A name in the last column stands for `gui/tabs/<name>.ps1` and `gui/xaml/<name>.xaml`.
 
-### Queues (3-panel layout)
-```
-+------------------------------------------------------------------+
-| Queues                                                             |
-| [Refresh] [Retry Queue] [Filter___________] [x] Auto (30s)        |
-+------------------------------------------------------------------+
-| Identity     | Type    | Status | Count | NextHop    | LastError   |
-|--------------|---------|--------|-------|------------|-------------|
-| server\12    | SMTP    | Ready  | 5     | domain.com | -           |
-| server\15    | SMTP    | Retry  | 12    | bad.com    | 451 timeout |
-+------------------------------------------------------------------+
-| Messages: server\15                                                |
-| [Retry Selected] [Suspend Selected] [Remove Selected] [x]NDR      |
-+------------------------------------------------------------------+
-| Identity | From          | Status | Subject      | LastError       |
-|----------|---------------|--------|--------------|-----------------|
-| 15\1     | user@dom.com  | Retry  | Test email   | 451 timeout     |
-+------------------------------------------------------------------+
-| Recent Errors (FAIL/DEFER/DSN -- last 24h)                         |
-| [Refresh Errors] [Export...]   FAIL: 3 | DEFER: 7 | DSN: 1        |
-+------------------------------------------------------------------+
-| Time                | Event | Sender      | Recipients | Error     |
-|---------------------|-------|-------------|------------|-----------|
-| 2026-03-13 14:22:01 | FAIL  | a@test.com  | b@bad.com  | 550 User  |
-| 2026-03-13 14:20:15 | DEFER | c@test.com  | d@slow.com | 421 Try   |
-+------------------------------------------------------------------+
-```
-
-### Message Tracking
-```
-+------------------------------------------------------------------+
-| Message-ID: [________] Sender: [________] Recipient: [________]    |
-| From: [2026-03-12 00:00] To: [2026-03-13 23:59] Event: [(All) v]  |
-| Subject: [________]                                  [Search]      |
-+------------------------------------------------------------------+
-| Timestamp       | EventId  | Source | Sender     | Server | ...    |
-|-----------------|----------|--------|------------|--------|--------|
-| 14:22:01.123    | RECEIVE  | SMTP   | user@...   | EX01   | ...    |
-| 14:22:01.456    | SUBMIT   | STORE  | user@...   | EX01   | ...    |
-| 14:22:02.100    | DELIVER  | STORE  | user@...   | EX02   | ...    |
-+------------------------------------------------------------------+
-| [Export...] [Show Message Path]  3 event(s)                        |
-+------------------------------------------------------------------+
-```
-
-### Message Path (popup)
+### Message Path (window of its own)
 ```
 +------------------------------------------------------------------+
 | MESSAGE PATH: <abc123@domain.com>                                  |

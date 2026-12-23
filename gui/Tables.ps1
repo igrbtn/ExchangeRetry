@@ -2,7 +2,7 @@
 .SYNOPSIS
     Tables of the window: a new table without losing the place of the operator.
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
 #>
 
 function Set-GridTable {

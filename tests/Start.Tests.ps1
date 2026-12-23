@@ -10,7 +10,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:Entry = Join-Path $script:RepoRoot 'ExchangeRetry.ps1'
     $script:Text = [System.IO.File]::ReadAllText($script:Entry)
-    $script:Loaded = @([regex]::Matches($script:Text, "'((?:lib|gui)/[\w/]+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
+    $script:Loaded = @([regex]::Matches($script:Text, "'((?:lib|gui)/[\w/]+\.ps1)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
     $script:Host1 = (Get-Process -Id $PID).Path
 
     # A folder with the script, with these changes, and with a stand-in of each file it loads
@@ -26,7 +26,6 @@ BeforeAll {
         $stand = @('function Initialize-AppData { "APPDATA" }', 'function Get-AppSettings { @{ LastServer = "saved" } }', 'function Initialize-Shell { param($Settings) $script:App = @{}; "SETTINGS $($Settings.LastServer)" }',
             'function Test-ExchangeManagementShell { [bool]$env:T46_EMS }', 'function New-ShellWindow { param($XamlRoot) "XAML $(Test-Path (Split-Path (Split-Path $XamlRoot)))" }',
             'function Show-ShellWindow { $script:App.Opened = $true; "SHOWN $env:EXCHANGE_SERVER EMS $script:IsEMS" }') + $tabs + $Shell
-        if ($Omit -ne 'ExchangeRetry.WinForms.ps1') { [System.IO.File]::WriteAllText((Join-Path $root 'ExchangeRetry.WinForms.ps1'), '') }
         if ($Omit -ne 'gui/Shell.ps1') { [System.IO.File]::WriteAllText((Join-Path $root 'gui/Shell.ps1'), ($stand -join "`n")) }
         $all = @{ '[Environment]::UserInteractive' = '$false'; '"$([System.Threading.Thread]::CurrentThread.GetApartmentState())"' = "'STA'"; 'Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase -ErrorAction Stop' = '$null = 1' }
         foreach ($key in $Change.Keys) { $all[$key] = $Change[$key] }
@@ -89,7 +88,7 @@ Describe 'The start of the window' {
         $file = & $script:NewCopy -Folder "a [1] b's"
         # Instead of the cmdlet, which needs Windows
         $r = & $script:Start '-Command', "function Unblock-File { [CmdletBinding()] param([Parameter(ValueFromPipeline)]`$File) process { 'FREE ' + `$File.Name } }; & '$($file -replace "'", "''")'"
-        @([regex]::Matches($r.Out, 'FREE ')).Count | Should -Be ($script:Loaded.Count + 2)
+        @([regex]::Matches($r.Out, 'FREE ')).Count | Should -Be ($script:Loaded.Count + 1)
         $r.Flat | Should -Match 'FREE.*SHOWN'
     }
 
@@ -105,25 +104,25 @@ Describe 'The start of the window' {
     }
 }
 
-Describe 'A start that cannot work says why, and names the old window where that one works' {
+Describe 'A start that cannot work says why, and what to do' {
+    # Cli: only the window is missing, the command line works
     It '<Why>' -TestCases @(
-        @{ Why = 'no WPF'; Old = $false; Change = $null; Omit = ''; Shell = ''; Say = 'cannot start\. The window needs WPF, .*no such assembly.*Server Core.*ExchangeTrace\.ps1' }
-        @{ Why = 'no STA'; Old = $true; Change = @{ '"$([System.Threading.Thread]::CurrentThread.GetApartmentState())"' = "'MTA'" }; Omit = ''; Shell = ''; Say = 'cannot start\. .*without STA.*powershell\.exe -ExecutionPolicy Bypass -STA -File ".*[\\/]ExchangeRetry\.ps1"' }
-        @{ Why = 'a missing file of the window'; Old = $true; Change = @{}; Omit = 'gui/Tables.ps1'; Shell = ''; Say = 'cannot start\. gui/Tables\.ps1: .*Copy the whole folder.*Unblock-File' }
-        @{ Why = 'a missing file of both windows'; Old = $false; Change = @{}; Omit = 'lib/Core.ps1'; Shell = ''; Say = 'cannot start\. lib/Core\.ps1: .*Copy the whole folder.*Unblock-File' }
-        @{ Why = 'a missing XAML file'; Old = $true; Change = @{}; Omit = ''; Shell = 'function New-ShellWindow { param($XamlRoot) $null = [System.IO.File]::OpenRead((Join-Path $XamlRoot "MainWindow.xaml")) }'; Say = 'cannot start\. .*MainWindow\.xaml.*Copy the whole folder.*Unblock-File' }
-        @{ Why = 'an open window that fails'; Old = $true; Change = @{}; Omit = ''; Shell = 'function Show-ShellWindow { $script:App.Opened = $true; throw "broken" }'; Say = 'has stopped\. broken.*operator log' }
-        @{ Why = 'the old window is not in the folder'; Old = $false; Change = @{}; Omit = 'ExchangeRetry.WinForms.ps1'; Shell = 'function New-ShellWindow { param($XamlRoot) throw "bad" }'; Say = 'cannot start\. bad.*Copy the whole folder' }
+        @{ Why = 'no WPF'; Cli = $true; Change = $null; Omit = ''; Shell = ''; Say = 'cannot start\. The window needs WPF, .*no such assembly.*Server Core.*ExchangeTrace\.ps1' }
+        @{ Why = 'no STA'; Cli = $false; Change = @{ '"$([System.Threading.Thread]::CurrentThread.GetApartmentState())"' = "'MTA'" }; Omit = ''; Shell = ''; Say = 'cannot start\. .*without STA.*powershell\.exe -ExecutionPolicy Bypass -STA -File ".*[\\/]ExchangeRetry\.ps1"' }
+        @{ Why = 'a missing file of the window'; Cli = $true; Change = @{}; Omit = 'gui/Tables.ps1'; Shell = ''; Say = 'cannot start\. gui/Tables\.ps1: .*Copy the whole folder.*Unblock-File' }
+        @{ Why = 'a missing file of lib the command line does not need'; Cli = $true; Change = @{}; Omit = 'lib/Views.ps1'; Shell = ''; Say = 'cannot start\. lib/Views\.ps1: .*Copy the whole folder.*Unblock-File' }
+        @{ Why = 'a missing file the command line needs too'; Cli = $false; Change = @{}; Omit = 'lib/Core.ps1'; Shell = ''; Say = 'cannot start\. lib/Core\.ps1: .*Copy the whole folder.*Unblock-File' }
+        @{ Why = 'a missing XAML file'; Cli = $true; Change = @{}; Omit = ''; Shell = 'function New-ShellWindow { param($XamlRoot) $null = [System.IO.File]::OpenRead((Join-Path $XamlRoot "MainWindow.xaml")) }'; Say = 'cannot start\. .*MainWindow\.xaml.*Copy the whole folder.*Unblock-File' }
+        @{ Why = 'an open window that fails'; Cli = $false; Change = @{}; Omit = ''; Shell = 'function Show-ShellWindow { $script:App.Opened = $true; throw "broken" }'; Say = 'has stopped\. broken.*operator log, then start ExchangeRetry again' }
+        @{ Why = 'a window that cannot be built'; Cli = $true; Change = @{}; Omit = ''; Shell = 'function New-ShellWindow { param($XamlRoot) throw "bad" }'; Say = 'cannot start\. bad.*Copy the whole folder' }
     ) {
         if ($null -eq $Change) { $Change = $script:NoWpf }
         $file = & $script:NewCopy $Change $Shell $Omit
         $r = & $script:Start '-File', $file
         $r.Flat | Should -Match $Say
-        $named = & $script:Bare "The old window is still there: powershell.exe -ExecutionPolicy Bypass -STA -File `"$(Join-Path (Split-Path $file) 'ExchangeRetry.WinForms.ps1')`""
-        (& $script:Bare $r.Out).Contains($named) | Should -Be $Old
-        $r.Out -match 'old window' | Should -Be $Old
+        (& $script:Bare $r.Out) -match 'ExchangeTrace\.ps1' | Should -Be $Cli
         $r.Out -match 'operator log' | Should -Be ($Why -eq 'an open window that fails')
-        $r.Out | Should -Not -Match 'SHOWN'
+        $r.Out | Should -Not -Match 'SHOWN|old window'
         $r.Code | Should -Be 1
     }
 
@@ -132,7 +131,7 @@ Describe 'A start that cannot work says why, and names the old window where that
         $r = & $script:Start '-File', $file
         $command = [regex]::Match($r.Flat, 'Get-ChildItem .*?-Filter \*\.ps1').Value
         $command | Should -Not -BeNullOrEmpty
-        @(& ([scriptblock]::Create($command))).Count | Should -Be ($script:Loaded.Count + 1)
+        @(& ([scriptblock]::Create($command))).Count | Should -Be $script:Loaded.Count
     }
 
     It 'the script itself, on a computer without WPF' -Skip:$OnWindows {
@@ -142,38 +141,27 @@ Describe 'A start that cannot work says why, and names the old window where that
     }
 
     It 'a box shows the text too: the console of Run with PowerShell closes at once' -Skip:$OnWindows {
-        $box = 'namespace System.Windows.Forms { public static class MessageBox { public static string Show(string a, string b, string c, string d) { System.Console.WriteLine("BOX " + b + " " + d + " " + a.Contains("WinForms.ps1")); return "OK"; } } }'
+        $box = 'namespace System.Windows.Forms { public static class MessageBox { public static string Show(string a, string b, string c, string d) { System.Console.WriteLine("BOX " + b + " " + d + " " + a.Contains("cannot start")); return "OK"; } } }'
         $r = & $script:Start '-Command', "Add-Type -TypeDefinition '$box'; function Add-Type { if (`"`$args`" -match 'Presentation') { throw 'none' } }; & '$($script:Entry)'"
         $r.Out | Should -Match 'BOX ExchangeRetry Error True'
     }
 }
 
-Describe 'The way back' {
-    It 'the old window is a script of its own, says so in its title, and loads nothing of the new one' {
-        $old = Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'
-        $old | Should -Exist
-        $text = [System.IO.File]::ReadAllText($old)
-        $text | Should -Match "\`$form\.Text = 'ExchangeRetry v[\d.]+ - Exchange Transport Manager \(old window\)'"
-        $text | Should -Match '-File \.\\ExchangeRetry\.WinForms\.ps1'
-        $text | Should -Not -Match 'PresentationFramework|gui[\\/]'
-        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'gui/xaml/MainWindow.xaml')) | Should -Match 'Title="ExchangeRetry v[\d.]+ - Exchange Transport Manager"'
+Describe 'Files that are gone' {
+    BeforeAll {
+        # Built from parts, or this file would name them itself
+        $script:Naming = { param([string]$Pattern, $Files) @($Files | Where-Object { $_.Name -match $Pattern -or ([System.IO.File]::ReadAllText($_.FullName) -replace '(?s)\r?\n## Version\r?\n.*') -match $Pattern } | ForEach-Object Name) }
+        $script:Program = @(Get-ChildItem $script:RepoRoot -File -Filter '*.ps1') + @(foreach ($d in 'lib', 'gui') { Get-ChildItem (Join-Path $script:RepoRoot $d) -Recurse -File })
     }
 
-    It 'started, the script of the old window opens it; dot-sourced it only loads' {
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
-        # The window itself needs WinForms: its function is replaced, the last statement is the real one
-        $file = Join-Path $TestDrive 'oldentry.ps1'
-        [System.IO.File]::WriteAllText($file, "function Show-ExchangeRetryGUI { 'OPEN' }`n$($ast.EndBlock.Statements[-1].Extent.Text)")
-        (& $script:Start '-File', $file).Out | Should -Match 'OPEN'
-        (& $script:Start '-Command', ". '$file'; 'LOADED'").Out.Trim() | Should -Be 'LOADED'
-        $gui = @($ast.EndBlock.Statements | Where-Object { $_.Name -eq 'Show-ExchangeRetryGUI' })
-        $gui.Count | Should -Be 1
-        $gui[0].Body.EndBlock.Statements[-1].Extent.Text | Should -Be '[void]$form.ShowDialog()'
+    It 'the old window: named nowhere but in the version history and the list of decisions' {
+        $texts = @(Get-ChildItem $script:RepoRoot -File -Filter '*.md') + @(foreach ($d in 'tests', 'docs') { Get-ChildItem (Join-Path $script:RepoRoot $d) -Recurse -File }) | Where-Object Name -NE 'decisions.md'
+        $script:Program.Count + $texts.Count | Should -BeGreaterThan 55
+        & $script:Naming ('(ExchangeRetry\.|AsyncRunner){0}inForms' -f 'W') ($script:Program + $texts) | Should -BeNullOrEmpty
+        & $script:Naming ('old {0}' -f 'window') $script:Program | Should -BeNullOrEmpty
     }
 
-    It 'no script and no text of the program names the entry of the time of the move' {
-        $files = @(Get-ChildItem $script:RepoRoot -File -Filter '*.ps1') + @(foreach ($d in 'lib', 'gui') { Get-ChildItem (Join-Path $script:RepoRoot $d) -Recurse -File })
-        @($files | Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match 'ExchangeRetry\.Wpf' } | ForEach-Object Name) | Should -BeNullOrEmpty
-        Join-Path $script:RepoRoot 'ExchangeRetry.Wpf.ps1' | Should -Not -Exist
+    It 'the entry of the time of the move: no script and no text of the program names it' {
+        & $script:Naming ('ExchangeRetry\.{0}pf' -f 'W') $script:Program | Should -BeNullOrEmpty
     }
 }

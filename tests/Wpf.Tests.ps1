@@ -128,12 +128,12 @@ Describe 'Code of the window' {
         $loaded = @([regex]::Matches($text, "'((?:lib|gui)/[\w/]+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
         foreach ($rel in $loaded) { Join-Path $script:RepoRoot $rel | Should -Exist }
         $wanted = @(Get-ChildItem $script:GuiRoot -Recurse -Filter '*.ps1' | ForEach-Object { $_.FullName.Substring($script:RepoRoot.Length + 1).Replace('\', '/') }) +
-            @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1' | Where-Object Name -NE 'AsyncRunnerWinForms.ps1' | ForEach-Object { "lib/$($_.Name)" })
+            @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1' | ForEach-Object { "lib/$($_.Name)" })
         @($wanted | Where-Object { $loaded -cnotcontains $_ }) | Should -BeNullOrEmpty
         foreach ($tab in Get-ChildItem (Join-Path $script:GuiRoot 'tabs') -Filter '*.ps1') { $text | Should -Match "\n    Initialize-$($tab.BaseName)Tab -XamlRoot" }
     }
 
-    It 'both windows, the CLI and every file show the same version' {
+    It 'the window, the CLI and every file show the same version' {
         $readme = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'README.md')), '(?m)^\*\*(\d+\.\d+\.\d+)\*\*').Groups[1].Value
         $readme | Should -Match '^\d'
         $files = @(Get-ChildItem $script:RepoRoot -File -Filter '*.ps1') + @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1') + @(Get-ChildItem $script:GuiRoot -Recurse -File)

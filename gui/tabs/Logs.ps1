@@ -11,7 +11,7 @@
     A change of the logging reads the state first, asks with the names of the connectors,
     and changes those and no others.
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
 #>
 
 function Initialize-LogsTab {
@@ -85,7 +85,7 @@ function Initialize-LogsTab {
     Show-LogMode
     Add-ShellTab -Title 'Logs' -Root $root -Actions @{
         Clear     = { param($text) Clear-LogsTab -Text $text }
-        # As the old window does. A failure is said on the panel
+        # A failure is said on the panel
         Connected = { Update-LoggingState }
         LogPaths  = { param($reason) Set-LogPaths -Reason $reason }
         Refresh   = { Start-LogRead }

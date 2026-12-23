@@ -8,7 +8,7 @@
     again after the answer: rows, selection and connection may be others by then.
     The table of messages belongs to the selected queue or is empty.
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
 #>
 
 function Initialize-QueuesTab {
@@ -58,7 +58,7 @@ function Initialize-QueuesTab {
     foreach ($item in $ui.BtnRetryQueue, $ui.MnuRetryQueue) { $item.Add_Click({ Start-QueueAction -Action 'RetryQueue' -Verb 'Retry' }) }
     foreach ($item in $ui.BtnSuspendQueue, $ui.MnuSuspendQueue) { $item.Add_Click({ Start-QueueAction -Action 'SuspendQueue' -Verb 'Suspend' }) }
     foreach ($item in $ui.BtnResumeQueue, $ui.MnuResumeQueue) { $item.Add_Click({ Start-QueueAction -Action 'ResumeQueue' -Verb 'Resume' }) }
-    # Resume is what Exchange does; the operator log keeps the action name of both windows
+    # Resume is what Exchange does; the operator log keeps the action name it always had
     foreach ($item in $ui.BtnRetryMsg, $ui.MnuRetryMsg) { $item.Add_Click({ Start-MessageAction -Action 'RetryMessage' -Verb 'Resume' -ShownAs 'ResumeMessage' }) }
     foreach ($item in $ui.BtnSuspendMsg, $ui.MnuSuspendMsg) { $item.Add_Click({ Start-MessageAction -Action 'SuspendMessage' -Verb 'Suspend' }) }
     foreach ($item in $ui.BtnRemoveMsg, $ui.MnuRemoveMsg) {

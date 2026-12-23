@@ -83,7 +83,7 @@ function Initialize-AppData {
 }
 
 function Invoke-SettingsLocked {
-    # Two windows share settings.json. One of them reading while the other writes gets
+    # Two open windows share settings.json. One of them reading while the other writes gets
     # half a file, takes the defaults for it and saves those over everything. Without
     # the lock (a hung window, no right to it) the code runs all the same.
     param([Parameter(Mandatory)][scriptblock]$Code)
@@ -551,7 +551,7 @@ function Format-AlertText {
         [void]$lines.Add("$indicator $ts - $($alert.Level): $($alert.Message)")
     }
 
-    # CRLF: a WinForms TextBox shows a bare LF as nothing (N14)
+    # CRLF: not every text box shows a bare LF as a new line (N14)
     return ($lines -join "`r`n")
 }
 

@@ -138,14 +138,11 @@ The script takes no parameters. Anything written after its name is ignored, and 
 | Statistics | **Reports**, the lines By Sender to By Connector in the list on the left |
 | Reports | **Reports**, the same list |
 
-### Back to the old window
+### The old window
 
-```powershell
-.\ExchangeRetry.WinForms.ps1
-```
-The old window is complete and works as before; its title says `(old window)`. Nothing has to be undone: both windows use the same settings file and the same operator log, each keeps its own size, and both may be open at the same time. It stays until the new one has proved itself, so please report what makes you go back.
+**0.9.0 is the last version with the old window** (WinForms, nine tabs). If you still need it, take the whole folder of 0.9.0 and keep it beside the new one. Both versions use the same settings file and the same operator log; only the size of the old window is not kept any more once 0.9.1 has saved its settings. Please report what makes you go back.
 
-Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`. When a new version is copied over the folder of an old one, that file stays there and can be deleted.
+A new version copied over the folder of an old one does not remove files that are gone. The files to delete are named under **0.9.1** in [Version](#version). Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`.
 
 ### Known limit: a server that goes silent
 
@@ -153,7 +150,7 @@ When the connection to the server is lost without an answer (a dropped VPN, a se
 
 ### Resume of a message
 
-**Resume Selected** (in the old window still **Retry Selected**) resumes messages that were suspended. Exchange has no command that makes a single message try again: a message in status Ready or Retry waits for its queue, and **Retry Queue** makes the whole queue try now. So the outcome says how many messages were resumed and how many were not suspended and left as they were.
+**Resume Selected** (called Retry Selected in the old window) resumes messages that were suspended. Exchange has no command that makes a single message try again: a message in status Ready or Retry waits for its queue, and **Retry Queue** makes the whole queue try now. So the outcome says how many messages were resumed and how many were not suspended and left as they were.
 
 ### CLI
 ```powershell
@@ -215,7 +212,7 @@ It comes before the server of the last run; without both, the local server is us
 | DELIVER | Green | Delivered to a mailbox |
 | all others | none | A step on the way: RECEIVE, SEND, SUBMIT, EXPAND, RESOLVE, REDIRECT, TRANSFER |
 
-Select an event, and **all events with the same MessageId** get a pale yellow background. The old window has a color for each of 12 events and marks the message in bold on blue.
+Select an event, and **all events with the same MessageId** get a pale yellow background.
 
 ## Async Architecture
 
@@ -255,8 +252,7 @@ Select an event, and **all events with the same MessageId** get a pale yellow ba
 ```
 ExchangeRetry/
 +-- ExchangeRetry.ps1           # The window (WPF), seven tabs
-+-- ExchangeRetry.WinForms.ps1  # The old window (WinForms), nine tabs: the way back
-+-- gui/                        # What only the new window needs
++-- gui/                        # What only the window needs
 |   +-- Shell.ps1               # Header, status line, Jobs, polling, keys, size and position
 |   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
 |   +-- Dialogs.ps1             # Message boxes, file dialogs, export
@@ -276,10 +272,9 @@ ExchangeRetry/
 |   +-- Monitoring.ps1          # Settings, cache, operator log, alerts, statistics
 |   +-- Views.ps1               # Texts, table rows and row levels for a window
 |   +-- AsyncRunner.ps1         # Async framework (runspaces, EMS snap-in), no controls
-|   +-- AsyncRunnerWinForms.ps1 # The same for the old window: job console, progress bar, timer
 |   +-- AppState.ps1            # Connection state, which answers are still current
 |   +-- Requests.ps1            # What each job runs, Start-Request
-|   +-- Connection.ps1          # Connect, Disconnect, closing: the same for both windows
+|   +-- Connection.ps1          # Connect, Disconnect, closing
 +-- tests/
 |   +-- ExchangeRetry.Tests.ps1 # Syntax + AST call-site validation, lib unit tests
 |   +-- ExchangeTrace.Tests.ps1 # Header/log parsing and export tests
@@ -287,20 +282,19 @@ ExchangeRetry/
 |   +-- Review077.Tests.ps1     # 0.7.7 review findings: statistics, alerts, CLI
 |   +-- Partial078.Tests.ps1    # 0.7.8 partial delivery, rate over recipients
 |   +-- Review079.Tests.ps1     # 0.7.9 review findings: forwards, partial reads, CLI session
-|   +-- Review0710.Tests.ps1    # 0.7.10: lost after SEND, loops, server list, grid selection
+|   +-- Review0710.Tests.ps1    # 0.7.10: lost after SEND, loops, server list, statistics
 |   +-- DataTable.Tests.ps1     # Table building: same result as the 0.7.9 function
 |   +-- Views.Tests.ps1         # Texts, rows and levels of lib/Views.ps1
 |   +-- AsyncRunner.Tests.ps1   # Job runner without a window, order of events
-|   +-- SourceFailure.Tests.ps1 # A failed read: error on the tab, empty table
+|   +-- SourceFailure.Tests.ps1 # A source that failed is named: log files, servers, alerts
 |   +-- Requests.Tests.ps1      # Every request against the real function signatures
 |   +-- AppState.Tests.ps1      # Connect, Disconnect, failure; late answers are dropped
-|   +-- Window.Tests.ps1        # The real handlers of ExchangeRetry.WinForms.ps1
 |   +-- Start.Tests.ps1         # Every way to start ExchangeRetry.ps1, and what it says when it cannot
-|   +-- Wpf.Tests.ps1           # The real handlers of the new window, its XAML files
-|   +-- Dashboard.Tests.ps1     # The Dashboard tab of the new window: handlers, bindings
+|   +-- Wpf.Tests.ps1           # The real handlers of the window, its XAML files
+|   +-- Dashboard.Tests.ps1     # The Dashboard tab: handlers, bindings
 |   +-- QueueTables.Tests.ps1   # Tables, texts and operator log behind the Queues tab
 |   +-- Queues.Tests.ps1        # The Queues tab: handlers, bindings, on Windows the real tab
-|   +-- TrackingTables.Tests.ps1 # What both windows share for Message Tracking
+|   +-- TrackingTables.Tests.ps1 # Tables and texts behind the Message Tracking tab
 |   +-- Tracking.Tests.ps1      # The Message Tracking tab: handlers, bindings, the real tab
 |   +-- Logs.Tests.ps1          # The Logs tab: modes, path, logging, tables from #Fields
 |   +-- WpfFunctions.Tests.ps1  # Functions of gui/ that the tab tests replace, run for real
@@ -309,7 +303,7 @@ ExchangeRetry/
 |   +-- Reports.Tests.ps1       # The Reports tab: handlers, statistics, parts not read
 |   +-- WpfStandIns.ps1         # Stand-ins of the WPF controls for these
 +-- docs/
-|   +-- architecture.md         # GUI layout diagrams, tab structure
+|   +-- architecture.md         # Pipeline coverage, window and core, tabs
 |   +-- data-flow.md            # Data flow diagrams for all features
 +-- CLAUDE.md                   # Dev instructions
 +-- .env.example                # Environment variables template
@@ -332,6 +326,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.9.1** - The old window is gone (T-47); 0.9.0 is the last version that has it. Nothing else changes in the window and in the CLI. A start that cannot work no longer points to the old window: it names the reason and what to do, and says when the command line can help meanwhile. Settings of 0.9.0 are read. Files to delete when this version is copied over an older folder: `ExchangeRetry.WinForms.ps1`, `lib/AsyncRunnerWinForms.ps1` and `ExchangeRetry.Wpf.ps1`; the old window does not work with the new `lib`.
 
 **0.9.0** - `ExchangeRetry.ps1` opens the new window (T-46). The old one stays complete as `ExchangeRetry.WinForms.ps1`; `ExchangeRetry.Wpf.ps1` is gone. A start that cannot work (no WPF, no STA, a missing file) says why in the console and in a message box, and names the old window where that one can work. The button for messages is called **Resume Selected** in the new window, because that is what it does; the old window keeps Retry Selected, and the operator log of both keeps `RetryMessage`. Both windows: it no longer says "processed" for messages that Exchange does not resume; it says how many were resumed and how many were not suspended and left as they were, also in the operator log. On the Diagnostics pages a second click that cannot start no longer hides the mark of the job that still runs; the same on Dashboard, Queues, Message Tracking and Logs. Both windows no longer grow in memory while auto-refresh runs over a remote connection. Checked in the lab: the seven tabs remotely (at 100, 125 and 150%) and inside a Management Shell process, every start, both windows on one settings file.
 

@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -434,7 +434,7 @@ function ConvertTo-QueueTable {
             LastError     = Get-RecipientStatusText $q.LastError
             FullError     = "$($q.LastError)"
             RowLevel      = Get-RowLevel -Kind Queue -Value $q.Status
-            # The values Select-RowByText looks at in the old window
+            # What the filter of the tab looks at
             SearchText    = @($q.Identity, $q.DeliveryType, $q.Status, $q.MessageCount, $q.NextHopDomain, $q.LastError, $q.NextRetryTime | ForEach-Object { "$_" }) -join "`n"
         }
     })
@@ -784,7 +784,7 @@ function Format-LoggingState {
 function Get-LoggingPanelView {
     <#
     .SYNOPSIS
-        Protocol logging of one connector type for the new window: Summary, and the
+        Protocol logging of one connector type for the window: Summary, and the
         connectors that log now (On) and that do not (Off), both also when only some
         of them do.
     .PARAMETER Status
@@ -812,7 +812,7 @@ function Get-LoggingPanelView {
     $panel
 }
 
-# --- Logs tab of the new window ----------------------------------------------
+# --- Logs tab ----------------------------------------------------------------
 
 function Get-LogTypeName {
     # Log types a mode of the tab offers; 'Custom...' keeps the path that is there
@@ -945,7 +945,7 @@ function ConvertTo-LogTable {
 function Get-LogTableRead {
     <#
     .SYNOPSIS
-        Read logs for the new window, in the job: Rows, Unread, Info (New-LogReadInfo),
+        Read logs for the window, in the job: Rows, Unread, Info (New-LogReadInfo),
         Columns and Table.
     .PARAMETER Reader
         The parser of lib/Core.ps1 that is called with Arguments.

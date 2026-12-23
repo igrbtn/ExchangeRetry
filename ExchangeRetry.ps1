@@ -1,17 +1,17 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.9.0 - Exchange Transport Manager: a window with seven tabs,
+    ExchangeRetry v0.9.1 - Exchange Transport Manager: a window with seven tabs,
     Dashboard, Queues, Message Tracking, Logs, Header Analyzer, Diagnostics and Reports.
 .DESCRIPTION
     Starts from any folder, from the Exchange Management Shell, with -File, and by a right
     click, Run with PowerShell. Takes no parameters; the environment variable
     EXCHANGE_SERVER fills in the server name. The window needs WPF, so it does not open on
-    Server Core. The old window is ExchangeRetry.WinForms.ps1 in the same folder.
+    Server Core; the command line, ExchangeTrace.ps1, works there.
     The window itself is in gui/, the shared code in lib/.
 .EXAMPLE
     powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.ps1
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
 #>
 
 #Requires -Version 5.1
@@ -27,13 +27,11 @@ try {
 
 $copyHint = 'Copy the whole folder, with lib and gui. If the files were downloaded from the internet, unblock them: ' +
     "Get-ChildItem -LiteralPath '$([System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent("$scriptRoot"))' -Recurse -Filter *.ps1 | Unblock-File"
+$cliHint = "`n`nUntil then search, header analysis and reports work from the command line, ExchangeTrace.ps1."
 
 function Show-StartFailure {
-    # NoOldWindow: what is missing here, the old window needs too
-    param([string]$Reason, [string]$Hint, [string]$Lead = 'ExchangeRetry cannot start.', [switch]$NoOldWindow)
+    param([string]$Reason, [string]$Hint, [string]$Lead = 'ExchangeRetry cannot start.')
     $text = "$Lead $Reason`n`n$Hint"
-    $old = Join-Path "$scriptRoot" 'ExchangeRetry.WinForms.ps1'
-    if (-not $NoOldWindow -and (Test-Path -LiteralPath $old)) { $text += "`n`nThe old window is still there: powershell.exe -ExecutionPolicy Bypass -STA -File `"$old`"" }
     Write-Host $text -ForegroundColor Red
     # The console of Run with PowerShell closes at once and takes the text with it
     try {
@@ -51,7 +49,7 @@ if ($args.Count -gt 0) {
 
 try { Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase -ErrorAction Stop }
 catch {
-    Show-StartFailure -NoOldWindow -Reason "The window needs WPF, and it does not load here: $_" -Hint 'WPF is a part of .NET Framework and needs Windows with a desktop. Server Core has none: work from another computer, or use the command line, ExchangeTrace.ps1.'
+    Show-StartFailure -Reason "The window needs WPF, and it does not load here: $_" -Hint 'WPF is a part of .NET Framework and needs Windows with a desktop. Server Core has none: work from another computer, or use the command line, ExchangeTrace.ps1.'
     exit 1
 }
 if ("$([System.Threading.Thread]::CurrentThread.GetApartmentState())" -ne 'STA') {
@@ -68,7 +66,8 @@ try {
         . (Join-Path $scriptRoot $part)
     }
 } catch {
-    Show-StartFailure -Reason "${part}: $_" -Hint $copyHint -NoOldWindow:($part -like 'lib/*')
+    # The only file of these the command line needs too
+    Show-StartFailure -Reason "${part}: $_" -Hint $(if ($part -eq 'lib/Core.ps1') { $copyHint } else { "$copyHint$cliHint" })
     exit 1
 }
 
@@ -91,8 +90,8 @@ function Show-ExchangeRetryWindow {
 if ($MyInvocation.InvocationName -ne '.') {
     try { Show-ExchangeRetryWindow }
     catch {
-        if ($script:App.Opened) { Show-StartFailure -Lead 'ExchangeRetry has stopped.' -Reason "$_" -Hint 'An action may be unfinished: see the operator log.' }
-        else { Show-StartFailure -Reason "$_" -Hint $copyHint }
+        if ($script:App.Opened) { Show-StartFailure -Lead 'ExchangeRetry has stopped.' -Reason "$_" -Hint 'An action may be unfinished: see the operator log, then start ExchangeRetry again.' }
+        else { Show-StartFailure -Reason "$_" -Hint "$copyHint$cliHint" }
         exit 1
     }
 }
