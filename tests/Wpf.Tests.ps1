@@ -208,6 +208,20 @@ Describe 'Connect and Disconnect' {
         $script:Boxes.Count | Should -Be 0
     }
 
+    It 'a damaged server object is one entry on the Dashboard, gone with the next connection' {
+        $script:Reply | Add-Member ServerWarnings @([PSCustomObject]@{ Server = 'BAD-1'; Text = 'The object BAD-1 has been corrupted' }) -Force
+        $null = $script:App.Ui.Shell.Tabs.Items.Add([PSCustomObject]@{ Header = 'Dashboard' })
+        $script:App.Ui.Shell.Tabs.SelectedIndex = 0
+        & $script:Click 'BtnConnect'; & $script:Answer
+        $e = @(Get-AppProblem -Tab 'Dashboard')
+        "$($e.Count) $($e[0].Server)|$($e[0].Reason)" | Should -Be '1 BAD-1|The object BAD-1 has been corrupted'
+        "$((Get-ProblemsView -Tab 'Dashboard' -Entry $e).Text)" | Should -Match 'Exchange servers: warning at'
+        $script:App.Ui.Shell.BtnProblems.Visibility | Should -Be 'Visible'
+        $script:Reply.ServerWarnings = @(); $script:Started = @()
+        & $script:Click 'BtnConnect'; & $script:Answer
+        $script:App.Ui.Shell.BtnProblems.Visibility | Should -Be 'Collapsed'
+    }
+
     It 'an unread server list is said on the label and in Jobs, the scope keeps the reason' {
         & $script:Click 'BtnConnect'
         $script:Reply.TransportServers = @(); $script:Reply.TransportServersError = 'denied'
