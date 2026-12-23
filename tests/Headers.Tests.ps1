@@ -40,7 +40,7 @@ Describe 'Handlers of the Header Analyzer tab' {
         $script:Start = 'Header Analyzer|Paste the headers of a message or load a file, then Analyze||'
     }
 
-    It '<Way> analyzes without a connection: the figures of the old window' -TestCases @(@{ Way = 'Analyze' }, @{ Way = 'F5' }) {
+    It '<Way> analyzes without a connection' -TestCases @(@{ Way = 'Analyze' }, @{ Way = 'F5' }) {
         & $script:Head | Should -Be $script:Start
         $script:Tab.TxtInput.Text = $script:Sample
         if ($Way -eq 'F5') { & $script:Press 'F5' | Should -BeTrue } else { & $script:Click 'BtnAnalyze' }
@@ -157,7 +157,7 @@ Describe 'Handlers of the Header Analyzer tab' {
 }
 
 Describe 'Tables of the Header Analyzer' {
-    It 'time and delay sort as what they are, and the colour is that of the old window' {
+    It 'time and delay sort as what they are, and the colour follows the delay' {
         $t0 = [datetime]'2026-12-21T09:59:00'
         $hops = @(
             [PSCustomObject]@{ From = 'a'; By = 'b'; With = ''; TLS = ''; Timestamp = $t0; Delay = $null }

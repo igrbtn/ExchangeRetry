@@ -70,7 +70,7 @@ Describe 'Handlers of the Diagnostics tab' {
             $script:Tab.CmbDomain.Text = ' x.test '; $script:Tab.TxtExternal.Text = ' 1.1.1.1 '
             switch ($Way) { 'Check' { & $script:Click 'BtnCheck' } 'F5' { $null = & $script:Press 'F5' } default { & $script:Key $Way | Should -BeTrue } }
             $p = (& $script:LastJob 'Dns').Request.Parameters
-            "$($p.Domain)|$($p.ExternalDns)|$($p.WithProbe)" | Should -Be 'x.test|1.1.1.1|True'
+            "$($p.Domain)|$($p.ExternalDns)" | Should -Be 'x.test|1.1.1.1'
             "$($script:Tab.LblDnsBusy.Visibility) $($script:Tab.LblDnsBusy.Text)" | Should -Be 'Visible Checking x.test...'
             $data = & $script:NewDns (& $script:NewHealth) (& $script:NewHealth 'x.test' 'Bad') '1.1.1.1'
             & $script:Bring 'Dns' $data
@@ -315,11 +315,9 @@ Describe 'Functions behind the Diagnostics tab' {
     }
 
     It 'DNS: a silent resolver is an error, an unknown name is an answer' {
-        $r = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) $script:FakeDns
+        $r = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9') $script:FakeDns
         "$($r.Internal.Health)|$($r.InternalError)|$($null -eq $r.External)" | Should -Be 'No such name||True'
         $r.ExternalError | Should -Match 'TIMEOUT'
-        # The old window goes on without the question
-        (Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9') $script:FakeDns).External.Health | Should -Be 'Bad'
     }
 
     It 'DNS: <Id> is <Kind>, by the number as well as by the name' -TestCases @(
@@ -335,7 +333,7 @@ Describe 'Functions behind the Diagnostics tab' {
         @{ Part = 'SPF'; Silent = 'x.test' }, @{ Part = 'DMARC'; Silent = '_dmarc.*' }, @{ Part = 'DKIM'; Silent = 'selector2._domainkey.*' }
         @{ Part = 'Autodiscover'; Silent = 'autodiscover.*' }, @{ Part = 'Autodiscover'; Silent = '_autodiscover.*' }, @{ Part = 'address of mx.x.test'; Silent = 'mx.*' }
     ) {
-        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = '$Silent'; $script:PartDns"
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = '$Silent'; $script:PartDns"
         $view = Get-DnsPageView -Domain 'x.test' -Data $data
         "$($data.Internal.Health) $($view.State.Level)" | Should -Be 'Incomplete Error'
         $view.State.Text | Should -Match "^INCOMPLETE, not read: internal $([regex]::Escape($Part)): .*SERVER_FAILURE$"
@@ -345,23 +343,17 @@ Describe 'Functions behind the Diagnostics tab' {
             "$($data.Internal.Issues)" | Should -Not -Match "No $Part"
             $view.Text | Should -Match 'NOT READ: .*SERVER_FAILURE'
         } else { $view.Text | Should -Match 'Server: mx\.x\.test  IP: not read' }
-        # The old window reads and says what it always did
-        $old = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = '$Silent'; $script:PartDns"
-        $old.Internal.Health | Should -Not -Be 'Incomplete'
-        (Get-DnsHealthView -Domain 'x.test' -Data $old).Text | Should -Not -Match 'not read'
     }
 
     It 'DNS: Autodiscover read by half shows what was found and what was not read' {
         $half = $script:PartDns -replace 'if \(\$Name -like', 'if ($Name -like "autodiscover.*") { return [PSCustomObject]@{ QueryType = "A"; IPAddress = "192.0.2.5" } }; if ($Name -like'
-        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = '_autodiscover.*'; $half"
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = '_autodiscover.*'; $half"
         (Get-DnsPageView -Domain 'x.test' -Data $data).Text | Should -Match 'autodiscover\.x\.test A: 192\.0\.2\.5\r?\n  NOT READ: _autodiscover\._tcp\.x\.test.*SERVER_FAILURE'
-        $old = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = '_autodiscover.*'; $half"
-        (Get-DnsHealthView -Domain 'x.test' -Data $old).Text | Should -Match 'A: 192\.0\.2\.5\r?\n$'
     }
 
     It 'DNS: a part only the external resolver does not answer about is named in the head' {
         $fake = $script:PartDns -replace 'if \(\$Name -like', 'if ($Server -and $Name -like'
-        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) "`$global:Silent = '_dmarc.*'; $fake"
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9') "`$global:Silent = '_dmarc.*'; $fake"
         $view = Get-DnsPageView -Domain 'x.test' -Data $data
         "$($view.State.Level) $($view.State.Text)" | Should -Match '^Error INCOMPLETE, not read: external DMARC: .*SERVER_FAILURE$'
         "$($data.Internal.Health) $($data.External.Health)" | Should -Be 'Warning Incomplete'
@@ -369,32 +361,30 @@ Describe 'Functions behind the Diagnostics tab' {
 
     It 'DNS: an MX query that fails after the first one was answered is not a domain without MX' {
         $fake = $script:PartDns -replace 'if \(\$Type -eq "MX"\) \{', '$global:Mx += [int]($Type -eq "MX"); if ($Type -eq "MX" -and $global:Mx -gt 1) { Refuse "DNS_ERROR_RCODE_SERVER_FAILURE" 9002 }; if ($Type -eq "MX") {'
-        $view = Get-DnsPageView -Domain 'x.test' -Data (Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Mx = 0; `$global:Silent = 'none'; $fake")
+        $view = Get-DnsPageView -Domain 'x.test' -Data (Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Mx = 0; `$global:Silent = 'none'; $fake")
         $view.State.Text | Should -Match '^INCOMPLETE, not read: internal MX: .*SERVER_FAILURE$'
         $view.Text | Should -Not -Match 'No MX records'
     }
 
     It 'DNS: a silent DKIM selector is nothing to tell when another one has the record' {
         $fake = $script:PartDns -replace 'Refuse "DNS_INFO_NO_RECORDS" 9501', 'if ($Name -like "google._domainkey.*") { return [PSCustomObject]@{ QueryType = "TXT"; Strings = @("v=DKIM1; k=rsa; p=abc") } }; Refuse "DNS_INFO_NO_RECORDS" 9501'
-        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'selector1.*'; $fake"
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = 'selector1.*'; $fake"
         "$($data.Internal.DKIM.Selector) $($data.Internal.Health) $((Get-DnsPageView -Domain 'x.test' -Data $data).State.Text)" | Should -Be 'google Warning '
     }
 
-    It 'DNS: a DMARC record with a percentage that is no number was read; the old window says what it did' {
+    It 'DNS: a DMARC record with a percentage that is no number was read' {
         $fake = $script:PartDns -replace 'v=DMARC1; p=reject', 'v=DMARC1; p=reject; pct=50%'
-        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'none'; $fake"
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = 'none'; $fake"
         $view = Get-DnsPageView -Domain 'x.test' -Data $data
         "$($view.State.Text)|$($data.Internal.Health)|$($data.Internal.DMARC.Policy)" | Should -Be '|Warning|reject'
         $view.Text | Should -Match 'Percentage: 50% \(not a number\)'
-        $old = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = 'none'; $fake"
-        (Get-DnsHealthView -Domain 'x.test' -Data $old).Text | Should -Match 'No DMARC record'
-        $good = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'none'; $($fake -replace '50%', '50')"
+        $good = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = 'none'; $($fake -replace '50%', '50')"
         $good.Internal.DMARC.Percentage | Should -Be 50
     }
 
     It 'DNS: a silent internal resolver is an error, the external view stays' {
         $fake = 'function Resolve-DnsName { [CmdletBinding()] param($Name, $Type, $Server) $id = if ($Server) { "DNS_INFO_NO_RECORDS,X" } else { "ERROR_TIMEOUT,X" }; throw (New-Object System.Management.Automation.ErrorRecord ([Exception]"$Name : $id"), $id, "NotSpecified", $null) }'
-        $r = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) $fake
+        $r = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9') $fake
         "$($null -eq $r.Internal)|$($r.InternalError)|$($r.External.Health)|$($r.ExternalError)" | Should -Be 'True|x.test : ERROR_TIMEOUT,X|Bad|'
     }
 
@@ -402,10 +392,10 @@ Describe 'Functions behind the Diagnostics tab' {
         @{ Id = 'ERROR_TIMEOUT'; Code = 1460; Hint = $true }, @{ Id = 'DNS_ERROR_RCODE_REFUSED'; Code = 9005; Hint = $false }, @{ Id = 'DNS_ERROR_RCODE_SERVER_FAILURE'; Code = 9002; Hint = $false }
     ) {
         $fake = "$script:Refuse; function Resolve-DnsName { [CmdletBinding()] param(`$Name, `$Type, `$Server) if (`$Server) { Refuse '$Id' $Code } }"
-        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9' -WithProbe) $fake
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -ExternalDns '9.9.9.9') $fake
         $data.ExternalError | Should -Match $Id
         (Get-DnsHealthView -Domain 'x.test' -Data $data).Text -match 'check firewall' | Should -Be $Hint
-        # The words of the old window
+        # Without a word on whether it was reached
         (Get-DnsHealthView -Domain 'x.test' -Data @{ Internal = $data.Internal; External = $null; ExternalDns = '9.9.9.9'; ExternalError = 'x' }).Text | Should -Match 'check firewall'
     }
 
@@ -421,7 +411,7 @@ Describe 'Functions behind the Diagnostics tab' {
     }
 
     It 'DNS: a domain whose records are only absent is a complete check' {
-        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test' -WithProbe) "`$global:Silent = 'none'; $script:PartDns"
+        $data = Invoke-Job (New-DnsHealthRequest -Domain 'x.test') "`$global:Silent = 'none'; $script:PartDns"
         $view = Get-DnsPageView -Domain 'x.test' -Data $data
         "$($data.Internal.Health)|$($view.State.Level)|$($data.Internal.Issues -join ', ')" | Should -Be 'Warning||No DKIM record found, No Autodiscover record (A/CNAME or SRV)'
     }
@@ -434,22 +424,22 @@ Describe 'Functions behind the Diagnostics tab' {
         (Get-DnsPageView -Domain 'x.test' -Data (& $script:NewDns $no $null -ExternalError 'timed out')).State.Text | Should -Be 'INCOMPLETE, not read: external (8.8.8.8): timed out. NO SUCH NAME: x.test is unknown to the internal DNS'
     }
 
-    It 'certificates and bindings are asked of the named server; without a name as before' {
+    It 'certificates and bindings are asked of the named server; without a name of that of the session' {
         $fake = 'function Get-ExchangeCertificate { [CmdletBinding()] param($Server) [PSCustomObject]@{ Thumbprint = "T"; Subject = "CN=$Server"; Issuer = "CN=ca"; NotAfter = [datetime]"2030-01-02" } }
             function Get-SendConnector { [PSCustomObject]@{ Name = "Out"; TlsCertificateName = "<I>CN=ca<S>CN=EX1" } }; function Get-ReceiveConnector {}'
-        $new = Invoke-Job (New-CertificatesRequest -WithTable -Server 'EX1') $fake
+        $new = Invoke-Job (New-CertificatesRequest -Server 'EX1') $fake
         "$($new.Certs.Subject) $($new.Bindings.CertSubject)" | Should -Be 'CN=EX1 CN=EX1'
         $old = Invoke-Job (New-CertificatesRequest) $fake
         "$($old.Certs.Subject) $($old.Bindings.CertSubject)" | Should -Be 'CN= '
     }
 
     It 'rules and certificates come with their tables; a refused read is an error' {
-        $r = Invoke-Job (New-TransportRulesRequest -WithTable) 'function Get-ExchangeTransportRules { [PSCustomObject]@{ Name = "one"; Priority = 3 } }'
+        $r = Invoke-Job (New-TransportRulesRequest) 'function Get-ExchangeTransportRules { [PSCustomObject]@{ Name = "one"; Priority = 3 } }'
         "$($r.Rules.Count) $($r.Table.Rows[0].Name) $($r.Table.Columns['Priority'].DataType)" | Should -Be '1 one int'
-        $c = Invoke-Job (New-CertificatesRequest -WithTable) 'function Get-ExchangeCertificates { [PSCustomObject]@{ Subject = "CN=a"; NotAfter = [datetime]"2027-01-02"; Status = "Valid" } }; function Get-ConnectorCertificateBindings { param($Failures) [void]$Failures.Add("Send: x") }'
+        $c = Invoke-Job (New-CertificatesRequest) 'function Get-ExchangeCertificates { [PSCustomObject]@{ Subject = "CN=a"; NotAfter = [datetime]"2027-01-02"; Status = "Valid" } }; function Get-ConnectorCertificateBindings { param($Failures) [void]$Failures.Add("Send: x") }'
         "$($c.Table.Rows[0].Subject) $($c.Failures)" | Should -Be 'CN=a Send: x'
-        { Invoke-Job (New-TransportRulesRequest -WithTable) 'function Get-ExchangeTransportRules { throw "denied" }' } | Should -Throw '*denied*'
-        { Invoke-Job (New-CertificatesRequest -WithTable) 'function Get-ExchangeCertificates { throw "denied" }' } | Should -Throw '*denied*'
+        { Invoke-Job (New-TransportRulesRequest) 'function Get-ExchangeTransportRules { throw "denied" }' } | Should -Throw '*denied*'
+        { Invoke-Job (New-CertificatesRequest) 'function Get-ExchangeCertificates { throw "denied" }' } | Should -Throw '*denied*'
     }
 
     It 'the shell tells the tabs of the accepted domains, and of a failure to read them' {

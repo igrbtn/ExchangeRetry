@@ -6,14 +6,12 @@ BeforeAll {
     . (Join-Path $script:RepoRoot 'lib/Views.ps1')
 
     $script:AllScripts = @(
-        'ExchangeRetry.WinForms.ps1'
         'ExchangeTrace.ps1'
         'lib/Core.ps1'
         'lib/Diagnostics.ps1'
         'lib/Monitoring.ps1'
         'lib/Views.ps1'
         'lib/AsyncRunner.ps1'
-        'lib/AsyncRunnerWinForms.ps1'
         'lib/Requests.ps1'
         'lib/AppState.ps1'
         'lib/Connection.ps1'
@@ -176,162 +174,6 @@ Describe 'Call sites match lib function signatures' {
             }
         }
         $violations | Should -BeNullOrEmpty
-    }
-}
-
-Describe 'GUI callbacks get click values only through -State (V1)' {
-    # A callback runs later from the poller timer: variables of the click handler
-    # (or of any other scriptblock that started the job) no longer exist then, so a
-    # callback reading one sees $null (D7, N3). Every OnComplete/OnError must read
-    # such values from its $state parameter.
-    BeforeAll {
-        $L = 'System.Management.Automation.Language'
-        $file = Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'
-        $script:GuiAst = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
-        $script:GuiBody = $script:GuiAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Show-ExchangeRetryGUI' }, $true).Body
-
-        function script:Get-AssignedNames {
-            param($ScriptBlockAst)
-            $names = @{}
-            foreach ($a in $ScriptBlockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
-                # '$a, $b = ...' assigns every variable of the list (W6)
-                $lefts = if ($a.Left -is [System.Management.Automation.Language.ArrayLiteralAst]) { @($a.Left.Elements) } else { @($a.Left) }
-                foreach ($l in $lefts) {
-                    if ($l -is [System.Management.Automation.Language.ConvertExpressionAst]) { $l = $l.Child }
-                    if ($l -is [System.Management.Automation.Language.VariableExpressionAst]) { $names[$l.VariablePath.UserPath] = $true }
-                }
-            }
-            foreach ($p in $ScriptBlockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] }, $true)) {
-                $names[$p.Name.VariablePath.UserPath] = $true
-            }
-            foreach ($f in $ScriptBlockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ForEachStatementAst] }, $true)) {
-                $names[$f.Variable.VariablePath.UserPath] = $true
-            }
-            $names
-        }
-
-        # Every -OnComplete / -OnError scriptblock with the Start-Request call it belongs to
-        $script:Callbacks = foreach ($cmd in $script:GuiAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -in 'Start-Request', 'Start-Connect' }, $true)) {
-            $els = $cmd.CommandElements
-            for ($i = 0; $i -lt $els.Count - 1; $i++) {
-                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnComplete', 'OnError', 'OnStale', 'Show', 'OnConnected', 'OnRefused') {
-                    [PSCustomObject]@{ Call = $cmd; Kind = $els[$i].ParameterName; Block = $els[$i + 1].ScriptBlock }
-                }
-            }
-        }
-    }
-
-    It 'finds the callbacks of every job' {
-        @($script:Callbacks).Count | Should -BeGreaterThan 35
-    }
-
-    It 'no callback reads a variable of the scriptblock that started its job' {
-        $violations = foreach ($cb in $script:Callbacks) {
-            $own = Get-AssignedNames $cb.Block
-            $outer = @{}
-            $p = $cb.Call.Parent
-            while ($p -and $p -ne $script:GuiBody) {
-                if ($p -is [System.Management.Automation.Language.ScriptBlockAst]) {
-                    foreach ($k in (Get-AssignedNames $p).Keys) { $outer[$k] = $true }
-                }
-                $p = $p.Parent
-            }
-            foreach ($v in $cb.Block.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
-                $vp = $v.VariablePath
-                if ($vp.IsScript -or $vp.IsGlobal -or $vp.DriveName) { continue }
-                if ($own.ContainsKey($vp.UserPath)) { continue }
-                if ($outer.ContainsKey($vp.UserPath)) { "line $($v.Extent.StartLineNumber): `$$($vp.UserPath) in $($cb.Kind)" }
-            }
-        }
-        $violations | Should -BeNullOrEmpty
-    }
-
-    It 'sees variables assigned by destructuring' {
-        $sb = [System.Management.Automation.Language.Parser]::ParseInput('$a, [int]$b = 1, 2', [ref]$null, [ref]$null)
-        @((Get-AssignedNames $sb).Keys) | Sort-Object | Should -Be @('a', 'b')
-    }
-
-    It 'helper scriptblocks that callbacks run read only their own and GUI-level variables' {
-        # '& $helper' inside a callback runs a scriptblock of the GUI body at
-        # callback time: it may read only what exists then (W6)
-        $nearestBlock = { param($n) $p = $n.Parent; while ($p -and $p -isnot [System.Management.Automation.Language.ScriptBlockAst]) { $p = $p.Parent }; $p }
-        $topNames = @{}
-        $helpers = @{}
-        foreach ($a in $script:GuiAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
-            $blk = & $nearestBlock $a
-            if ($blk -ne $script:GuiBody -and $blk -ne $script:GuiAst) { continue }
-            if ($a.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
-            $topNames[$a.Left.VariablePath.UserPath] = $true
-            $expr = $a.Right.Expression
-            if ($expr -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) { $helpers[$a.Left.VariablePath.UserPath] = $expr.ScriptBlock }
-        }
-        foreach ($p in $script:GuiAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] -and (& $nearestBlock $n) -eq $script:GuiBody }, $true)) {
-            $topNames[$p.Name.VariablePath.UserPath] = $true
-        }
-        $automatic = @('_', 'PSItem', 'true', 'false', 'null', 'args', 'this', 'input', 'Matches', 'LASTEXITCODE',
-            'Error', 'PID', 'PSScriptRoot', 'PSCmdlet', 'PSBoundParameters', 'sender', 'EventArgs', 'Host', 'MyInvocation')
-        $invoked = {
-            param($block)
-            foreach ($c in $block.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Ampersand' }, $true)) {
-                $first = $c.CommandElements[0]
-                if ($first -is [System.Management.Automation.Language.VariableExpressionAst] -and $helpers.ContainsKey($first.VariablePath.UserPath)) {
-                    $first.VariablePath.UserPath
-                }
-            }
-        }
-
-        $queue = [System.Collections.Generic.Queue[string]]::new()
-        foreach ($cb in $script:Callbacks) { foreach ($h in (& $invoked $cb.Block)) { $queue.Enqueue($h) } }
-        $seen = @{}
-        $violations = [System.Collections.Generic.List[string]]::new()
-        while ($queue.Count -gt 0) {
-            $h = $queue.Dequeue()
-            if ($seen.ContainsKey($h)) { continue }
-            $seen[$h] = $true
-            $block = $helpers[$h]
-            $own = Get-AssignedNames $block
-            foreach ($v in $block.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
-                # Only reads that belong to the helper itself; nested job callbacks are checked above
-                $inner = $v.Parent
-                $nested = $false
-                while ($inner -and $inner -ne $block) {
-                    if ($inner -is [System.Management.Automation.Language.ScriptBlockAst] -and $inner.Parent -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and
-                        $inner.Parent.Parent -is [System.Management.Automation.Language.CommandAst] -and $inner.Parent.Parent.GetCommandName() -in 'Start-Request', 'Start-Connect') { $nested = $true; break }
-                    $inner = $inner.Parent
-                }
-                if ($nested) { continue }
-                $vp = $v.VariablePath
-                if ($vp.IsScript -or $vp.IsGlobal -or $vp.DriveName) { continue }
-                $n = $vp.UserPath
-                if ($own.ContainsKey($n) -or $topNames.ContainsKey($n) -or $n -in $automatic) { continue }
-                $violations.Add("`$$h line $($v.Extent.StartLineNumber): `$$n")
-            }
-            foreach ($next in (& $invoked $block)) { $queue.Enqueue($next) }
-        }
-        $seen.Count | Should -BeGreaterThan 2
-        $violations | Should -BeNullOrEmpty
-    }
-
-    It 'a callback that reads $state declares it as its second parameter' {
-        $bad = foreach ($cb in $script:Callbacks) {
-            $reads = $cb.Block.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq 'state' }, $true)
-            if (@($reads).Count -eq 0) { continue }
-            $params = @($cb.Block.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-            if ($params.Count -lt 2 -or $params[1] -ne 'state') { "line $($cb.Block.Extent.StartLineNumber) ($($cb.Kind))" }
-        }
-        $bad | Should -BeNullOrEmpty
-    }
-
-    It 'a failed queue or message read clears the grids instead of leaving old rows (N7)' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'ExchangeRetry.WinForms.ps1'))
-        foreach ($pair in @('New-QueuesRequest', 'showQueueFailure'), @('New-QueueMessagesRequest', 'showMessagesFailure')) {
-            $cb = @($script:Callbacks | Where-Object { $_.Kind -eq 'OnError' -and $_.Call.Extent.Text.Contains($pair[0]) })
-            $cb.Count | Should -Be 1 -Because $pair[0]
-            $cb[0].Block.Extent.Text | Should -Match ('& \$' + $pair[1])
-            $text = [regex]::Match($gui, '(?s)\$' + $pair[1] + ' = \{.*?\n    \}').Value
-            $text | Should -Match ([regex]::Escape('Set-DGVData -DGV $dgvMessages -Data @()'))
-            $text | Should -Match ([regex]::Escape('$script:LastMessageData = @()'))
-        }
     }
 }
 

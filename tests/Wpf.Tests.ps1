@@ -128,12 +128,12 @@ Describe 'Code of the window' {
         $loaded = @([regex]::Matches($text, "'((?:lib|gui)/[\w/]+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
         foreach ($rel in $loaded) { Join-Path $script:RepoRoot $rel | Should -Exist }
         $wanted = @(Get-ChildItem $script:GuiRoot -Recurse -Filter '*.ps1' | ForEach-Object { $_.FullName.Substring($script:RepoRoot.Length + 1).Replace('\', '/') }) +
-            @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1' | Where-Object Name -NE 'AsyncRunnerWinForms.ps1' | ForEach-Object { "lib/$($_.Name)" })
+            @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1' | ForEach-Object { "lib/$($_.Name)" })
         @($wanted | Where-Object { $loaded -cnotcontains $_ }) | Should -BeNullOrEmpty
         foreach ($tab in Get-ChildItem (Join-Path $script:GuiRoot 'tabs') -Filter '*.ps1') { $text | Should -Match "\n    Initialize-$($tab.BaseName)Tab -XamlRoot" }
     }
 
-    It 'both windows, the CLI and every file show the same version' {
+    It 'the window, the CLI and every file show the same version' {
         $readme = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'README.md')), '(?m)^\*\*(\d+\.\d+\.\d+)\*\*').Groups[1].Value
         $readme | Should -Match '^\d'
         $files = @(Get-ChildItem $script:RepoRoot -File -Filter '*.ps1') + @(Get-ChildItem (Join-Path $script:RepoRoot 'lib') -Filter '*.ps1') + @(Get-ChildItem $script:GuiRoot -Recurse -File)
@@ -142,6 +142,23 @@ Describe 'Code of the window' {
             foreach ($m in [regex]::Matches([System.IO.File]::ReadAllText($f.FullName), '(?:Version: |ExchangeRetry v)(\d+\.\d+\.\d+)')) { $seen++; $m.Groups[1].Value | Should -Be $readme -Because $f.Name }
         }
         $seen | Should -BeGreaterThan 14
+    }
+}
+
+Describe 'The server field at the start' {
+    It 'EXCHANGE_SERVER is <Env>, the last server <Last>: <Want>' -TestCases @(
+        @{ Env = 'ex-env.x.test'; Last = 'last'; Want = 'ex-env.x.test' }, @{ Env = ''; Last = 'last'; Want = 'last' }, @{ Env = ''; Last = ''; Want = 'LOCAL' }
+    ) {
+        Mock Get-LocalExchangeServer { 'LOCAL' }
+        $window = [PSCustomObject]@{ Resources = [PSCustomObject]@{ MergedDictionaries = [System.Collections.ArrayList]@() } }
+        Mock Import-Xaml { $window }
+        Mock Get-XamlElement { @{ CmbServer = & $script:NewCombo; CmbScope = & $script:NewCombo } }
+        Initialize-Shell -Settings @{ LastServer = $Last; RecentServers = @('last', 'other') }
+        $keep = $env:EXCHANGE_SERVER
+        $env:EXCHANGE_SERVER = $Env
+        try { New-ShellWindow -XamlRoot $script:GuiRoot } finally { $env:EXCHANGE_SERVER = $keep }
+        $script:App.Ui.Shell.CmbServer.Text | Should -Be $Want
+        $script:App.Ui.Shell.CmbServer.Items | Should -Be @('last', 'other')
     }
 }
 
@@ -174,7 +191,7 @@ Describe 'Connect and Disconnect' {
         $script:Started[0].Request.Parameters.AllowMissingModule | Should -Be ([bool]$Snapin)
     }
 
-    It 'a good answer: state, module, scope, operator log, and the reads in the order of the old window' {
+    It 'a good answer: state, module, scope, operator log, and the reads after them' {
         $script:Cleared = $null; $script:Reads = 0
         $script:App.Tabs.Add(@{ Clear = { param($t) $script:Cleared = $t; $script:Order += 'clear' }; Connected = { $script:Reads++; $script:Order += 'tabs' } })
         & $script:Click 'BtnConnect'
@@ -189,14 +206,6 @@ Describe 'Connect and Disconnect' {
         $script:Cleared | Should -Be 'No data from EX1 yet'
         $script:Order | Should -Be @('Connect EX1', 'clear', 'log Connect EX1', 'LogPaths', 'AcceptedDomains', 'tabs')
         $script:Boxes.Count | Should -Be 0
-    }
-
-    It 'the old window reads after Connect in the same order' {
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
-        $text = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$completeConnect' }, $true).Extent.Text
-        $at = foreach ($p in '& $clearServerTabs', '-Step Connected', 'Update-RecentServers', '& $showScope', "-Action 'Connect'", 'New-LogPathsRequest', 'New-AcceptedDomainsRequest', '& $refreshDashboard') { $text.IndexOf($p) }
-        $at | Should -Not -Contain -1
-        $at | Should -Be @($at | Sort-Object)
     }
 
     It 'an unread server list is said on the label and in Jobs, the scope keeps the reason' {
@@ -429,14 +438,11 @@ Describe 'Status line, Jobs and keys' {
         } finally { Set-AsyncUi }
     }
 
-    It 'without a tab F5 and Ctrl+E say so, as the old window does' {
+    It 'without a tab F5 and Ctrl+E say so' {
         & $script:Press 'F5' | Should -BeTrue
         $script:Ui.LblStatus.Text | Should -Be 'F5: No refresh action for this tab'
         & $script:Press 'E' 'Control' | Should -BeTrue
         $script:Ui.LblStatus.Text | Should -Be 'Ctrl+E: No export for this tab'
-        $old = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
-        $old | Should -Match "'F5: No refresh action for this tab'"
-        $old | Should -Match "'Ctrl\+E: No export for this tab'"
     }
 
     It '<Key> with <Modifiers> runs <Action> of the open tab only' -TestCases @(
@@ -616,23 +622,33 @@ Describe 'Size and position' {
         (Get-AppSettings).WpfWindow.Width | Should -Be 1300
     }
 
-    It 'the two windows leave the size of each other alone; server and scope are shared' {
+    It 'the server is saved, the scope only when connected; another process that saves keeps the size' {
         $script:AppDataPath = Join-Path $TestDrive 'both'
         & $script:Reset
-        # What the old window does when it closes
-        $old = Get-AppSettings
-        $old.WindowWidth = 1111; $old.WindowHeight = 777; $old.LastScope = 'EX9'
-        Save-AppSettings -Settings $old
+        $other = Get-AppSettings
+        $other.LastScope = 'EX9'
+        Save-AppSettings -Settings $other
 
         $script:Ui.CmbServer.Text = 'EX1'
         Save-ShellSettings
         $s = Get-AppSettings
-        "$($s.WindowWidth)x$($s.WindowHeight) $($s.LastServer) $($s.LastScope)" | Should -Be '1111x777 EX1 EX9' -Because 'disconnected, the scope stays'
+        "$($s.LastServer) $($s.LastScope)" | Should -Be 'EX1 EX9' -Because 'disconnected, the scope stays'
 
-        $old = Get-AppSettings
-        $old.WindowWidth = 1212
-        Save-AppSettings -Settings $old
+        $other = Get-AppSettings
+        $other.LastScope = 'EX8'
+        Save-AppSettings -Settings $other
         (Get-AppSettings).WpfWindow.Width | Should -Be 1500
+    }
+
+    It 'settings of v0.9.0 are read, what only the old window used is left out' {
+        $script:AppDataPath = Join-Path $TestDrive 'v090'
+        $null = New-Item -ItemType Directory -Path $script:AppDataPath -Force
+        $text = '{"AlertSoundEnabled":true,"AlertThresholds":{"MinDeliveryRate":95,"MaxQueueDepth":100,"MaxRetryQueues":0},"LastScope":"EX2","LastServer":"ex1.x.test","RecentServers":["ex1.x.test","ex2.x.test"],"RefreshIntervalSec":45,"SplitterPositions":{"Detail":400,"Main":300},"Theme":"Light","WindowHeight":777,"WindowWidth":1111,"WpfQueues":{"ErrorsRatio":0.4,"ErrorsShown":false,"QueuesShare":0.6},"WpfWindow":{"Height":800,"Left":30,"Maximized":false,"Top":40,"Width":1400}}'
+        [System.IO.File]::WriteAllText((Join-Path $script:AppDataPath 'settings.json'), $text)
+        $s = Get-AppSettings
+        "$($s.LastServer) $($s.LastScope) $($s.RecentServers -join ',') $($s.RefreshIntervalSec) $($s.WpfQueues.QueuesShare)" | Should -Be 'ex1.x.test EX2 ex1.x.test,ex2.x.test 45 0.6'
+        @($s.Keys | Where-Object { $_ -in 'WindowWidth', 'WindowHeight', 'SplitterPositions' }) | Should -BeNullOrEmpty
+        & $script:Size (& $script:Place $s.WpfWindow) | Should -Be '1400x800 min 1280x720 max False at 30,40'
     }
 
     It 'a damaged settings file is kept beside the new one' {

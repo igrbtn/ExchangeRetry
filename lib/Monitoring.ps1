@@ -16,9 +16,7 @@ function Get-DefaultSettings {
     @{
         LastServer         = ''
         LastScope           = 'All'
-        WindowWidth         = 1200
-        WindowHeight        = 800
-        # Of the WPF window, WPF units. Left and Top stay empty until it was closed once
+        # Size and place of the window, WPF units. Left and Top stay empty until it was closed once
         WpfWindow           = @{
             Left      = $null
             Top       = $null
@@ -26,16 +24,12 @@ function Get-DefaultSettings {
             Height    = 1000
             Maximized = $false
         }
-        # Queues tab of the WPF window: part of the queues in the height of the queues and
+        # Queues tab: part of the queues in the height of the queues and
         # messages, height of the errors against both, whether the errors are open
         WpfQueues           = @{
             QueuesShare = 0.5
             ErrorsRatio = 0.5
             ErrorsShown = $true
-        }
-        SplitterPositions   = @{
-            Main   = 300
-            Detail = 400
         }
         RefreshIntervalSec  = 30
         AlertThresholds     = @{
@@ -83,7 +77,7 @@ function Initialize-AppData {
 }
 
 function Invoke-SettingsLocked {
-    # Two windows share settings.json. One of them reading while the other writes gets
+    # Two open windows share settings.json. One of them reading while the other writes gets
     # half a file, takes the defaults for it and saves those over everything. Without
     # the lock (a hung window, no right to it) the code runs all the same.
     param([Parameter(Mandatory)][scriptblock]$Code)
@@ -500,59 +494,6 @@ function Test-TransportAlerts {
     }
 
     return @($alerts)
-}
-
-function Get-AlertsUnavailableView {
-    <#
-    .SYNOPSIS
-        Alert panel content when a Dashboard refresh failed (W2): earlier alerts
-        and 'All clear' must not stay on screen as if they were current.
-    #>
-    [CmdletBinding()]
-    param(
-        [string]$Reason,
-        [datetime]$At = (Get-Date)
-    )
-
-    [PSCustomObject]@{
-        Label = 'ALERTS: UNAVAILABLE'
-        Text  = "[!!!] $($At.ToString('HH:mm:ss')) - Alerts unavailable: the dashboard refresh failed, no alert was evaluated.`r`nReason: $Reason"
-    }
-}
-
-function Format-AlertText {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [array]$Alerts = @()
-    )
-
-    if ($Alerts.Count -eq 0) {
-        return 'No active alerts.'
-    }
-
-    $lines = [System.Collections.ArrayList]::new()
-
-    foreach ($alert in $Alerts) {
-        $indicator = switch ($alert.Level) {
-            'Critical' { '[!!!]' }
-            'Warning'  { '[!!]'  }
-            'Info'     { '[i]'   }
-            default    { '[?]'   }
-        }
-
-        $ts = if ($alert.Timestamp) {
-            ($alert.Timestamp).ToString('HH:mm:ss')
-        }
-        else {
-            (Get-Date).ToString('HH:mm:ss')
-        }
-
-        [void]$lines.Add("$indicator $ts - $($alert.Level): $($alert.Message)")
-    }
-
-    # CRLF: a WinForms TextBox shows a bare LF as nothing (N14)
-    return ($lines -join "`r`n")
 }
 
 #endregion

@@ -5,7 +5,7 @@
     Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
     builds the message route across servers, generates reports.
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
     Without the Exchange Management Shell, -Server opens a Kerberos session to
     http://<Server>/PowerShell/ and closes it at the end.
     Exit code: 0 - done (also when nothing was found), 1 - an error.

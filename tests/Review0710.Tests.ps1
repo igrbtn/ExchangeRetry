@@ -1,8 +1,4 @@
 # Findings of the v0.7.9 review (T-34), S1-S9
-BeforeDiscovery {
-    $script:HasWinForms = $PSVersionTable.PSEdition -eq 'Desktop'
-}
-
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
@@ -23,21 +19,6 @@ BeforeAll {
     function script:Get-One { param($Events) $m = @(Get-MessageSummary -TrackingData $Events); $m.Count | Should -Be 1; $m[0] }
     # Status of the message, then of every recipient
     function script:Get-Text { param($Events) $m = Get-One $Events; "$($m.Status):$(@($m.RecipientStatus.Keys | Sort-Object | ForEach-Object { " $($_.Split('@')[0])=$($m.RecipientStatus[$_])" }) -join '')" }
-
-    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
-    $script:GuiFunction = {
-        param([string]$Name)
-        [scriptblock]::Create($script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $Name }, $true).Extent.Text)
-    }
-    $script:Assigned = {
-        param([string]$Variable)
-        $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($a.Left)" -eq "`$$Variable" }, $true).Extent.Text
-    }
-    $script:JobWith = {
-        param([string]$Pattern)
-        @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and
-            $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match $Pattern }, $true))
-    }
 }
 
 Describe 'S1: SEND to the next server is not the end' {
@@ -344,28 +325,19 @@ Describe 'S3: protocol logging changes only what was confirmed' {
     BeforeEach { $script:Changed = @() }
 
     It 'a connector added after the question is not touched' {
-        Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'B' | Should -Be 'OK'
+        @(Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'B').Success | Should -Be @($true, $true)
         $script:Changed | Should -Be @('EX1\A=Verbose', 'EX1\B=Verbose')
         $script:Changed = @()
-        Set-TransportLogging -Server 'EX1' -LogType SendProtocol -Enabled $false -Connector 'Out' | Should -Be 'OK'
+        @(Set-TransportLogging -Server 'EX1' -LogType SendProtocol -Enabled $false -Connector 'Out').Success | Should -Be @($true)
         $script:Changed | Should -Be @('Out=None')
     }
 
     It 'nothing is changed when a confirmed connector is gone, or none was confirmed' {
-        { Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'Old' } | Should -Throw '*Old*nothing was changed*'
-        $null = Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector @()
+        $r = @(Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'Old')
+        "$($r.Success)" | Should -Be 'False False'
+        $r[0].Error | Should -BeLike '*Old*nothing was changed*'
+        { Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector @() } | Should -Throw
         $script:Changed.Count | Should -Be 0
-    }
-
-    It 'the GUI passes the confirmed connectors and checks the connection after the answer' {
-        $c = & $script:Assigned 'confirmLoggingChange'
-        # The request takes the connectors from the view, checked in Requests.Tests.ps1
-        $c | Should -Match 'New-LoggingChangeRequest .*-View \$view'
-        $c.IndexOf("'YesNo'") | Should -BeLessThan $c.IndexOf('$testSameConnection $stamp')
-        $c.IndexOf('$testSameConnection $stamp') | Should -BeLessThan $c.IndexOf('Start-Request')
-        $c | Should -Match 'Start-Request [^{]*-Stamp \$stamp'
-        $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnToggleLogging' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
-        $click | Should -Match 'confirmLoggingChange \$state\.Server \$state\.LogType \$state\.Click'
     }
 }
 
@@ -404,8 +376,8 @@ Describe 'S4: an unread server list is incomplete data' {
 
     It 'the Dashboard and its alerts say so, no "All clear"' {
         $d = Get-DashboardData -ScopeError 'access denied'
-        $d.Text | Should -Match "INCOMPLETE, servers not read: $script:Gap"
-        $d.Text | Should -Match "\(INCOMPLETE, not read: $script:Gap"   # delivery figures too
+        $d.QueueIncomplete | Should -Match $script:Gap
+        "$($d.DeliveryStats.Error)$($d.DeliveryStats.Incomplete)" | Should -Match $script:Gap   # delivery figures too
         $a = @(Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats -QueueError $d.QueueError -QueueIncomplete $d.QueueIncomplete)
         @($a | Where-Object { $_.Level -eq 'Warning' }).Count | Should -Be 2
         $d = Get-DashboardData
@@ -416,7 +388,7 @@ Describe 'S4: an unread server list is incomplete data' {
     It 'queues, tracking, errors, statistics and reports say so' {
         (Get-QueueRead -ScopeError 'access denied').Errors | Should -Match $script:Gap
         (Get-MessageTrackingRead -ScopeError 'access denied').Errors | Should -Match $script:Gap
-        (Get-ErrorSummaryView -Read (Get-RecentErrorRead -ScopeError 'access denied')).Text | Should -Match "INCOMPLETE, not read: $script:Gap"
+        (Get-ErrorSummaryView -Read (Get-RecentErrorRead -ScopeError 'access denied')).Missing | Should -Match "INCOMPLETE, not read: $script:Gap"
         $s = Get-StatisticsData -Start $script:T0 -End $script:T0.AddHours(1) -ScopeError 'access denied'
         $s.Complete | Should -BeFalse
         Format-StatisticsStatus -Data $s -Period 'Last 24h' | Should -Match "INCOMPLETE, not read: $script:Gap"
@@ -424,60 +396,14 @@ Describe 'S4: an unread server list is incomplete data' {
     }
 
     It 'every job of the "(All Servers)" scope gets the reason' {
-        foreach ($p in 'New-DashboardRequest', 'New-QueuesRequest', 'New-RecentErrorsRequest', 'New-ReportRequest') {
-            $j = & $script:JobWith $p
-            $j.Count | Should -Be 1 -Because $p
-            $j[0].Extent.Text | Should -Match "$p [^{]*@scope" -Because $p
-        }
-        foreach ($p in 'New-MessageTrackingRequest', 'New-StatisticsRequest') {
-            $script:Ast.Extent.Text | Should -Match "(?s)$p [^{]*?@scope" -Because $p
-        }
-    }
-}
-
-Describe 'S5: a failed tracking search' {
-    It 'clears the grid and the data for export, and says so' {
-        $f = & $script:Assigned 'showTrackFailure'
-        $f | Should -Match '\$script:LastTrackingResults = @\(\)'
-        $f | Should -Match 'Set-DGVData -DGV \$dgvTracking -Data @\(\)'
-        $f | Should -Match 'lblTrackCount\.Text = \(Get-ReadFailureView -Label .SEARCH FAILED. -Reason \$reason\)'
-        $job = (& $script:JobWith 'Get-TrackingResultView')[0].Extent.Text
-        $job.Substring($job.IndexOf('-OnError')) | Should -Match '\$showTrackFailure'
-    }
-}
-
-Describe 'S6: only the operator selects a row' {
-    It 'the queue, message and tracking grids are protected' {
-        foreach ($g in 'dgvQueues', 'dgvMessages', 'dgvTracking') { $script:Ast.Extent.Text | Should -Match "Protect-GridChoice \`$$g\b" }
-    }
-
-    It 'nothing is selected after the first show, on focus and on return to the tab; a choice stays' -Skip:(-not $HasWinForms) {
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        foreach ($n in 'Set-DGVData', 'Clear-GridChoice', 'Protect-GridChoice') { . (& $script:GuiFunction $n) }
-        function Update-StatusBar { param($m) throw $m }
-        $pump = { for ($i = 0; $i -lt 5; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 } }
-        $form = New-Object System.Windows.Forms.Form
-        $tabs = New-Object System.Windows.Forms.TabControl
-        $one = New-Object System.Windows.Forms.TabPage; $two = New-Object System.Windows.Forms.TabPage
-        $button = New-Object System.Windows.Forms.Button
-        $grid = New-Object System.Windows.Forms.DataGridView
-        $rows = 1..3 | ForEach-Object { [PSCustomObject]@{ Identity = "q$_"; Status = 'Retry' } }
-        try {
-            $grid.SelectionMode = 'FullRowSelect'; $grid.AllowUserToAddRows = $false
-            Protect-GridChoice $grid
-            $two.Controls.AddRange(@($grid, $button)); $tabs.TabPages.AddRange(@($one, $two)); $form.Controls.Add($tabs)
-            $form.Show(); & $pump
-            # The first load after Connect ends while another tab is open
-            Set-DGVData -DGV $grid -Data $rows -KeyColumns 'Identity'
-            $tabs.SelectedTab = $two; & $pump
-            $grid.Rows.Count | Should -Be 3
-            $grid.SelectedRows.Count | Should -Be 0
-            [void]$button.Focus(); & $pump; [void]$grid.Focus(); & $pump
-            $grid.SelectedRows.Count | Should -Be 0
-            $grid.CurrentCell = $grid.Rows[1].Cells[0]; & $pump
-            $tabs.SelectedTab = $one; & $pump; $tabs.SelectedTab = $two; & $pump
-            @($grid.SelectedRows | ForEach-Object { $_.Cells['Identity'].Value }) | Should -Be @('q2')
-        } finally { $form.Dispose() }
+        $read = { param($File) [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null) }
+        $scoped = @((& $read (Join-Path $script:RepoRoot 'lib/Requests.ps1')).FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -like 'New-*Request' -and $a.Body.ParamBlock.Extent.Text -match '\$ScopeError\b' }, $true) | ForEach-Object Name)
+        $scoped.Count | Should -Be 6
+        $calls = @(Get-ChildItem (Join-Path $script:RepoRoot 'gui') -Recurse -Filter '*.ps1' | ForEach-Object {
+            (& $read $_.FullName).FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -in $scoped }, $true)
+        })
+        @($calls | ForEach-Object { $_.GetCommandName() } | Sort-Object) | Should -Be @($scoped | Sort-Object)
+        foreach ($c in $calls) { @($c.CommandElements | ForEach-Object { $_.Extent.Text }) | Should -Contain '@scope' -Because $c.Extent.Text }
     }
 }
 
@@ -520,12 +446,6 @@ Describe 'S7, S8: statistics by sender and recipient' {
 }
 
 Describe 'S9: Cross-Server Trace' {
-    It 'takes the servers of the scope' {
-        $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnCrossTrace' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
-        $click | Should -Match '\$serverList = @\(Get-TraceServer -Scope \$scope\)'
-        $click | Should -Not -Match '\.Name\b'
-    }
-
     It 'returns the events of both servers and names one that failed' {
         function script:Get-MessageTrackingLog {
             [CmdletBinding()] param($MessageId, $Server, $ResultSize, $Start, $End)

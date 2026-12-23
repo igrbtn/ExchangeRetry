@@ -159,14 +159,6 @@ Describe 'Alerts (N6, N7, N8, N14)' {
         @($alerts | Where-Object { $_.Message -match 'Retry queue' }).Count | Should -Be 0
         @($alerts | Where-Object { $_.Message -match "'EX01\\6' is Suspended" }).Count | Should -Be 1
     }
-
-    It 'puts each alert on its own line for a WinForms TextBox' {
-        $a = @(
-            @{ Level = 'Warning'; Message = 'one'; Timestamp = Get-Date }
-            @{ Level = 'Critical'; Message = 'two'; Timestamp = Get-Date }
-        )
-        (Format-AlertText -Alerts $a) -split "`r`n" | Should -HaveCount 2
-    }
 }
 
 Describe 'Dashboard and Summary report (N6, N7, N10)' {
@@ -187,7 +179,7 @@ Describe 'Dashboard and Summary report (N6, N7, N10)' {
             [PSCustomObject]@{ Identity = 'EX01\Submission'; DeliveryType = 'Undefined'; Status = 'Ready'; MessageCount = 0 }
         }
         $d = Get-DashboardData -Server 'EX01'
-        $d.Text | Should -Match ([regex]::Escape("Delivery Rate : $script:Expected"))
+        Format-DeliveryRate -Stats $d.DeliveryStats | Should -Be $script:Expected
         $d.DeliveryStats.DeliveryRate | Should -Be 71.4
         @($d.QueueData).Count | Should -Be 1
         $d.QueueError | Should -BeNullOrEmpty
@@ -289,19 +281,6 @@ Describe 'Queue actions (N2)' {
         $r = Invoke-QueueResume -QueueIdentity 'EX01\99'
         $r.Success | Should -BeFalse
         $r.Error | Should -Match 'queue not found'
-    }
-}
-
-Describe 'Message Tracking end time (N1)' {
-
-    It 'uses now when the user did not pick an End' {
-        $now = Get-Date '2026-12-21 10:30'
-        Resolve-TrackingEnd -End (Get-Date '2026-12-21 09:19') -UserSet $false -Now $now | Should -Be $now
-    }
-
-    It 'keeps the End the user picked' {
-        $picked = Get-Date '2026-12-21 09:19'
-        Resolve-TrackingEnd -End $picked -UserSet $true -Now (Get-Date '2026-12-21 10:30') | Should -Be $picked
     }
 }
 

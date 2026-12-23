@@ -1,8 +1,4 @@
-# Job runner without controls and its WinForms side (T-38, step 3 of docs/gui-wpf.md)
-
-BeforeDiscovery {
-    $script:OnWindows = $PSVersionTable.PSEdition -ne 'Core' -or $IsWindows
-}
+# Job runner without controls (T-38, step 3 of docs/gui-wpf.md)
 
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
@@ -21,12 +17,6 @@ Describe 'The job runner knows no controls' {
         $code = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'lib/AsyncRunner.ps1'))
         $code | Should -Not -Match 'System\.(Windows|Drawing)'
         $code | Should -Not -Match 'JobConsole|ProgressBar|\$Form'
-    }
-
-    It 'the window passes no -Form and writes to the job log only through Write-AsyncLog' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
-        $gui | Should -Not -Match ' -Form '
-        $gui | Should -Not -Match 'JobConsole\.'
     }
 }
 
@@ -129,66 +119,5 @@ Describe 'Order of events' {
         $null = Start-AsyncJob -Name 'A' -ScriptBlock { Get-RowLevel -Kind Queue -Value 'Retry' } -OnComplete { param($r) $script:Events.Add("level $r") }
         Wait-AllJobs
         $script:Events[-1] | Should -Be 'level Error'
-    }
-}
-
-Describe 'WinForms side' {
-    It 'event handlers read no local variable of the function that added them (B5)' {
-        $file = Join-Path $script:RepoRoot 'lib/AsyncRunnerWinForms.ps1'
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
-        $blocks = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true))
-        $blocks.Count | Should -BeGreaterThan 4
-        $bad = foreach ($b in $blocks) {
-            $own = @($b.ScriptBlock.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] }, $true) | ForEach-Object { $_.Name.VariablePath.UserPath })
-            foreach ($v in $b.ScriptBlock.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
-                $vp = $v.VariablePath
-                if ($vp.IsScript -or $vp.UserPath -in $own -or $vp.UserPath -in '_', 'true', 'false', 'null') { continue }
-                "line $($v.Extent.StartLineNumber): `$$($vp.UserPath)"
-            }
-        }
-        $bad | Should -BeNullOrEmpty
-    }
-
-    Context 'the panel itself' -Skip:(-not $script:OnWindows) {
-        BeforeAll {
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            . (Join-Path $script:RepoRoot 'lib/AsyncRunnerWinForms.ps1')
-            $script:TestForm = New-Object System.Windows.Forms.Form
-            $script:TestForm.ClientSize = New-Object System.Drawing.Size(1200, 600)
-            $script:TestForm.Controls.Add((New-JobConsolePanel -Height 130))
-            $script:TestForm.PerformLayout()
-        }
-        AfterAll {
-            Set-AsyncUi
-            if ($script:TestForm) { $script:TestForm.Dispose() }
-        }
-
-        It 'the Jobs and Clear buttons are inside the window' {
-            foreach ($b in @($script:JobTopBar.Controls | Where-Object { $_ -is [System.Windows.Forms.Button] })) {
-                $b.Right | Should -BeLessOrEqual $script:JobTopBar.ClientSize.Width -Because $b.Text
-                $b.Left | Should -BeGreaterThan 300 -Because $b.Text
-            }
-        }
-
-        It 'Jobs collapses the panel and opens it again (B5)' {
-            $click = [System.Windows.Forms.Button].GetMethod('OnClick', [System.Reflection.BindingFlags]'Instance, NonPublic')
-            $script:JobPanel.Height | Should -Be 130
-            $click.Invoke($script:JobToggleButton, @([System.EventArgs]::Empty))
-            $script:JobPanel.Height | Should -Be 28
-            $script:JobToggleButton.Text | Should -Be 'Jobs +'
-            $click.Invoke($script:JobToggleButton, @([System.EventArgs]::Empty))
-            $script:JobPanel.Height | Should -Be 130
-            $script:JobToggleButton.Text | Should -Be 'Jobs'
-        }
-
-        It 'shows log lines and the number of jobs' {
-            Write-AsyncLog WARN 'a line'
-            $script:JobConsole.Text | Should -Match '\] WARN   a line\r\n$'
-            Show-RunningJobs -Count 2
-            $script:JobCountLabel.Text | Should -Be 'Running: 2 job(s)'
-            "$($script:ProgressBar.Style)" | Should -Be 'Marquee'
-            Show-RunningJobs -Count 0
-            $script:JobCountLabel.Text | Should -Be ''
-        }
     }
 }

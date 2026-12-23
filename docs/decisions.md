@@ -2,6 +2,16 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.9.1 (T-47)
+
+- The old window (`ExchangeRetry.WinForms.ps1`, `lib/AsyncRunnerWinForms.ps1`) is removed; 0.9.0 is the last version that has it. The entries below about "the old window" and "both windows" describe the versions of their time.
+- A start that cannot work names the reason and what to do. `ExchangeTrace.ps1` is named as a help meanwhile only where the window alone is what fails: it needs `lib/Core.ps1` and the same PowerShell, so a copy with a file of `lib/` missing gets the advice to copy the whole folder again.
+- What only the old window used is gone from `lib/`: `Select-RowByText`, `Resolve-TrackingEnd`, `Get-LogReadView`, `Format-AlertText`, `Get-AlertsUnavailableView`, and the text that `Get-DashboardData` wrote beside its figures. Checked for each: no call and no mention of the name in a string in the window, in a scriptblock of a job, or in `ExchangeTrace.ps1`, which loads only `lib/Core.ps1`.
+- The requests have one mode. `-WithTable`, `-WithProbe`, `-WithFailures`, `-PerConnector`, `-Detailed` and `-Literal` chose between the two windows; what they switched on is now the only way. `Set-TransportLogging` refuses a call without names of connectors instead of changing all of them.
+- `Get-TransportReportData -Failures` stays optional: `ExchangeTrace.ps1` asks for a report without it, and the text for "no agent log on this server" differs with it. The text of the CLI must not change here.
+- The settings `WindowWidth`, `WindowHeight` and `SplitterPositions` belonged to the old window. They are ignored when read and are not written any more. Whoever goes back to 0.9.0 finds the old window in its first size; server, scope and the size of the new window stay.
+- Functions that neither window nor the CLI called before this task stay where they are, because removing them has nothing to do with the old window: `Disconnect-ExchangeRemote`, `Get-ExchangeQueues`, `Trace-ExchangeMessage`, `Get-RecentErrors`, `Get-TransportRuleReport`, `Get-CertificateReport`, `Get-CachedData`, `Set-CachedData`, `Clear-Cache`, `Get-OperatorLog`, `Clear-OperatorLog`.
+
 ## 2026-12-23, v0.9.0 (T-46)
 
 - `ExchangeRetry.ps1` is the entry of the new window itself, not a script that calls another one, and `ExchangeRetry.Wpf.ps1` is gone without a forwarder. One window with two names would have to be explained and tested for ever, and only 0.8.x used the second name. README says to change shortcuts.

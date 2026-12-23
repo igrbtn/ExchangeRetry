@@ -146,7 +146,6 @@ Describe 'W2: Dashboard alerts when a refresh fails' {
         $d = Get-DashboardData -Server 'EX01', 'EX02'
         $d.DeliveryStats.Delivered | Should -Be 1
         $d.DeliveryStats.Incomplete | Should -Match 'EX02'
-        $d.Text | Should -Match 'INCOMPLETE'
     }
 
     It 'Get-DashboardData returns the error instead of empty figures when tracking cannot be read' {
@@ -156,14 +155,7 @@ Describe 'W2: Dashboard alerts when a refresh fails' {
         function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) }
         $d = Get-DashboardData -Server 'EX01'
         $d.DeliveryStats.Error | Should -Match 'access denied'
-        $d.Text | Should -Match 'Delivery figures unavailable'
-    }
-
-    It 'the unavailable view replaces the label and the alert text' {
-        $v = Get-AlertsUnavailableView -Reason 'connection lost' -At (Get-Date '2026-12-21 12:34:56')
-        $v.Label | Should -Be 'ALERTS: UNAVAILABLE'
-        $v.Text | Should -Match '^\[!!!\] 12:34:56 - Alerts unavailable'
-        $v.Text | Should -Match 'Reason: connection lost'
+        $d.DeliveryStats.ContainsKey('Messages') | Should -BeFalse
     }
 }
 
@@ -173,7 +165,7 @@ Describe 'W3: confirmation names the messages' {
             [PSCustomObject]@{ Identity = 'EX01\9\101'; FromAddress = 'a@x.test'; Subject = 'Invoice 1' }
             [PSCustomObject]@{ Identity = 'EX01\9\102'; FromAddress = 'b@x.test'; Subject = '' }
         )
-        $t = Format-MessageActionPrompt -Verb 'Remove' -Messages $msgs -WithNDR
+        $t = Format-MessageActionPrompt -Verb 'Remove' -Messages $msgs -WithNDR -Queue 'EX01\9'
         $lines = $t -split "`r`n"
         $lines[0] | Should -Be 'Remove 2 message(s) (with NDR)?'
         $lines | Should -Contain 'EX01\9\101 | a@x.test | Invoice 1'
@@ -182,7 +174,7 @@ Describe 'W3: confirmation names the messages' {
 
     It 'shows the first ten and how many more' {
         $msgs = 1..13 | ForEach-Object { [PSCustomObject]@{ Identity = "EX01\9\$_"; FromAddress = 'a@x.test'; Subject = "S$_" } }
-        $lines = (Format-MessageActionPrompt -Verb 'Retry' -Messages $msgs) -split "`r`n"
+        $lines = (Format-MessageActionPrompt -Verb 'Retry' -Messages $msgs -Queue 'EX01\9') -split "`r`n"
         @($lines | Where-Object { $_ -like 'EX01*' }).Count | Should -Be 10
         $lines[-1] | Should -Be '... and 3 more'
     }
@@ -265,13 +257,13 @@ Describe 'W4: delivery formula at the edges' {
 
 Describe 'W5: Message Tracking End indicator' {
     It 'says End follows the clock until the user picks one' {
-        $v = Get-TrackingEndView -UserSet $false -End (Get-Date '2026-12-21 09:19')
+        $v = Get-TrackingEndView -UserSet $false
         $v.Fixed | Should -BeFalse
         $v.Text | Should -Be 'End follows clock'
     }
 
     It 'says End is fixed, short enough for a 1100 px window (R11)' {
-        $v = Get-TrackingEndView -UserSet $true -End (Get-Date '2026-12-21 09:19')
+        $v = Get-TrackingEndView -UserSet $true
         $v.Fixed | Should -BeTrue
         $v.Text | Should -Be 'End is fixed'
     }
@@ -403,55 +395,5 @@ Describe 'CLI: search, exit codes, export (D4, D12, N12, N10)' {
         $r = & $script:RunCli @{ Report = 'Summary'; Server = 'EX01' }
         $r.Out | Should -Match 'Recent failures/defers'
         $r.Out | Should -Match 'FAIL \| a@x\.test -> nouser@x\.test \| 550 5\.1\.10'
-    }
-}
-
-Describe 'GUI wiring of W2, W3, W5' {
-    BeforeAll {
-        $gui = Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'
-        $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile($gui, [ref]$null, [ref]$null)
-        $script:Jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' }, $true))
-        # Scriptblock passed to <Control>.Add_<Event>(...)
-        $script:Handler = {
-            param([string]$Control, [string]$Event)
-            $m = $script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
-                "$($a.Expression)" -eq "`$$Control" -and "$($a.Member)" -eq "Add_$Event" }, $true) | Select-Object -First 1
-            if ($m) { $m.Arguments[0].ScriptBlock.Extent.Text }
-        }
-    }
-
-    It 'a failed Dashboard job replaces the alerts with the unavailable view (W2)' {
-        $job = @($script:Jobs | Where-Object { $_.Extent.Text -match 'New-DashboardRequest' })
-        $job.Count | Should -Be 1
-        $els = $job[0].CommandElements
-        $i = [array]::IndexOf(@($els | ForEach-Object { if ($_ -is [System.Management.Automation.Language.CommandParameterAst]) { $_.ParameterName } else { '' } }), 'OnError')
-        $onError = $els[$i + 1].Extent.Text
-        $onError | Should -Match 'Get-AlertsUnavailableView'
-        $onError | Should -Match '\$txtAlerts\.Text = \$view\.Text'
-        $onError | Should -Match '\$lblAlerts\.Text = \$view\.Label'
-    }
-
-    It 'a right click selects the row under the cursor in the queue grid (W3)' {
-        $h = & $script:Handler 'dgvQueues' 'CellMouseDown'
-        $h | Should -Match 'MouseButtons\]::Right'
-        $h | Should -Match 'ClearSelection\(\)'
-        $h | Should -Match 'Rows\[\$e\.RowIndex\]\.Selected = \$true'
-        & $script:Handler 'dgvMessages' 'CellMouseDown' | Should -Match 'Rows\[\$e\.RowIndex\]\.Selected = \$true'
-    }
-
-    It 'every message action confirms with the list of messages (W3)' {
-        foreach ($btn in 'btnMsgRetry', 'btnMsgSuspend', 'btnMsgRemove') {
-            & $script:Handler $btn 'Click' | Should -Match '& \$runMessageAction ' -Because $btn
-        }
-        $flow = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($a.Left)" -eq '$runMessageAction' }, $true).Extent.Text
-        $flow.IndexOf('Format-MessageActionPrompt') | Should -BeGreaterThan 0
-        $flow.IndexOf('Format-MessageActionPrompt') | Should -BeLessThan $flow.IndexOf('Start-Request')
-    }
-
-    It "'Now' makes End follow the clock again and updates the indicator (W5)" {
-        $h = & $script:Handler 'btnTrkEndNow' 'Click'
-        $h | Should -Match '\$script:TrackEndUserSet = \$false'
-        $h | Should -Match '\$updateTrackEndMode'
-        & $script:Handler 'dtpEnd' 'ValueChanged' | Should -Match '\$updateTrackEndMode'
     }
 }

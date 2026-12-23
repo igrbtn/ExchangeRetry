@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -65,20 +65,16 @@ function Get-ReadFailureView {
 function Get-AlertsView {
     <#
     .SYNOPSIS
-        Alert panel content: label, level of the worst alert, text of all alerts.
+        Label and level of the worst alert.
     #>
     [CmdletBinding()]
     param([array]$Alerts = @())
 
     $levels = @($Alerts | ForEach-Object { $_.Level })
-    $view = if ($levels -contains 'Critical') { @{ Label = 'ALERTS: CRITICAL'; Level = 'Error' } }
-        elseif ($levels -contains 'Warning') { @{ Label = 'ALERTS: Warning'; Level = 'Warning' } }
-        else { @{ Label = 'ALERTS: All clear'; Level = 'Ok' } }
-    [PSCustomObject]@{
-        Label = $view.Label
-        Level = $view.Level
-        Text  = Format-AlertText -Alerts $Alerts
-    }
+    $view = if ($levels -contains 'Critical') { [PSCustomObject]@{ Label = 'ALERTS: CRITICAL'; Level = 'Error' } }
+        elseif ($levels -contains 'Warning') { [PSCustomObject]@{ Label = 'ALERTS: Warning'; Level = 'Warning' } }
+        else { [PSCustomObject]@{ Label = 'ALERTS: All clear'; Level = 'Ok' } }
+    $view
 }
 
 function Get-DashboardEmptyView {
@@ -168,9 +164,8 @@ function Get-DashboardAlertPanel {
     param([array]$Alerts = @(), [array]$Checks = @(), [string]$Reason, [datetime]$At = (Get-Date))
 
     if ($Reason) {
-        $view = Get-AlertsUnavailableView -Reason $Reason -At $At
         $rows = @([PSCustomObject]@{ Time = $At.ToString('HH:mm:ss'); Name = 'Unavailable'; Level = 'Error'; Message = "No alert was evaluated: $Reason" })
-        return [PSCustomObject]@{ Label = $view.Label; Level = 'Error'; Summary = ''; Rows = [object[]]$rows }
+        return [PSCustomObject]@{ Label = 'ALERTS: UNAVAILABLE'; Level = 'Error'; Summary = ''; Rows = [object[]]$rows }
     }
     # The list scrolls when it is long: the worst come first, the header has the counts
     $counts = @()
@@ -434,7 +429,7 @@ function ConvertTo-QueueTable {
             LastError     = Get-RecipientStatusText $q.LastError
             FullError     = "$($q.LastError)"
             RowLevel      = Get-RowLevel -Kind Queue -Value $q.Status
-            # The values Select-RowByText looks at in the old window
+            # What the filter of the tab looks at
             SearchText    = @($q.Identity, $q.DeliveryType, $q.Status, $q.MessageCount, $q.NextHopDomain, $q.LastError, $q.NextRetryTime | ForEach-Object { "$_" }) -join "`n"
         }
     })
@@ -547,26 +542,21 @@ function Get-MessageLimitView {
 function Get-TrackingResultView {
     <#
     .SYNOPSIS
-        Counter of a tracking search with what is missing from it: servers that
-        were not read, servers that reached the result limit (R10).
+        What is missing from a tracking search: servers that were not read, servers
+        that reached the result limit (R10). The reasons go last: a line on the
+        screen may end before them, but not before the limit and the names.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Read)
 
-    $text = "$(@($Read.Events).Count) results"
-    $level = ''
-    if (@($Read.Errors).Count -gt 0) { $text += " | INCOMPLETE, servers not read: $(@($Read.Errors) -join '; ')"; $level = 'Error' }
     $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
-    if ($note) { $text += " | $note"; $level = 'Error' }
-    # Missing for a window that counts the rows elsewhere. The reasons go last: a line on
-    # the screen may end before them, but not before the limit and the names
     $parts = @()
     if ($note) { $parts += $note }
     if (@($Read.Errors).Count -gt 0) {
         $names = @(foreach ($reason in $Read.Errors) { ("$reason" -split ':', 2)[0] })
         $parts += "INCOMPLETE, servers not read: $($names -join ', '). $(@($Read.Errors) -join '; ')"
     }
-    [PSCustomObject]@{ Text = $text; Level = $level; Missing = $parts -join ' | ' }
+    [PSCustomObject]@{ Level = $(if ($parts) { 'Error' } else { '' }); Missing = $parts -join ' | ' }
 }
 
 function Get-TrackingEventName {
@@ -700,31 +690,6 @@ function Get-CrossTraceView {
 
 # --- Transport logs ----------------------------------------------------------
 
-function Get-LogReadView {
-    <#
-    .SYNOPSIS
-        Counter of a log read (Short), and Text when files are missing from it.
-    .PARAMETER Unread
-        Files that could not be read: File, Reason.
-    .PARAMETER Shown
-        Rows left by a filter, when the tab has one.
-    #>
-    [CmdletBinding()]
-    param([int]$Count, [int]$Shown = -1, [array]$Unread = @())
-
-    $short = if ($Shown -ge 0) { "$Shown / $Count entries" } else { "$Count entries" }
-    $files = @($Unread | Where-Object { $_ })
-    if ($files.Count -eq 0) { return [PSCustomObject]@{ Short = $short; Text = ''; Level = '' } }
-
-    $names = @($files | Select-Object -First 5 | ForEach-Object { $_.File }) -join ', '
-    if ($files.Count -gt 5) { $names += " and $($files.Count - 5) more" }
-    [PSCustomObject]@{
-        Short = "$short, INCOMPLETE"
-        Text  = "INCOMPLETE, $($files.Count) log file(s) not read: $names. First reason: $($files[0].Reason)"
-        Level = 'Error'
-    }
-}
-
 function ConvertTo-LogPathTable {
     <#
     .SYNOPSIS
@@ -784,7 +749,7 @@ function Format-LoggingState {
 function Get-LoggingPanelView {
     <#
     .SYNOPSIS
-        Protocol logging of one connector type for the new window: Summary, and the
+        Protocol logging of one connector type for the window: Summary, and the
         connectors that log now (On) and that do not (Off), both also when only some
         of them do.
     .PARAMETER Status
@@ -812,7 +777,7 @@ function Get-LoggingPanelView {
     $panel
 }
 
-# --- Logs tab of the new window ----------------------------------------------
+# --- Logs tab ----------------------------------------------------------------
 
 function Get-LogTypeName {
     # Log types a mode of the tab offers; 'Custom...' keeps the path that is there
@@ -945,7 +910,7 @@ function ConvertTo-LogTable {
 function Get-LogTableRead {
     <#
     .SYNOPSIS
-        Read logs for the new window, in the job: Rows, Unread, Info (New-LogReadInfo),
+        Read logs for the window, in the job: Rows, Unread, Info (New-LogReadInfo),
         Columns and Table.
     .PARAMETER Reader
         The parser of lib/Core.ps1 that is called with Arguments.

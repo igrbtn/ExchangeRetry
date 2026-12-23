@@ -69,8 +69,14 @@ Describe 'Tables' {
     }
 }
 
-Describe 'The filter finds what the filter of the old window finds' {
-    It '<Text>' -TestCases @(@{ Text = 'RETRY' }, @{ Text = '100%' }, @{ Text = '*' }, @{ Text = '[10' }, @{ Text = ']' }, @{ Text = "o'k" }, @{ Text = 'dns query' }, @{ Text = 'LED=' }, @{ Text = '12/22' }, @{ Text = 'nothing' }, @{ Text = '' }) {
+Describe 'The filter finds a part of any value, literally and without regard to case' {
+    It "'<Text>': <Want>" -TestCases @(
+        @{ Text = 'RETRY'; Want = 'EX1\3' }, @{ Text = '100%'; Want = 'EX1\5' }, @{ Text = '*'; Want = 'EX1\5' }, @{ Text = '[10'; Want = 'EX1\4' }
+        @{ Text = ']'; Want = 'EX1\3', 'EX1\4' }, @{ Text = "o'k"; Want = 'EX1\5' }, @{ Text = 'dns query'; Want = 'EX1\3' }, @{ Text = 'LED='; Want = 'EX1\3' }
+        @{ Text = 'nothing'; Want = @() }, @{ Text = ''; Want = 'EX1\3', 'EX1\4', 'EX1\5' }
+        # B12: a name of a column is no value
+        @{ Text = 'Status'; Want = @() }, @{ Text = 'Identity'; Want = @() }
+    ) {
         $queues = @(
             New-TestQueue
             New-TestQueue -Identity 'EX1\4' -Hop '[10.66.66.1]' -Err '' -Status 'Ready' -Next $null
@@ -78,7 +84,7 @@ Describe 'The filter finds what the filter of the old window finds' {
         )
         $view = New-Object System.Data.DataView (ConvertTo-QueueTable $queues)
         $view.RowFilter = ConvertTo-RowFilter -Text $Text
-        @($view | ForEach-Object { $_['Identity'] }) | Should -Be @(Select-RowByText -Data $queues -Text $Text | ForEach-Object Identity)
+        @($view | ForEach-Object { $_['Identity'] }) | Should -Be @($Want)
     }
 }
 
@@ -128,10 +134,6 @@ Describe 'Questions name the target' {
 
     It 'the question about a queue says when it was read' {
         Format-QueueActionPrompt -Verb 'Retry' -Identity 'EX1\3' -Status 'Ready' -MessageCount 4 -ReadAt ([datetime]'2026-12-22T10:20:30') | Should -Match 'At the last read at 10:20:30: Ready, 4 message\(s\)$'
-    }
-
-    It 'the old window keeps its text' {
-        Format-MessageActionPrompt -Verb 'Remove' -Messages @(New-TestMessage) | Should -Match '^Remove 1 message\(s\)\?\r\n\r\nEX1'
     }
 }
 
@@ -221,7 +223,7 @@ Describe 'A read with its table' {
     }
 
     It 'queues: rows and table' {
-        $r = Invoke-Request (New-QueuesRequest -Server 'EX1' -WithTable) 'function Get-Queue { param($Server, $ResultSize, $ErrorAction) [PSCustomObject]@{ Identity = "$Server\3"; Status = "Retry"; MessageCount = 4 } }'
+        $r = Invoke-Request (New-QueuesRequest -Server 'EX1') 'function Get-Queue { param($Server, $ResultSize, $ErrorAction) [PSCustomObject]@{ Identity = "$Server\3"; Status = "Retry"; MessageCount = 4 } }'
         $r.Count | Should -Be 1
         @($r[0].Queues).Count | Should -Be 1
         , $r[0].Table | Should -BeOfType ([System.Data.DataTable])
@@ -229,34 +231,34 @@ Describe 'A read with its table' {
     }
 
     It 'messages: a full page is seen as one' {
-        $r = Invoke-Request (New-QueueMessagesRequest -Identity 'EX1\3' -WithTable) 'function Get-Message { param($Queue, $ResultSize, $ErrorAction) 1..$ResultSize | ForEach-Object { [PSCustomObject]@{ Identity = "$Queue\$_"; Status = "Ready" } } }'
+        $r = Invoke-Request (New-QueueMessagesRequest -Identity 'EX1\3') 'function Get-Message { param($Queue, $ResultSize, $ErrorAction) 1..$ResultSize | ForEach-Object { [PSCustomObject]@{ Identity = "$Queue\$_"; Status = "Ready" } } }'
         "$($r[0].Count)|$($r[0].ResultSize)|$($r[0].Table.Rows.Count)" | Should -Be '500|500|500'
     }
 
     It 'messages: the size of a page is that of the request' {
-        $q = New-QueueMessagesRequest -Identity 'EX1\3' -WithTable
+        $q = New-QueueMessagesRequest -Identity 'EX1\3'
         $q.Parameters.ResultSize = 7
         $r = Invoke-Request $q 'function Get-Message { param($Queue, $ResultSize, $ErrorAction) 1..$ResultSize | ForEach-Object { [PSCustomObject]@{ Identity = "$Queue\$_"; Status = "Ready" } } }'
         "$($r[0].Count)|$($r[0].Table.Rows.Count)" | Should -Be '7|7'
     }
 
     It 'queues: a silent server and an unknown scope are named beside the table' {
-        $r = Invoke-Request (New-QueuesRequest -Server 'EX1', 'EX2' -ScopeError 'no list' -WithTable) 'function Get-Queue { param($Server, $ErrorAction) if ($Server -eq "EX2") { throw "silent" }; [PSCustomObject]@{ Identity = "$Server\3"; Status = "Retry"; MessageCount = 4 } }'
+        $r = Invoke-Request (New-QueuesRequest -Server 'EX1', 'EX2' -ScopeError 'no list') 'function Get-Queue { param($Server, $ErrorAction) if ($Server -eq "EX2") { throw "silent" }; [PSCustomObject]@{ Identity = "$Server\3"; Status = "Retry"; MessageCount = 4 } }'
         "$($r[0].Table.Rows.Count)|$(@($r[0].Errors).Count)" | Should -Be '1|2'
         "$($r[0].Errors)" | Should -Match 'EX2: silent.*no list'
     }
 
     It 'errors: a silent server, a reached limit and an unknown scope are named beside the table' {
-        $r = Invoke-Request (New-RecentErrorsRequest -Server 'EX1', 'EX2' -ScopeError 'no list' -WithTable) 'function Get-MessageTrackingLog { param($Server, $EventId, $Start, $ResultSize, $ErrorAction) if ($Server -eq "EX2") { throw "silent" }; if ($EventId -eq "FAIL") { 1..$ResultSize | ForEach-Object { [PSCustomObject]@{ Timestamp = Get-Date; EventId = $EventId; MessageId = "$_" } } } }'
+        $r = Invoke-Request (New-RecentErrorsRequest -Server 'EX1', 'EX2' -ScopeError 'no list') 'function Get-MessageTrackingLog { param($Server, $EventId, $Start, $ResultSize, $ErrorAction) if ($Server -eq "EX2") { throw "silent" }; if ($EventId -eq "FAIL") { 1..$ResultSize | ForEach-Object { [PSCustomObject]@{ Timestamp = Get-Date; EventId = $EventId; MessageId = "$_" } } } }'
         "$($r[0].Table.Rows.Count)|$($r[0].LimitedServers)" | Should -Be '1000|EX1 (FAIL)'
         "$($r[0].Errors)" | Should -Match 'EX2: silent.*no list'
         (Get-ErrorSummaryView -Read $r[0]).Missing | Should -Match 'EX2: silent.*\| .*EX1 \(FAIL\)'
     }
 
     It 'a missing cmdlet is an error, not an empty queue' {
-        { Invoke-Request (New-QueueMessagesRequest -Identity 'EX1\3' -WithTable) '' } | Should -Throw
-        { Invoke-Request (New-QueuesRequest -Server 'EX1' -WithTable) '' } | Should -Throw
-        { Invoke-Request (New-RecentErrorsRequest -Server 'EX1' -WithTable) '' } | Should -Throw
+        { Invoke-Request (New-QueueMessagesRequest -Identity 'EX1\3') '' } | Should -Throw
+        { Invoke-Request (New-QueuesRequest -Server 'EX1') '' } | Should -Throw
+        { Invoke-Request (New-RecentErrorsRequest -Server 'EX1') '' } | Should -Throw
     }
 
     It '<Action> calls its cmdlet once per message' -TestCases @(@{ Action = 'RetryMessage'; Cmdlet = 'Resume-Message' }, @{ Action = 'SuspendMessage'; Cmdlet = 'Suspend-Message' }, @{ Action = 'RemoveMessage'; Cmdlet = 'Remove-Message' }) {

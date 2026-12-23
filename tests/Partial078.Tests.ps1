@@ -177,8 +177,8 @@ Describe 'Dashboard, Summary, Statistics and CLI show the same figures (T-32)' {
 
     It 'Dashboard shows Partial and the rate over recipients' {
         $d = Get-DashboardData -Server 'EX01'
-        $d.Text | Should -Match 'Partial   : 1'
-        $d.Text | Should -Match ([regex]::Escape("Delivery Rate : $script:Rate"))
+        $d.DeliveryStats.Partial | Should -Be 1
+        Format-DeliveryRate -Stats $d.DeliveryStats | Should -Be $script:Rate
         $d.DeliveryStats.DeliveryRate | Should -Be 83.3
     }
 

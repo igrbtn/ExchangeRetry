@@ -1,9 +1,5 @@
 # Findings of the v0.7.7 and v0.7.8 review (T-33). Event sequences of R2, R6 and R8
 # are the ones Exchange logged in the lab, with other addresses.
-BeforeDiscovery {
-    $script:HasWinForms = $PSVersionTable.PSEdition -eq 'Desktop'
-}
-
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
@@ -32,17 +28,6 @@ BeforeAll {
     function script:Get-SendConnector { [CmdletBinding()] param() [PSCustomObject]@{ Name = 'Out'; Enabled = $true; ProtocolLoggingLevel = 'None'; TlsCertificateName = $null } }
     function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) [PSCustomObject]@{ Name = 'In'; Enabled = $true; ProtocolLoggingLevel = 'None' } }
     function script:Get-MessageTrackingLog { [CmdletBinding()] param($Server, $Start, $End, $ResultSize, $EventId, $MessageId, $Sender, $Recipients, $MessageSubject) }
-
-    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
-    $script:Job = {
-        param([string]$Name)
-        @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and
-            $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match "New-${Name}Request" }, $true))
-    }
-    $script:Assigned = {
-        param([string]$Variable)
-        $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($a.Left)" -eq "`$$Variable" }, $true).Extent.Text
-    }
 }
 
 Describe 'R1: Statistics fold the events once' {
@@ -189,29 +174,17 @@ Describe 'R3: a server that did not answer is named' {
         { Get-QueueRead -Server 'EX02' } | Should -Throw '*EX02*not reachable*'
     }
 
-    It 'Dashboard text, its result and the alerts name EX02, no "All clear"' {
+    It 'the Dashboard read and the alerts name EX02, no "All clear"' {
         $d = Get-DashboardData -Server 'EX01', 'EX02'
-        $d.Text | Should -Match 'INCOMPLETE, servers not read: EX02'
         $d.QueueError | Should -BeNullOrEmpty
         $d.QueueIncomplete | Should -Match 'EX02'
         $alerts = @(Test-TransportAlerts -QueueData $d.QueueData -QueueIncomplete $d.QueueIncomplete)
-        $text = Format-AlertText -Alerts $alerts
-        $text | Should -Match 'EX02'
-        $text | Should -Not -Match 'All clear'
+        "$($alerts.Message)" | Should -Match 'EX02'
+        $alerts.Level | Should -Contain 'Warning'
     }
 
     It 'the Queues report names EX02' {
         Get-TransportReportData -ReportType Queues -Server 'EX01', 'EX02' | Out-String | Should -Match 'INCOMPLETE, servers not read: EX02'
-    }
-
-    It 'the GUI passes it on: Dashboard to the alerts, Queues tab to its label' {
-        $dash = (& $script:Job 'Dashboard')[0].Extent.Text
-        $dash | Should -Match '-QueueIncomplete \$qPart'
-        $q = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'New-QueuesRequest' }, $true))
-        $q.Count | Should -Be 1
-        # The text with INCOMPLETE itself is checked in Views.Tests.ps1
-        $q[0].Extent.Text | Should -Match 'Get-QueueStateView -Errors \$read\.Errors'
-        $q[0].Extent.Text | Should -Match 'lblQueueState\.Text = \$view\.Text'
     }
 }
 
@@ -339,13 +312,8 @@ Describe 'R9, R10: tracking search' {
         @((Get-MessageTrackingRead -Server 'EX01' -ResultSize Unlimited).LimitedServers).Count | Should -Be 0
     }
 
-    It 'the CLI and the Message Tracking tab show the note' {
+    It 'the CLI shows the note' {
         Get-Content -Raw (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') | Should -Match 'Format-TrackingLimitNote'
-        $jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'Get-TrackingResultView' }, $true))
-        $jobs.Count | Should -Be 1
-        # The view adds the note, checked in Views.Tests.ps1
-        $jobs[0].Extent.Text | Should -Match 'Get-TrackingResultView -Read \$read'
-        $jobs[0].Extent.Text | Should -Match 'lblTrackCount\.Text = \$view\.Text'
     }
 }
 
@@ -358,7 +326,7 @@ Describe 'B4: failures are not shown as empty data' {
         }
         { Get-RecentErrorRead -Server 'EX02' } | Should -Throw '*EX02*RPC server*'
         $v = Get-ErrorSummaryView -Read (Get-RecentErrorRead -Server 'EX01', 'EX02')
-        $v.Text | Should -Match '^FAIL: 1 \| DEFER: 0 \| DSN: 0 \| INCOMPLETE, not read: EX02'
+        "$($v.Counts) | $($v.Missing)" | Should -Match '^FAIL: 1 \| DEFER: 0 \| DSN: 0 \| INCOMPLETE, not read: EX02'
         $v.Warn | Should -BeTrue
         (Get-ErrorSummaryView -Read (Get-RecentErrorRead -Server 'EX01')).Warn | Should -BeFalse
     }
@@ -374,7 +342,7 @@ Describe 'B4: failures are not shown as empty data' {
     }
 }
 
-Describe 'B6: protocol logging toggle' {
+Describe 'B6: a change of protocol logging' {
     BeforeAll {
         $script:NewStatus = {
             param($Send, $Receive, $SendErr, $RecvErr)
@@ -385,12 +353,13 @@ Describe 'B6: protocol logging toggle' {
 
     It 'judges the selected type only and lists what the action changes' {
         $st = & $script:NewStatus @() @((& $script:C 'A' 'Verbose'), (& $script:C 'B' 'None'))
-        $v = Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol
+        $v = Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol -Action Disable
         $v.Action | Should -Be 'Disable'
         $v.NewState | Should -BeFalse
         $v.Connectors | Should -Be @('A')
-        $v = Get-ProtocolLoggingView -Status $st -LogType SendProtocol
-        $v.Action | Should -Be 'Enable'
+        (Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol -Action Enable).Connectors | Should -Be @('B')
+        $v = Get-ProtocolLoggingView -Status $st -LogType SendProtocol -Action Enable
+        $v.Connectors.Count | Should -Be 0
         $v.Total | Should -Be 0
     }
 
@@ -403,24 +372,14 @@ Describe 'B6: protocol logging toggle' {
 
     It 'the prompt names the server and connectors, or the organization for send connectors' {
         $st = & $script:NewStatus @((& $script:C 'Out' 'None')) @((& $script:C 'EX01\In' 'None'))
-        $t = Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol) -Server 'EX01'
+        $t = Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol -Action Enable) -Server 'EX01'
         $t | Should -Match 'Enable protocol logging for 1 of 1 receive connector\(s\) on EX01\?'
         $t | Should -Match 'EX01\\In'
-        Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType SendProtocol) -Server 'EX01' | Should -Match 'whole organization'
-    }
-
-    It 'the GUI reads the state again before asking, and logs the change' {
-        $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnToggleLogging' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
-        $click | Should -Match 'New-LoggingStatusRequest'
-        $click | Should -Not -Match 'New-LoggingChangeRequest'
-        $change = & $script:Assigned 'confirmLoggingChange'
-        $change | Should -Match 'Format-ProtocolLoggingPrompt'
-        @([regex]::Matches($change, 'Write-OperatorLog')).Count | Should -Be 2
-        $change.IndexOf('Format-ProtocolLoggingPrompt') | Should -BeLessThan $change.IndexOf('New-LoggingChangeRequest')
+        Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType SendProtocol -Action Enable) -Server 'EX01' | Should -Match 'whole organization'
     }
 }
 
-Describe 'B7, B8, B11, B12' {
+Describe 'B7, B8, B11' {
     It 'B7: hop delays over a minute are High' {
         Get-HopDelayLevel '00:05:00' | Should -Be 'High'
         Get-HopDelayLevel '1.00:00:00' | Should -Be 'High'
@@ -439,64 +398,7 @@ Describe 'B7, B8, B11, B12' {
     }
 
     It 'B11: a single connector is counted' {
-        $t = (Get-DashboardData -Server 'EX01').Text
-        $t | Should -Match 'Send Connectors: 1\r?\n\s+Enabled  : 1\r?\n\s+Disabled : 0'
-        $t | Should -Match 'Receive Connectors: 1\r?\n\s+Enabled  : 1\r?\n\s+Disabled : 0'
-    }
-
-    It 'B12: the filter looks at values, not at property names' {
-        $rows = @([PSCustomObject]@{ Identity = 'EX01\1'; Status = 'Retry' }, [PSCustomObject]@{ Identity = 'EX01\2'; Status = 'Ready' })
-        @(Select-RowByText -Data $rows -Text 'status').Count | Should -Be 0
-        @(Select-RowByText -Data $rows -Text 'retry').Count | Should -Be 1
-        @(Select-RowByText -Data $rows -Text '01\').Count | Should -Be 2
-        @(Select-RowByText -Data $rows -Text '').Count | Should -Be 2
-        @(Select-RowByText -Data @() -Text 'x').Count | Should -Be 0
-    }
-}
-
-Describe 'R11, R12, R13: GUI' {
-    It 'R11: Search stands before the End text, which changes its length' {
-        $row = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Member)" -eq 'AddRange' -and $a.Extent.Text -match 'btnTrackSearch' }, $true))
-        $row.Count | Should -Be 1
-        $row[0].Extent.Text.IndexOf('btnTrackSearch') | Should -BeLessThan $row[0].Extent.Text.IndexOf('lblTrkEndMode')
-    }
-
-    It 'R13: a failed Statistics load clears the grids and says so' {
-        $f = & $script:Assigned 'showStatsFailure'
-        $f | Should -Match 'STATISTICS UNAVAILABLE'
-        foreach ($g in 'dgvStatSender', 'dgvStatRecip', 'dgvStatDomain', 'dgvStatHourly', 'dgvStatConnector') { $f | Should -Match "\`$$g\b" }
-        $job = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'Format-StatisticsStatus' }, $true))[0].Extent.Text
-        $job.Substring($job.IndexOf('-OnError')) | Should -Match '\$showStatsFailure'
-    }
-
-    It 'R12: a refresh keeps the selected queue, and selects nothing when it is gone' -Skip:(-not $HasWinForms) {
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        foreach ($n in 'ConvertTo-DataTable', 'Set-DGVData') {
-            $fn = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $n }, $true)
-            if ($fn) { . ([scriptblock]::Create($fn.Extent.Text)) }
-        }
-        function Update-StatusBar { param($m) throw $m }
-        $rows = { param([string[]]$ids) @($ids | ForEach-Object { [PSCustomObject]@{ Identity = $_; Status = 'Retry' } }) }
-        $form = New-Object System.Windows.Forms.Form
-        $grid = New-Object System.Windows.Forms.DataGridView
-        try {
-            $grid.SelectionMode = 'FullRowSelect'
-            $grid.AllowUserToAddRows = $false
-            $form.Controls.Add($grid)
-            $null = $form.Handle; $null = $grid.Handle
-            Set-DGVData -DGV $grid -Data (& $rows 'q1', 'q2', 'q3') -KeyColumns 'Identity'
-            $grid.Rows.Count | Should -Be 3
-            $grid.SelectedRows.Count | Should -Be 0
-            $grid.CurrentCell = $grid.Rows[1].Cells[0]
-            Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1', 'q2', 'q3') -KeyColumns 'Identity'
-            @($grid.SelectedRows | ForEach-Object { $_.Cells['Identity'].Value }) | Should -Be @('q2')
-            $grid.CurrentRow.Cells['Identity'].Value | Should -Be 'q2'
-            Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1', 'q3') -KeyColumns 'Identity'
-            $grid.SelectedRows.Count | Should -Be 0
-            # A failed read empties the grid: the next good one must not pick a queue
-            Set-DGVData -DGV $grid -Data @() -KeyColumns 'Identity'
-            Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1') -KeyColumns 'Identity'
-            $grid.SelectedRows.Count | Should -Be 0
-        } finally { $form.Dispose() }
+        $d = Get-DashboardData -Server 'EX01'
+        foreach ($c in $d.SendConnectors, $d.ReceiveConnectors) { "$($c.Total) $($c.Enabled) $($c.Disabled)" | Should -Be '1 1 0' }
     }
 }

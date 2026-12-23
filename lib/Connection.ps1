@@ -1,14 +1,14 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Connecting, disconnecting and closing, the same for both windows.
+    Connecting, disconnecting and closing of the window.
 .DESCRIPTION
-    No controls here. A window gives Start-Connect the scriptblocks that show a
+    No controls here. The window gives Start-Connect the scriptblocks that show a
     state, and draws the views of Get-ConnectionView with its own controls and
     colours. Callbacks run after the function that started the job has returned, so
     everything they need travels in the state of the job.
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
 #>
 
 function Get-ConnectionView {

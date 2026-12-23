@@ -6,7 +6,7 @@
     Disconnect. What is shown always belongs to the text in the field: another text
     empties it (B10).
 .NOTES
-    Version: 0.9.0
+    Version: 0.9.1
 #>
 
 function Initialize-HeadersTab {

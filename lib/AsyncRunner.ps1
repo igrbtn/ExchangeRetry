@@ -4,8 +4,7 @@
 .DESCRIPTION
     No controls here. The window gives two scriptblocks to Set-AsyncUi, one that
     writes a log line and one that shows the number of running jobs, and calls
-    Update-AsyncJobs periodically from its own thread. The WinForms panel and
-    timer are in AsyncRunnerWinForms.ps1.
+    Update-AsyncJobs periodically from its own thread.
 #>
 
 # --- Job Tracker -------------------------------------------------------------

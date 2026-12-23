@@ -1,4 +1,4 @@
-# What both windows share for Message Tracking (docs/gui-wpf.md, step 10): the table of
+# The functions behind Message Tracking (docs/gui-wpf.md, step 10): the table of
 # events, the period of a search, the servers of a trace, the export of columns
 
 BeforeAll {
@@ -63,7 +63,7 @@ Describe 'Table of tracking events' {
 Describe 'Requests with a table' {
     It 'a search brings the events, what is missing, and their table' {
         Mock Get-MessageTrackingRead { [PSCustomObject]@{ Events = @((& $script:NewEvent), (& $script:NewEvent 'FAIL')); Errors = @('EX2: down'); LimitedServers = @('EX1'); ResultSize = 1000 } }
-        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22' -Sender 's@x' -WithTable
+        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22' -Sender 's@x'
         $p = $r.Parameters
         $read = & $r.ScriptBlock @p
         "$(@($read.Events).Count) $($read.Table.Rows.Count) $($read.Errors) $($read.LimitedServers) $($read.ResultSize)" | Should -Be '2 2 EX2: down EX1 1000'
@@ -72,7 +72,7 @@ Describe 'Requests with a table' {
 
     It 'RowIndex of the table is the place of the event in the answer' {
         Mock Get-MessageTrackingRead { [PSCustomObject]@{ Events = @(foreach ($n in 3, 1, 2) { & $script:NewEvent -MessageId "<$n>" -Second $n }); Errors = @(); LimitedServers = @(); ResultSize = 1000 } }
-        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22' -WithTable
+        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22'
         $p = $r.Parameters
         $read = & $r.ScriptBlock @p
         $read.Table.Rows.Count | Should -Be 3
@@ -81,28 +81,17 @@ Describe 'Requests with a table' {
 
     It 'a search that fails fails the job' {
         Mock Get-MessageTrackingRead { throw 'service stopped' }
-        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22' -WithTable
+        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22'
         $p = $r.Parameters
         { & $r.ScriptBlock @p } | Should -Throw '*service stopped*'
     }
 
     It 'a trace brings all rows, and a table without the servers that did not answer' {
         Mock Trace-CrossServerMessage { @((& $script:NewEvent), [PSCustomObject]@{ Timestamp = $null; EventId = 'QUERY_ERROR'; ServerHostname = 'EX2'; SourceContext = 'down' }) }
-        $r = New-CrossTraceRequest -MessageId '<a@x>' -Server 'EX1', 'EX2' -WithTable
+        $r = New-CrossTraceRequest -MessageId '<a@x>' -Server 'EX1', 'EX2'
         $p = $r.Parameters
         $read = & $r.ScriptBlock @p
         "$($read.Rows.Count) $($read.Table.Rows.Count) $($read.Table.Rows[0].EventId)" | Should -Be '2 1 RECEIVE'
-    }
-
-    It 'without a table the old window gets what it got before' {
-        Mock Trace-CrossServerMessage { @(1, 2) }
-        Mock Get-MessageTrackingRead { 'read' }
-        $r = New-CrossTraceRequest -MessageId '<a@x>' -Server 'EX1'
-        $p = $r.Parameters
-        & $r.ScriptBlock @p | Should -Be @(1, 2)
-        $r = New-MessageTrackingRequest -Start '2026-12-21' -End '2026-12-22'
-        $p = $r.Parameters
-        & $r.ScriptBlock @p | Should -Be 'read'
     }
 }
 
