@@ -148,6 +148,7 @@ Describe 'Late answers' {
             if ($has) { $slots += $Matches[1] }
         }
         @($slots | Select-Object -Unique).Count | Should -Be $slots.Count
+        (New-TrackingFollowRequest -Begin (Get-Date)).Slot | Should -Be (New-MessageTrackingRequest -Start (Get-Date) -End (Get-Date)).Slot
     }
 }
 

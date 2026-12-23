@@ -17,6 +17,8 @@ BeforeDiscovery {
         @{ Fn = 'New-MessageActionRequest'; With = @{ Action = 'RemoveMessage'; Identity = 'EX1\3\1'; WithNDR = $false }; Name = 'RemoveMessages (1)'; Calls = 'Remove-QueueMessages'; Gets = @{ MessageIdentities = 'EX1\3\1'; WithNDR = 'False' } }
         @{ Fn = 'New-MessageTrackingRequest'; With = @{ Start = [datetime]'2026-12-21'; End = [datetime]'2026-12-22'; MessageId = ' <a> '; Sender = 's@x'; Recipient = 'r@x'; Subject = 'hi'; EventId = 'FAIL'; Server = 'EX1', 'EX2'; ScopeError = 'denied' }
             Name = 'MessageTracking'; Calls = 'Get-MessageTrackingRead'; Gets = @{ MessageId = '<a>'; Sender = 's@x'; Recipient = 'r@x'; Subject = 'hi'; EventId = 'FAIL'; Server = 'EX1 EX2'; ScopeError = 'denied'; Start = "$([datetime]'2026-12-21')"; End = "$([datetime]'2026-12-22')" } }
+        @{ Fn = 'New-TrackingFollowRequest'; With = @{ Search = @{ Sender = 's@x' }; Begin = [datetime]'2026-12-21'; Server = 'EX1', 'EX2'; ScopeError = 'denied'; Position = @{ a = 1 } }
+            Name = 'FollowTracking'; Calls = 'Read-TrackingFollow'; Gets = @{ Search = 'System.Collections.Hashtable'; Begin = "$([datetime]'2026-12-21')"; Server = 'EX1 EX2'; ScopeError = 'denied'; Position = 'System.Collections.Hashtable' } }
         @{ Fn = 'New-CrossTraceRequest'; With = @{ MessageId = '<a>'; Server = 'EX1', 'EX2' }; Name = 'CrossTrace <a>'; Calls = 'Trace-CrossServerMessage'; Gets = @{ MessageId = '<a>'; Servers = 'EX1 EX2' } }
         @{ Fn = 'New-ProtocolLogRequest'; With = @{ LogPath = 'p'; MaxFiles = 7; Filter = 'f' }; Name = 'ProtocolLogs'; Calls = 'Parse-SmtpProtocolLog'; Gets = @{ LogPath = 'p'; MaxFiles = '7'; Filter = 'f'; MaxRows = '50000' } }
         @{ Fn = 'New-LogSearchRequest'; With = @{ LogPath = 'p'; Pattern = 'x' }; Name = 'LogSearch'; Calls = 'Search-TransportLogs'; Gets = @{ LogPath = 'p'; Pattern = 'x'; MaxFiles = '50'; MaxRows = '50000' } }
@@ -160,6 +162,7 @@ Describe 'Running jobs' {
     }
 
     It 'the reads of Follow are quiet: no hold-up of the auto-refresh, and only failures in the job log' {
+        (New-TrackingFollowRequest -Begin (Get-Date)).Quiet | Should -BeTrue
         (New-LogFollowRequest -Slot 'ProtocolLogs' -LogPath 'p').Quiet | Should -BeTrue
         $null = Start-Request -Request @{ Name = 'quiet'; Slot = 'MessageTracking'; Quiet = $true; ScriptBlock = { Start-Sleep -Milliseconds 300 }; Parameters = @{} }
         Get-AwaitedJobCount | Should -Be 0

@@ -4,7 +4,8 @@
     path, cross-server trace and export.
 .DESCRIPTION
     The search reads the fields once, at the click; the head of the table says which
-    search its rows answer. Highlight, path and trace are about the message of the first
+    search its rows answer. Follow (gui/Follow.ps1) shows new events as they are logged,
+    with the filters of the search. Highlight, path and trace are about the message of the first
     selected row.
 .NOTES
     Version: 0.10.0
@@ -22,8 +23,13 @@ function Initialize-TrackingTab {
 
     $ui = $script:App.Ui.Tracking
     $script:App.Tracking = @{
-        # Of the last good search; RowIndex of the table is the place in Events
+        # Of the last good search, or of Follow; RowIndex of the table minus Offset is the
+        # place in Events
         Events         = @()
+        Offset         = 0
+        Follow         = $null
+        # The rows are those of Follow, also after its end
+        Followed       = $false
         Table          = $null
         # Which search they answer and what is missing from it
         Info           = ''
@@ -39,12 +45,24 @@ function Initialize-TrackingTab {
         DefaultColumns = @($ui.GridTracking.Columns | Where-Object { "$($_.Visibility)" -eq 'Visible' } | ForEach-Object { "$($_.Header)" })
     }
 
+    $script:App.Tracking.Follow = Add-Follow -Name 'Message Tracking' -Grid $ui.GridTracking -Toggle $ui.ChkFollow -Button $ui.BtnNew -Actions @{
+        Request = { param($f) $scope = $f.Asked.Scope; New-TrackingFollowRequest -Search $f.Asked.Search -Begin $f.Asked.Begin -Position $f.Position @scope }
+        Ended   = { param($f) Get-TrackingFollowEnd }
+        Reset   = { param($f) Reset-TrackingFollow }
+        Prepare = { param($f, $read) if (-not $f.Table) { Set-TrackingFollowTable } }
+        Added   = { param($f) Update-TrackingMark }
+        Show    = { param($f, $state) Show-TrackingFollow -State $state }
+        Failed  = { param($f, $reason) Show-TrackingFailure -Reason $reason }
+    }
+
     foreach ($name in Get-TrackingEventName) { [void]$ui.CmbEvent.Items.Add($name) }
     $ui.CmbEvent.SelectedIndex = 0
     $ui.TxtStart.Text = Format-TrackingTime (Get-Date).AddDays(-1)
     Reset-TrackingEnd
 
     $ui.BtnSearch.Add_Click({ Start-TrackingSearch })
+    $ui.ChkFollow.Add_Click({ Switch-TrackingFollow })
+    $ui.BtnNew.Add_Click({ Resume-Follow -Follow $script:App.Tracking.Follow })
     foreach ($field in $ui.TxtMessageId, $ui.TxtSender, $ui.TxtRecipient, $ui.TxtSubject, $ui.TxtStart, $ui.TxtEnd) {
         $field.Add_KeyDown({ param($s, $e) if ("$($e.Key)" -eq 'Return') { $e.Handled = $true; if (-not $e.IsRepeat) { Start-TrackingSearch } } })
     }
@@ -84,6 +102,7 @@ function Initialize-TrackingTab {
         Export  = { Export-ShownData -Data $script:App.Tracking.Events -DefaultName 'tracking' }
         Find    = { [void]$script:App.Ui.Tracking.TxtMessageId.Focus() }
         Reset   = { Reset-TrackingFields }
+        Tick    = { Update-Follow -Follow $script:App.Tracking.Follow }
     }
 }
 
@@ -91,6 +110,7 @@ function Clear-TrackingTab {
     # Another server, or none. The fields are the question of the operator: they stay
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Text)
+    Stop-Follow -Follow $script:App.Tracking.Follow -Reason 'the connection was changed' -Forget
     Set-TrackingRows -State ([PSCustomObject]@{ Text = $Text; Level = '' })
 }
 
@@ -172,6 +192,13 @@ function Start-TrackingSearch {
         return
     }
     if ($script:App.Tracking.EndFixed) { Show-TrackingEnd } else { Reset-TrackingEnd -Now $period.End }
+    $follow = $script:App.Tracking.Follow
+    if ($follow.On) {
+        $reason = Get-TrackingFollowEnd
+        # The same period with the filters of now
+        if (-not $reason) { Start-TrackingFollow -Begin $follow.Asked.Begin; return }
+        Stop-Follow -Follow $follow -Reason $reason
+    }
     Set-ShellStatus 'Searching message tracking logs...'
     # When this one cannot start, an earlier search still runs and its answer still comes
     $was = $ui.LblBusy.Visibility
@@ -205,6 +232,8 @@ function Set-TrackingRows {
     $ui = $script:App.Ui.Tracking
     $t = $script:App.Tracking
     $t.Events = $Events
+    $t.Offset = 0
+    $t.Followed = $false
     $t.Table = $Table
     $t.Info = $Info
     $t.Missing = $State.Text
@@ -236,6 +265,7 @@ function Show-TrackedMessage {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$MessageId, $Time)
     $ui = $script:App.Ui.Tracking
+    Stop-Follow -Follow $script:App.Tracking.Follow -Reason 'one message was asked for'
     foreach ($field in $ui.TxtSender, $ui.TxtRecipient, $ui.TxtSubject) { $field.Text = '' }
     $ui.CmbEvent.SelectedIndex = 0
     $ui.TxtMessageId.Text = $MessageId
@@ -245,6 +275,99 @@ function Show-TrackedMessage {
     Set-TrackingRows -State ([PSCustomObject]@{ Text = ''; Level = '' })
     Show-ShellTab -Title 'Message Tracking'
     Start-TrackingSearch
+}
+
+# --- Follow ------------------------------------------------------------------
+
+function Switch-TrackingFollow {
+    # The switch was clicked; what it shows is set by the state, not by the click
+    [CmdletBinding()]
+    param()
+    $ui = $script:App.Ui.Tracking
+    $f = $script:App.Tracking.Follow
+    if ($f.On) { Stop-Follow -Follow $f; return }
+    $wrong = ''
+    if (-not $script:AppState.Connected) { $wrong = 'connect to a server first' }
+    else {
+        # It goes on with the clock, whatever End was fixed to
+        Reset-TrackingEnd
+        $period = Read-TrackingPeriod -Start $ui.TxtStart.Text
+        if ($period.Error) { $wrong = $period.Error; Show-TrackingEnd -Wrong $wrong }
+    }
+    if ($wrong) {
+        Set-ShellStatus "Message Tracking, not followed: $wrong"
+        Show-FollowControl -Follow $f
+        return
+    }
+    $begin = $period.End - $script:FollowBack
+    Start-TrackingFollow -Begin $(if ($period.Start -gt $begin) { $period.Start } else { $begin })
+}
+
+function Start-TrackingFollow {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][datetime]$Begin)
+    $ui = $script:App.Ui.Tracking
+    $scope = Get-ShellScope
+    $search = New-TrackingSearchParams -Start $Begin -End $Begin -MessageId $ui.TxtMessageId.Text -Sender $ui.TxtSender.Text -Recipient $ui.TxtRecipient.Text -Subject $ui.TxtSubject.Text -EventId "$($ui.CmbEvent.SelectedItem)"
+    foreach ($name in 'Start', 'End') { $search.Remove($name) }
+    Start-Follow -Follow $script:App.Tracking.Follow -Asked @{ Search = $search; Scope = $scope; ScopeName = "$($script:App.Ui.Shell.CmbScope.SelectedItem)"; Begin = $Begin }
+}
+
+function Get-TrackingFollowEnd {
+    # The filters are no reason: the next Search hands them to Follow
+    [CmdletBinding()]
+    param()
+    if ("$($script:App.Ui.Shell.CmbScope.SelectedItem)" -cne $script:App.Tracking.Follow.Asked.ScopeName) { 'the scope was changed' }
+    elseif ($script:App.Tracking.EndFixed) { 'End was fixed' }
+}
+
+function Reset-TrackingFollow {
+    # Rows of an earlier search would pass for followed ones
+    [CmdletBinding()]
+    param()
+    Set-TrackingRows -State ([PSCustomObject]@{ Text = ''; Level = '' })
+    $script:App.Tracking.Followed = $true
+}
+
+function Set-TrackingFollowTable {
+    [CmdletBinding()]
+    param()
+    $t = $script:App.Tracking
+    $t.Follow.Table = New-TrackingFollowTable
+    $t.Table = $t.Follow.Table
+    $t.Events = $t.Follow.Rows
+    Set-GridTable -Grid $script:App.Ui.Tracking.GridTracking -Table $t.Table
+}
+
+function Update-TrackingMark {
+    # The highlight also for new events of the marked message; rows cut off are no rows any more
+    [CmdletBinding()]
+    param()
+    $t = $script:App.Tracking
+    $t.Offset = $t.Follow.Offset
+    $id = Get-PickedMessageId
+    if ($id -and $id -eq $t.MarkedId) {
+        $t.Marked = @(Get-MessageRow -MessageId $id)
+        foreach ($row in $t.Marked) { if (-not $row['SameMessage']) { $row['SameMessage'] = $true } }
+    }
+    Select-ShownEvent
+}
+
+function Show-TrackingFollow {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$State)
+    $ui = $script:App.Ui.Tracking
+    $t = $script:App.Tracking
+    $f = $t.Follow
+    if (-not $t.Followed) { return }
+    # Leave the field alone while Follow is off: End may have been fixed just now
+    if ($f.On -and -not $t.EndFixed) { Reset-TrackingEnd }
+    $search = $f.Asked.Search + @{ Start = $f.Asked.Begin; End = $(if ($f.AsOf) { $f.AsOf } else { Get-Date }); Server = $f.Asked.Scope.Server }
+    $t.Info = "$(Get-FollowInfo -Follow $f) | $(Format-TrackingSearch -Search $search -At $search.End)"
+    $t.Missing = $State.Text
+    $ui.LblBusy.Visibility = if ($f.On -and -not $f.AsOf -and -not $f.Reason) { 'Visible' } else { 'Collapsed' }
+    $ui.HeadResults.DataContext = Get-TablePanelView -Title 'Results' -Total $(if ($f.Table) { $f.Rows.Count }) -State $State -Info $t.Info
+    Set-ShellProblem -Tab 'Message Tracking' -Table 'Results' -State $State
 }
 
 # --- Selected events ---------------------------------------------------------
@@ -269,7 +392,7 @@ function Get-PickedEvent {
     # The events themselves, not their rows: a status has its whole text there
     [CmdletBinding()]
     param()
-    foreach ($row in Get-SelectedRow -Grid $script:App.Ui.Tracking.GridTracking) { $script:App.Tracking.Events[$row['RowIndex']] }
+    foreach ($row in Get-SelectedRow -Grid $script:App.Ui.Tracking.GridTracking) { $script:App.Tracking.Events[$row['RowIndex'] - $script:App.Tracking.Offset] }
 }
 
 function Select-ShownEvent {
@@ -281,7 +404,7 @@ function Select-ShownEvent {
     $t = $script:App.Tracking
     $id = Get-PickedMessageId
     if ($id -ne $t.MarkedId) {
-        foreach ($row in $t.Marked) { $row['SameMessage'] = $false }
+        foreach ($row in $t.Marked) { if ("$($row.RowState)" -ne 'Detached') { $row['SameMessage'] = $false } }
         $t.MarkedId = $id
         $t.Marked = @(Get-MessageRow -MessageId $id)
         foreach ($row in $t.Marked) { $row['SameMessage'] = $true }
@@ -298,7 +421,7 @@ function Show-MessagePath {
     $id = Get-PickedMessageId
     if (-not $id) { Set-ShellStatus 'Select a row in the results first'; return }
     try {
-        $events = @(foreach ($row in Get-MessageRow -MessageId $id) { $script:App.Tracking.Events[$row['RowIndex']] })
+        $events = @(foreach ($row in Get-MessageRow -MessageId $id) { $script:App.Tracking.Events[$row['RowIndex'] - $script:App.Tracking.Offset] })
         # The window may stay when the table has long shown another search
         $about = @("From the search $($script:App.Tracking.Info)")
         if ($script:App.Tracking.Missing) { $about += $script:App.Tracking.Missing }

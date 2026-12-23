@@ -311,6 +311,28 @@ function New-MessageTrackingRequest {
     }
 }
 
+function New-TrackingFollowRequest {
+    <#
+    .SYNOPSIS
+        The next read of Follow, in the slot of the search it takes the place of.
+    .PARAMETER Search
+        Filters only (New-TrackingSearchParams without the period and the servers).
+    #>
+    [CmdletBinding()]
+    param([hashtable]$Search = @{}, [string[]]$Server = @(), [string]$ScopeError, [Parameter(Mandatory)][datetime]$Begin, [hashtable]$Position)
+
+    @{
+        Name        = 'FollowTracking'
+        Slot        = 'MessageTracking'
+        Quiet       = $true
+        ScriptBlock = {
+            param($Params)
+            try { return Read-TrackingFollow @Params } catch { throw }
+        }
+        Parameters  = @{ Params = @{ Search = $Search; Server = $Server; ScopeError = $ScopeError; Begin = $Begin; Position = $Position } }
+    }
+}
+
 function New-CrossTraceRequest {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$MessageId, [Parameter(Mandatory)][string[]]$Server)

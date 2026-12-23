@@ -398,7 +398,7 @@ Describe 'S4: an unread server list is incomplete data' {
     It 'every job of the "(All Servers)" scope gets the reason' {
         $read = { param($File) [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null) }
         $scoped = @((& $read (Join-Path $script:RepoRoot 'lib/Requests.ps1')).FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -like 'New-*Request' -and $a.Body.ParamBlock.Extent.Text -match '\$ScopeError\b' }, $true) | ForEach-Object Name)
-        $scoped.Count | Should -Be 6
+        $scoped.Count | Should -Be 7
         $calls = @(Get-ChildItem (Join-Path $script:RepoRoot 'gui') -Recurse -Filter '*.ps1' | ForEach-Object {
             (& $read $_.FullName).FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -in $scoped }, $true)
         })

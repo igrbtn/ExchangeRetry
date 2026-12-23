@@ -86,7 +86,7 @@ Describe 'Handlers of the Message Tracking tab' {
                     'ListBox' { & $script:NewControl $name @{ Items = [System.Collections.ArrayList]@(); SelectedItems = [System.Collections.ArrayList]@() } 'SelectionChanged' }
                     'Popup' { & $script:NewControl $name @{ IsOpen = $false } 'Opened' }
                     'Calendar' { & $script:NewControl $name @{ SelectedDate = $null; DisplayDate = $null } 'SelectedDatesChanged' }
-                    default { & $script:NewControl $name @{ Text = ''; Tag = ''; Visibility = 'Collapsed'; IsEnabled = $false; DataContext = $null } 'Click' }
+                    default { & $script:NewControl $name @{ Text = ''; Tag = ''; Visibility = 'Collapsed'; IsEnabled = $false; DataContext = $null; IsChecked = $false; Content = '' } 'Click' }
                 }
             }
             $ui
@@ -477,6 +477,158 @@ Describe 'Handlers of the Message Tracking tab' {
         }
     }
 
+    Context 'Follow' {
+        BeforeEach {
+            Mock Set-GridTable { & $script:FillLive $Grid $Table $Filter; if (-not $script:App.FillingGrid -and $script:Handlers['GridTracking.SelectionChanged']) { & $script:Handlers['GridTracking.SelectionChanged'] } }
+            Mock Get-GridScroll { $script:Scroll }
+            $script:Scroll = & $script:NewScroll
+            $script:Tab.GridTracking | Add-Member ScriptMethod UnselectAll { $this.SelectedItems = @(); $this.SelectedItem = $null }
+            foreach ($c in $script:Tab.GridTracking.Columns) { $c | Add-Member NoteProperty SortDirection $null }
+            $script:F = { $script:App.Tracking.Follow }
+            $script:Due = { $f = & $script:F; if ($f.NextAt -ne [datetime]::MaxValue) { $f.NextAt = [datetime]::MinValue }; Invoke-ShellTab -Action Tick }
+            # An answer of Read-TrackingFollow with these events
+            $script:Brings = {
+                param([string[]]$What = @(), [array]$Problems = @(), [array]$Notes = @(), [int]$Position = 1, [int]$Cut = 0)
+                $rows = [System.Collections.Generic.List[PSObject]]::new()
+                if ($What) { foreach ($e in & $script:NewEvents $What) { $rows.Add($e) } }
+                $values = ConvertTo-TrackingFollowValue -Events $rows
+                [PSCustomObject]@{ Rows = $rows; Values = $values; Fields = @(); Cut = $Cut; More = $false; Position = @{ P = $Position }; Begin = @{ P = 0 }; Files = 0; Problems = $Problems; Notes = $Notes }
+            }
+            $script:Next = { param($Read) & $script:Due; & $script:Reply1 'MessageTracking' $Read }
+            $script:On = { param([string[]]$What = @('RECEIVE <a@x>', 'DELIVER <a@x>')) & $script:Click 'ChkFollow'; & $script:Reply1 'MessageTracking' (& $script:Brings $What) }
+            $script:Params = { (& $script:Reads 'MessageTracking')[-1].Request.Parameters.Params }
+            $script:Ids = { @($script:Tab.GridTracking.Items | ForEach-Object { "$($_['EventId'])" }) -join ' ' }
+        }
+
+        It 'asks with the filters and the scope of the search, from a quarter of an hour ago, and goes on from the position' {
+            & $script:Connect
+            $script:Tab.TxtSender.Text = 's@x'; $script:Tab.CmbEvent.SelectedIndex = 5
+            & $script:On
+            $p = & $script:Params
+            @($p.Search.Keys | Sort-Object | ForEach-Object { "$_=$($p.Search[$_])" }) -join ' ' | Should -Be 'EventId=FAIL Sender=s@x'
+            "$($p.Server)" | Should -Be 'EX1 EX2'
+            ((Get-Date) - $p.Begin).TotalMinutes | Should -BeGreaterThan 14.9
+            ((Get-Date) - $p.Begin).TotalMinutes | Should -BeLessThan 16.1
+            $p.Position | Should -BeNullOrEmpty
+            & $script:Ids | Should -Be 'RECEIVE DELIVER'
+            & $script:Due
+            (& $script:Params).Position.P | Should -Be 1
+            & $script:Reply1 'MessageTracking' (& $script:Brings @('FAIL <b@x>') -Position 2)
+            & $script:Ids | Should -Be 'RECEIVE DELIVER FAIL'
+            & $script:Due
+            (& $script:Params).Position.P | Should -Be 2
+            & $script:Head | Should -Match '^Results \(3\)\|FOLLOWING since \S+ \| .* EX1, EX2 \| .*Sender: s@x.*\|\|$'
+            "$($script:Tab.ChkFollow.IsChecked)|$($script:Ui.LblFollow.Text)|$($script:Tab.LblPeriod.Text)" | Should -Be 'True|Following: Message Tracking|End follows clock'
+        }
+
+        It 'a Start later than that is kept' {
+            & $script:Connect
+            $script:Tab.TxtStart.Text = Format-TrackingTime (Get-Date).AddMinutes(-3)
+            & $script:Click 'ChkFollow'
+            (& $script:Params).Begin | Should -Be (ConvertTo-TrackingTime $script:Tab.TxtStart.Text)
+        }
+
+        It 'Search while it is on asks again from the same beginning with the filters of now' {
+            & $script:Connect
+            & $script:On
+            $begin = (& $script:Params).Begin
+            $script:Tab.TxtSender.Text = 'new@x'
+            & $script:Click 'BtnSearch'
+            $p = & $script:Params
+            "$($p.Search.Sender) $($p.Position.P) $($p.Begin -eq $begin) $((& $script:F).On)" | Should -Be 'new@x 0 True True'
+            $script:Tab.GridTracking.Items.Count | Should -Be 0
+            & $script:Reply1 'MessageTracking' (& $script:Brings @('SEND <n@x>'))
+            & $script:Ids | Should -Be 'SEND'
+        }
+
+        It 'a search after Follow, and Follow after a search, have the table for themselves' {
+            & $script:Open
+            & $script:Click 'ChkFollow'
+            $script:Tab.GridTracking.Items.Count | Should -Be 0
+            & $script:Reply1 'MessageTracking' (& $script:Brings @('SEND <n@x>'))
+            & $script:Click 'ChkFollow'
+            & $script:Ids | Should -Be 'SEND'
+            & $script:Click 'BtnSearch'
+            & $script:Reply1 'MessageTracking' (& $script:NewRead)
+            Invoke-ShellTab -Action Tick
+            & $script:Head | Should -Match '^Results \(5\)\|\d'
+            & $script:Pick 3
+            (Get-PickedEvent).EventId | Should -Be 'FAIL'
+        }
+
+        It 'ends when <Why>' -TestCases @(
+            @{ Why = 'the scope was changed'; Do = { $script:Ui.CmbScope.SelectedItem = 'EX2' } }
+            @{ Why = 'End was fixed'; Do = { $script:Tab.TxtEnd.Text = '2026-12-22 09:01' } }
+            @{ Why = 'the connection was changed'; Do = { Disconnect-Shell } }
+            @{ Why = 'one message was asked for'; Do = { Show-TrackedMessage -MessageId '<q@x>' } }
+        ) {
+            param($Why, $Do)
+            & $script:Connect
+            & $script:On
+            & $script:Due
+            $job = (& $script:Reads 'MessageTracking')[-1]
+            & $Do
+            $rows = $script:Tab.GridTracking.Items.Count
+            & $script:Finish $job (& $script:Brings @('SEND <n@x>'))
+            Invoke-ShellTab -Action Tick
+            "$((& $script:F).On)|$($script:Tab.ChkFollow.IsChecked)|$($script:Ui.LblFollow.Text)" | Should -Be 'False|False|'
+            $script:Tab.GridTracking.Items.Count | Should -Be $rows
+            if ($Why -eq 'End was fixed') { $script:Tab.TxtEnd.Text | Should -Be '2026-12-22 09:01' }
+        }
+
+        It 'does not start without a connection or with a wrong Start' {
+            & $script:Click 'ChkFollow'
+            $script:Ui.LblStatus.Text | Should -Be 'Message Tracking, not followed: connect to a server first'
+            & $script:Connect
+            $script:Tab.TxtStart.Text = 'nonsense'
+            $script:Tab.ChkFollow.IsChecked = $true
+            & $script:Click 'ChkFollow'
+            "$($script:Tab.ChkFollow.IsChecked) $((& $script:Reads 'MessageTracking').Count)" | Should -Be 'False 0'
+        }
+
+        It 'highlight, details, path and export are about the right rows after older ones were cut off' {
+            $script:FollowMaxRows = 3
+            try {
+                & $script:Connect
+                & $script:On @('RECEIVE <a@x>', 'RECEIVE <b@x>', 'DELIVER <a@x>')
+                & $script:Pick 2
+                & $script:Same | Should -Be '101'
+                & $script:Next (& $script:Brings @('SEND <a@x>', 'FAIL <b@x>'))
+                & $script:Ids | Should -Be 'DELIVER SEND FAIL'
+                & $script:Same | Should -Be '110'
+                (Get-PickedEvent).EventId | Should -Be 'DELIVER'
+                $script:Tab.BtnNew.Content | Should -Be '2 new rows, go to the end'
+                & $script:Click 'BtnPath'
+                $script:Windows[-1].Text | Should -Match 'SEND'
+                $script:Windows[-1].Text | Should -Not -Match 'FAIL'
+                @($script:App.Tracking.Events | ForEach-Object { $_.EventId }) -join ' ' | Should -Be 'DELIVER SEND FAIL'
+                & $script:Head | Should -Match '2 older row\(s\) cut off'
+            } finally { $script:FollowMaxRows = 5000 }
+        }
+
+        It 'a server that fails, a lost connection and a gap are told in Problems' {
+            & $script:Connect
+            & $script:On
+            & $script:Next (& $script:Brings @() -Problems @(New-Problem -Kind Incomplete -Server 'EX2' -Text 'denied (no data since 09:00:00)'))
+            & $script:Head | Should -Match 'EX2: denied \(no data since 09:00:00\)$'
+            & $script:Due
+            & $script:Refuse 'MessageTracking' 'no session'
+            & $script:Head | Should -Match 'no session \(no data since \d\d:\d\d:\d\d\)'
+            & $script:Ids | Should -Be 'RECEIVE DELIVER'
+            & $script:Next (& $script:Brings @('SEND <n@x>') -Notes (New-Problem -Kind Incomplete -Server 'EX2' -Text 'a gap'))
+            & $script:Head | Should -Match 'a gap'
+            & $script:Head | Should -Not -Match 'no session|denied'
+        }
+
+        It 'a first read that fails is a failed search' {
+            & $script:Connect
+            & $script:Click 'ChkFollow'
+            & $script:Refuse 'MessageTracking' 'denied'
+            "$((& $script:F).On)|$($script:Tab.ChkFollow.IsChecked)" | Should -Be 'False|False'
+            & $script:Head | Should -Match '!Failed EX1: denied'
+        }
+    }
+
     Context 'Message of another tab' {
         It 'clears what was entered before, covers the time of the message, follows the clock and searches' {
             & $script:Open
@@ -549,6 +701,63 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
         }
         $script:Search = { param($Read) & $script:Raise $script:Tab.BtnSearch; & $script:Reply1 'MessageTracking' $Read; $script:App.Window.UpdateLayout() }
         $script:Row = { param([int]$At) $script:Tab.GridTracking.ItemContainerGenerator.ContainerFromIndex($At) }
+    }
+
+    It 'Follow: the list goes on with new rows, stands still when used, and thousands of rows are quick' {
+        & $script:Run {
+            $ev = & $script:NewEvents 'RECEIVE <a@x>'
+            $script:Many = {
+                param([int]$From, [int]$Count)
+                $rows = [System.Collections.Generic.List[PSObject]]::new()
+                for ($i = $From; $i -lt $From + $Count; $i++) { $e = $ev.PSObject.Copy(); $e.Subject = "n$i"; $rows.Add($e) }
+                $values = ConvertTo-TrackingFollowValue -Events $rows
+                [PSCustomObject]@{ Rows = $rows; Values = $values; Fields = @(); Cut = 0; More = $false; Position = @{ P = 1 }; Begin = @{ P = 0 }; Files = 0; Problems = @(); Notes = @() }
+            }
+            $settle = { $script:App.Window.UpdateLayout(); $script:App.Window.Dispatcher.Invoke([System.Action] {}, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle) }
+            $f = $script:App.Tracking.Follow
+            $next = { param($Read) $f.NextAt = [datetime]::MinValue; Update-Follow -Follow $f; & $script:Reply1 'MessageTracking' $Read; & $settle }
+            $grid = $script:Tab.GridTracking
+            $last = { $s = Get-GridScroll -Grid $grid; $grid.Items[[int]($s.VerticalOffset + $s.ViewportHeight) - 1]['Subject'] }
+            & $script:Raise $script:Tab.ChkFollow
+            & $script:Reply1 'MessageTracking' (& $script:Many 0 100); & $settle
+            $script:Seen.End = & $last
+            & $next (& $script:Many 100 5)
+            $script:Seen.On = "$(& $last) $($script:Tab.BtnNew.Visibility)"
+            $scroll = Get-GridScroll -Grid $grid
+            $scroll.ScrollToVerticalOffset(20); & $settle
+            & $next (& $script:Many 105 5)
+            $script:Seen.Up = "$($scroll.VerticalOffset) $($script:Tab.BtnNew.Visibility) $($script:Tab.BtnNew.Content)"
+            & $script:Raise $script:Tab.BtnNew; & $settle
+            $script:Seen.Back = "$(& $last) $($script:Tab.BtnNew.Visibility)"
+            $grid.SelectedItem = $grid.Items[100]; & $settle
+            $before = $scroll.VerticalOffset
+            & $next (& $script:Many 110 3)
+            $script:Seen.Picked = "$($scroll.VerticalOffset -eq $before) $($grid.SelectedItem['Subject']) $($script:Tab.BtnNew.Content)"
+            $grid.Items.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription 'Subject', 'Descending'))
+            & $next (& $script:Many 113 2)
+            $script:Seen.Sorted = "$($grid.SelectedItem['Subject']) $($script:Tab.BtnNew.Content)"
+            & $script:Raise $script:Tab.BtnNew; & $settle
+            $script:Seen.Unsorted = "$(& $last) $($grid.Items.SortDescriptions.Count)"
+            $script:Seen.Fill = [int](Measure-Command { & $next (& $script:Many 115 5000) }).TotalMilliseconds
+            $script:Seen.Full = "$($grid.Items.Count) $(& $last)"
+            $script:Seen.Slide = [int](Measure-Command { & $next (& $script:Many 5115 1000) }).TotalMilliseconds
+            $script:Seen.Slid = "$($grid.Items.Count) $(& $last)"
+            $grid.SelectedItem = $grid.Items[4000]; $scroll.ScrollToVerticalOffset(3990); & $settle
+            $script:Seen.Hold = [int](Measure-Command { & $next (& $script:Many 6115 1000) }).TotalMilliseconds
+            $script:Seen.Held = "$($scroll.VerticalOffset) $($grid.SelectedItem['Subject'])"
+        }
+        Write-Host "Follow in the real table, ms: 5000 rows $($script:Seen.Fill), 1000 on and off $($script:Seen.Slide), the same held $($script:Seen.Hold)"
+        $script:Seen.End | Should -Be 'n99'
+        $script:Seen.On | Should -Be 'n104 Collapsed'
+        $script:Seen.Up | Should -Be '20 Visible 5 new rows, go to the end'
+        $script:Seen.Back | Should -Be 'n109 Collapsed'
+        $script:Seen.Picked | Should -Be 'True n100 3 new rows, go to the end'
+        $script:Seen.Sorted | Should -Be 'n100 5 new rows, go to the end'
+        $script:Seen.Unsorted | Should -Be 'n114 0'
+        $script:Seen.Full | Should -Be '5000 n5114'
+        $script:Seen.Slid | Should -Be '5000 n6114'
+        $script:Seen.Held | Should -Be '2990 n5115'
+        foreach ($ms in $script:Seen.Fill, $script:Seen.Slide, $script:Seen.Hold) { $ms | Should -BeLessThan 5000 }
     }
 
     It 'marks one message, sorts, chooses columns and reads the fields' {
