@@ -70,6 +70,19 @@ Describe 'Clean-up of a finished job' {
         Get-AsyncCleanupCount | Should -Be 0
     }
 
+    It 'a job cut off in the middle closes its session as well, after it has stopped' {
+        Mock Get-UnfinishedActionEntry {}
+        $null = Start-AsyncJob -Name 'A' -ScriptBlock $script:Slow -Parameters @{ Seen = $script:Seen; End = 'try { [void]$global:Seen.Add("runs"); Start-Sleep 60 } finally { [System.Threading.Thread]::Sleep(1500) }' }
+        $until = (Get-Date).AddSeconds(20)
+        while ($script:Seen.Count -eq 0 -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
+        (Measure-Command { Stop-AppJobs }).TotalSeconds | Should -BeLessThan 1
+        Get-RunningJobCount | Should -Be 0
+        Stop-AppJobs
+        Get-AsyncCleanupCount | Should -Be 1 -Because 'a second call finds nothing to stop'
+        Wait-Cleanup
+        @($script:Seen) | Should -Be @('runs', 'removed one in Opened')
+    }
+
     It 'several of them close side by side' {
         foreach ($i in 1..4) { $null = Start-AsyncJob -Name "A$i" -ScriptBlock $script:Slow -Parameters @{ Seen = $script:Seen; End = '1' } }
         $until = (Get-Date).AddSeconds(20)
@@ -157,7 +170,29 @@ Describe 'Why there is no connection' {
         $link = @{}
         { Add-ServerSessionCheck -Module $m -Link $link } | Should -Not -Throw
         & $m { Get-Thing } | Should -Be 'thing'
+        & $m { Test-Path function:Get-PSImplicitRemotingClientSideParameters } | Should -BeFalse
         Get-ServerLink -Link $link | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'What a job learned about the server' {
+    It 'a session that is <State>, no error noted: <Want>' -TestCases @(@{ State = 'Opened'; Want = 'True|' }, @{ State = 'Broken'; Want = 'False|the session is Broken' }) {
+        $r = Get-ServerLink -Link @{ Session = [PSCustomObject]@{ State = $State }; Errors = @() }
+        "$($r.Answered)|$($r.Reason)" | Should -Be $Want
+    }
+
+    It 'a broken connection is found in <Name>' -TestCases @(
+        @{ Name = 'the exception'; Wrap = { param($x) $x } }
+        @{ Name = 'a record'; Wrap = { param($x) New-Object System.Management.Automation.ErrorRecord $x, 'JobFailure', 'OpenError', $null } }
+        @{ Name = 'an inner exception'; Wrap = { param($x) New-Object System.Exception 'outer', $x } }
+        @{ Name = 'the stop of -ErrorAction Stop'; Wrap = { param($x)
+            # Its own ErrorRecord carries the cause, its InnerException nothing
+            $e = New-Object System.Management.Automation.ActionPreferenceStopException 'stopped'
+            $e | Add-Member -NotePropertyName ErrorRecord -NotePropertyValue (New-Object System.Management.Automation.ErrorRecord $x, 'JobFailure', 'OpenError', $null) -Force -PassThru
+        } }
+    ) {
+        Test-ConnectionCut (& $Wrap (New-Object System.Management.Automation.Remoting.PSRemotingTransportException 'cut')) | Should -BeTrue
+        Test-ConnectionCut (& $Wrap (New-Object System.InvalidOperationException 'refused')) | Should -BeFalse
     }
 }
 
@@ -299,6 +334,7 @@ Describe 'The mark of the connection' {
         $script:AppState.SetupError = 'no grid'
         $v = Get-ConnectionView -Step Back
         "$($v.Level) $($v.Text)" | Should -Be 'Warning Connected: EX1 (setup incomplete: no grid)'
+        $v.Server | Should -BeNullOrEmpty -Because 'the operator may be typing another name'
         $script:AppState.SetupError = ''; $script:AppState.TransportServersError = 'denied'
         (Get-ConnectionView -Step Back).Text | Should -Be 'Connected: EX1 (server list not read)'
     }

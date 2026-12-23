@@ -249,6 +249,7 @@ Describe 'Connect and Disconnect' {
         $script:App.Tabs.Add(@{ Clear = { throw 'no grid' } })
         & $script:Click 'BtnConnect'; & $script:Answer
         & $script:Shown | Should -Be 'Connected: EX1 (setup incomplete: no grid)|Warning|True|Visible'
+        $script:AppState.SetupError | Should -Be 'no grid' -Because 'the mark says it again when a lost server is back'
         $script:AppState.Server | Should -Be 'EX1'
     }
 
