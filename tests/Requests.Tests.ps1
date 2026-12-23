@@ -139,6 +139,8 @@ Describe 'Running jobs' {
             @{ Status = 'Running'; State = @{ Stamp = $act; Action = 'EnableSendLogging'; Target = 'organization' } }
             @{ Status = 'Completed'; State = @{ Stamp = $act; Action = 'RetryQueue'; Identity = 'done' } }
             @{ Status = 'Running'; State = @{ Stamp = (New-RequestStamp -Slot 'Queues'); Identity = 'read' } }
+            # The read before a logging change knows the action too
+            @{ Status = 'Running'; State = @{ Stamp = (New-RequestStamp -Slot 'LoggingChange'); Action = 'Enable'; Target = 'read' } }
         )
         $e = @(Get-UnfinishedActionEntry -Jobs $jobs)
         @($e | ForEach-Object { "$($_.Action) $($_.Target)" }) | Should -Be @('RemoveMessage(NDR=False) Q\1', 'RemoveMessage(NDR=False) Q\2', 'RetryQueue Q', 'EnableSendLogging organization')
