@@ -25,6 +25,12 @@ function Reset-AppState {
         TransportServers      = @()
         # Why TransportServers is empty (S4)
         TransportServersError = 'not connected yet'
+        # When a job found that the server does not answer, or nothing; and the start of the
+        # first job that got an answer again (Set-AppLink)
+        LostSince             = $null
+        BackSince             = $null
+        # What the window could not finish after the Connect
+        SetupError            = ''
         # Number of the last request by slot
         Requests              = @{}
     }
@@ -42,6 +48,38 @@ function Set-AppConnected {
     $s.Generation++
     $s.TransportServers = @($TransportServers | Where-Object { $_ } | ForEach-Object { "$_" })
     $s.TransportServersError = $TransportServersError
+    $s.LostSince = $s.BackSince = $null
+    $s.SetupError = ''
+}
+
+function Set-AppLink {
+    <#
+    .SYNOPSIS
+        A job has ended: note whether the connected server still answers. Returns Lost or
+        Back when that has changed.
+    .DESCRIPTION
+        Back needs an answer to a job that was started after the loss was found: an
+        earlier one may have had its answer before. For the same reason a job from before
+        the server came back says nothing about it any more.
+    .PARAMETER Link
+        Result of Get-ServerLink.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Job, $Link)
+
+    $s = $script:AppState
+    $stamp = $Job.State.Stamp
+    if (-not $Link -or -not $s.Connected -or -not $stamp -or $stamp.AnyConnection -or $stamp.Generation -ne $s.Generation) { return }
+    if ($Link.Answered) {
+        if ($s.LostSince -and $Job.StartTime -gt $s.LostSince) {
+            $s.LostSince = $null
+            $s.BackSince = $Job.StartTime
+            'Back'
+        }
+    } elseif (-not $s.LostSince -and -not ($s.BackSince -and $Job.StartTime -lt $s.BackSince)) {
+        $s.LostSince = Get-Date
+        'Lost'
+    }
 }
 
 function Set-AppDisconnected {
@@ -56,6 +94,8 @@ function Set-AppDisconnected {
     $s.Generation++
     $s.TransportServers = @()
     $s.TransportServersError = 'not connected'
+    $s.LostSince = $s.BackSince = $null
+    $s.SetupError = ''
     $null = New-RequestStamp -Slot 'Connect' -AnyConnection
 }
 

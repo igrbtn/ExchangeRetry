@@ -403,7 +403,7 @@ function Update-RecentErrors {
                 $view = Get-ErrorSummaryView -Read $read
                 $state = [PSCustomObject]@{ Text = "$($view.Missing)"; Level = $(if ($view.Warn) { 'Error' } else { '' }) }
                 Set-RecentErrors -Events $events -Table $read.Table -Total $events.Count -State $state -Info "$($view.Counts) | As of $(Get-Date -Format 'HH:mm:ss')"
-                Set-ShellStatus "Errors: $($events.Count) loaded"
+                Set-ShellStatus "Errors: $($events.Count) loaded$(if ($view.Missing) { ", $($view.Missing)" })"
             } catch { Show-RecentErrorsFailure -Reason "$_" }
         } -OnError {
             param($err)

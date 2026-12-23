@@ -229,6 +229,7 @@ Describe 'Dashboard panels' {
         $v.Delivery.Notes.Text | Should -Be @('Last 1 hour: INCOMPLETE, not read: EX02: EX02 is silent', 'Last 24 hours: INCOMPLETE, not read: EX02: EX02 is silent')
         "$($v.Queues.HasNote) $($v.Queues.HasStatuses) $($v.Scope)" | Should -Be 'True True Scope: EX01, EX02'
         @($v.Alerts.Rows.Message -match 'EX02 is silent').Count | Should -Be 2
+        $v.Status | Should -Be 'Dashboard INCOMPLETE, not read: queues, last 1 hour, last 24 hours: EX02: EX02 is silent'
         $v.Delivery.Rows[0].Day | Should -Be "$($d.DeliveryStats.Messages)"
     }
 
@@ -242,6 +243,10 @@ Describe 'Dashboard panels' {
         & $script:Column $v 'Day' | Should -Be '- - - - - - - - - - - -'
         "$($v.Connectors.Rows[0].Text) $($v.Connectors.Rows[0].Level)" | Should -Be 'not read: access denied Error'
         $v.Alerts.Level | Should -Be 'Error'
+        # The receive connectors were read
+        $v.Status | Should -BeLike 'Dashboard INCOMPLETE, not read: queues, last 1 hour, last 24 hours, send connectors: Failed to get queues*'
+        function script:Get-ReceiveConnector { throw 'gone' }
+        (Get-DashboardView -Data (Get-DashboardData -Server 'EX01')).Status | Should -Be 'Dashboard not read: Failed to get queues: EX01: EX01 is silent'
     }
 
     It 'a period that alone was not read is named' {

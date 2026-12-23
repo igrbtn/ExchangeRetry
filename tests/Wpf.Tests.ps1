@@ -396,6 +396,15 @@ Describe 'Polling and auto-refresh' {
         $script:Autos | Should -Be 1 -Because 'an answer is awaited'
         Mock Get-AwaitedJobCount { 0 }
 
+        Mock Get-AsyncCleanupCount { 10 }
+        & $due; Invoke-ShellTick
+        $script:Autos | Should -Be 1 -Because 'ten sessions still close: a silent server must not collect more'
+        $script:Ui.LblStatus.Text | Should -Be 'Auto-refresh waits: 10 finished jobs still close their connection'
+        Mock Get-AsyncCleanupCount { 9 }
+        & $due; Invoke-ShellTick
+        $script:Autos | Should -Be 2
+        $script:Autos = 1
+
         Set-AppDisconnected
         & $due; Invoke-ShellTick
         $script:Autos | Should -Be 1 -Because 'there is no connection'
@@ -522,20 +531,23 @@ Describe 'Closing' {
         & $script:Handlers['Window.Closing']
         $script:App.Closing | Should -BeTrue
         $script:JobRanAtStop | Should -BeTrue
-        "$($job.Runspace.RunspaceStateInfo.State)" | Should -Be 'Closed'
         $script:OpLog.Count | Should -Be 1
         $script:OpLog[0] | Should -Match '^RetryQueue\|EX1\\3\|UNKNOWN'
-        $script:Removed | Should -Be @('mod1')
         (Get-AppSettings).LastScope | Should -Be 'EX1'
-        # The end of Show-ShellWindow calls it again
+        # The end of Show-ShellWindow
         Close-Shell
         $script:OpLog.Count | Should -Be 1
+        $script:Removed.Count | Should -Be 0 -Because 'the window is still there, and a job may read the folder'
+        Wait-AppJobs
+        "$($job.Runspace.RunspaceStateInfo.State)" | Should -Be 'Closed'
+        $script:Removed | Should -Be @('mod1')
     }
 
     It 'settings that cannot be saved do not keep the jobs and the module alive' {
         Set-AsyncExchangeModule -Path 'mod1'
         Mock Save-ShellSettings { throw 'disk full' }
         { & $script:Handlers['Window.Closing'] } | Should -Not -Throw
+        Wait-AppJobs
         $script:Removed | Should -Be @('mod1')
     }
 
@@ -544,9 +556,11 @@ Describe 'Closing' {
         $null = & $script:RealStartRequest -Request @{ Name = 'silent'; ScriptBlock = { [System.Threading.Thread]::Sleep(8000) }; Parameters = @{} } -Stamp (New-RequestStamp)
         $null = & $script:RealStartRequest -Request @{ Name = 'other'; ScriptBlock = { Start-Sleep 60 }; Parameters = @{} } -Stamp (New-RequestStamp)
         Start-Sleep -Milliseconds 500
-        $took = Measure-Command { Stop-AppJobs -WaitSec 1 }
+        (Measure-Command { Close-Shell }).TotalSeconds | Should -BeLessThan 1 -Because 'the window is still on the screen'
+        $took = Measure-Command { Wait-AppJobs -WaitSec 2 }
         $took.TotalSeconds | Should -BeLessThan 4
         "$($script:AsyncJobs[-1].Runspace.RunspaceStateInfo.State)" | Should -Be 'Closed'
+        Get-AsyncCleanupCount | Should -Be 1 -Because 'the silent one goes with the process'
         Should -Invoke Remove-StaleExchangeRemoteModules -Times 1 -Exactly -ParameterFilter { $IncludeCurrentProcess }
     }
 }

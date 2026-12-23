@@ -315,6 +315,99 @@ function Get-ExchangeRemoteModule {
     }
 }
 
+function Test-ConnectionCut {
+    <#
+    .SYNOPSIS
+        Whether the error (an ErrorRecord or an exception) says that the connection to
+        the server broke while a command ran. An error the server itself sent does not.
+        What such a command did on the server is not known.
+    #>
+    [CmdletBinding()]
+    param($ErrorItem)
+
+    $x = $ErrorItem
+    for ($depth = 0; $x -and $depth -lt 10; $depth++) {
+        if ($x -is [System.Management.Automation.ErrorRecord]) { $x = $x.Exception; continue }
+        if ($x -is [System.Management.Automation.Remoting.PSRemotingTransportException]) { return $true }
+        # -ErrorAction Stop wraps the record of the command
+        $x = if ($x -is [System.Management.Automation.ActionPreferenceStopException]) { $x.ErrorRecord } else { $x.InnerException }
+    }
+    $false
+}
+
+function Add-ServerSessionCheck {
+    <#
+    .SYNOPSIS
+        Let the commands of an exported remoting module say why there is no session, and
+        keep in -Link what the job learned about the server.
+    .DESCRIPTION
+        By itself the module reports only 'No session has been associated with this
+        implicit remoting module', and every command of a job waits for a silent server
+        again. Each command calls Get-PSImplicitRemotingClientSideParameters before it is
+        sent; the version put in here opens the session first. An open session is only
+        looked at, nothing is sent for that. After a failure the later commands of the
+        job fail at once with the same reason. A module without these two functions
+        stays as it is.
+    .PARAMETER Link
+        Filled for Get-ServerLink: Session, Lost (the reason), Errors and Mark (the
+        errors of the runspace, and the newest one when the last command began).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Module, [Parameter(Mandatory)][hashtable]$Link)
+
+    $Link.Errors = $global:Error
+    & $Module {
+        param($Link)
+        foreach ($name in 'Get-PSImplicitRemotingSession', 'Get-PSImplicitRemotingClientSideParameters') {
+            if (-not (Test-Path -Path "function:$name")) { return }
+        }
+        $script:ExchangeRetryLink = $Link
+        $script:ExchangeRetryParameters = ${function:Get-PSImplicitRemotingClientSideParameters}
+        function script:Get-PSImplicitRemotingClientSideParameters {
+            $link = $script:ExchangeRetryLink
+            if ($link.Lost) { throw $link.Lost }
+            $newest = if ($global:Error.Count -gt 0) { $global:Error[0] }
+            try { $link.Session = Get-PSImplicitRemotingSession -commandName 'Exchange' }
+            catch {
+                $why = "$_"
+                # New-PSSession has written the real reason just before
+                foreach ($e in @($global:Error)) {
+                    if ([object]::ReferenceEquals($e, $newest)) { break }
+                    if ($e -is [System.Management.Automation.ErrorRecord] -and $e.Exception -is [System.Management.Automation.Remoting.PSRemotingTransportException]) { $why = $e.Exception.Message; break }
+                }
+                $link.Lost = "no connection to the server: $why"
+                throw $link.Lost
+            }
+            $link.Mark = if ($global:Error.Count -gt 0) { $global:Error[0] }
+            & $script:ExchangeRetryParameters @args
+        }
+    } $Link
+}
+
+function Get-ServerLink {
+    <#
+    .SYNOPSIS
+        What a finished job learned about the connection: Answered, and Reason when the
+        server did not answer. Nothing when the job sent no command through a remoting
+        module, as with the Exchange snap-in.
+    .PARAMETER Link
+        Of Add-ServerSessionCheck. Its runspace must not run any more.
+    #>
+    [CmdletBinding()]
+    param([hashtable]$Link)
+
+    if (-not $Link) { return }
+    if ($Link.Lost) { return [PSCustomObject]@{ Answered = $false; Reason = "$($Link.Lost)" } }
+    if (-not $Link.Session) { return }
+    # Only errors of the last command: after an earlier one the session was opened again
+    foreach ($e in @($Link.Errors)) {
+        if ([object]::ReferenceEquals($e, $Link.Mark)) { break }
+        if (Test-ConnectionCut $e) { return [PSCustomObject]@{ Answered = $false; Reason = "$e" } }
+    }
+    if ("$($Link.Session.State)" -ne 'Opened') { return [PSCustomObject]@{ Answered = $false; Reason = "the session is $($Link.Session.State)" } }
+    [PSCustomObject]@{ Answered = $true; Reason = '' }
+}
+
 function Open-ExchangeCliSession {
     <#
     .SYNOPSIS
@@ -702,13 +795,14 @@ function Set-TransportLogging {
     }
     foreach ($c in $found | Where-Object { $Connector -contains "$($_.Name)" }) {
         $done = $false
+        $cut = $false
         $failure = $null
         try {
             if ($send) { $null = Set-SendConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
             else { $null = Set-ReceiveConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
             $done = $true
-        } catch { $failure = & $say $_ }
-        [PSCustomObject]@{ Identity = "$($c.Name)"; Success = $done; Error = $failure }
+        } catch { $failure = & $say $_; $cut = Test-ConnectionCut $_ }
+        [PSCustomObject]@{ Identity = "$($c.Name)"; Success = $done; Unknown = $cut; Error = $failure }
     }
 }
 
@@ -825,6 +919,7 @@ function Invoke-QueueRetry {
         [string]$QueueIdentity
     )
 
+    $sent = $false
     try {
         $queue = Get-Queue -Identity $QueueIdentity -ErrorAction Stop | Select-Object -First 1
         if ("$($queue.Status)" -eq 'Suspended') {
@@ -835,9 +930,11 @@ function Invoke-QueueRetry {
                 Error   = "queue '$QueueIdentity' is Suspended; Retry Queue does not resume it, use Resume Queue"
             }
         }
+        $sent = $true
         Retry-Queue -Identity $QueueIdentity -Confirm:$false -ErrorAction Stop
         # Suspended between the check and Retry-Queue: the retry did nothing (W6)
-        $after = Get-Queue -Identity $QueueIdentity -ErrorAction SilentlyContinue | Select-Object -First 1
+        # Retry-Queue is done: a check that fails does not undo it
+        $after = try { Get-Queue -Identity $QueueIdentity -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
         if ($after -and "$($after.Status)" -eq 'Suspended') {
             return [PSCustomObject]@{
                 Queue   = $QueueIdentity
@@ -858,6 +955,7 @@ function Invoke-QueueRetry {
             Queue   = $QueueIdentity
             Success = $false
             Skipped = $false
+            Unknown = $sent -and (Test-ConnectionCut $_)
             Error   = $_.Exception.Message
         }
     }
@@ -948,7 +1046,7 @@ function Invoke-QueueSuspend {
         [PSCustomObject]@{ Queue = $QueueIdentity; Success = $true; Skipped = $false; Error = $null }
     }
     catch {
-        [PSCustomObject]@{ Queue = $QueueIdentity; Success = $false; Skipped = $false; Error = $_.Exception.Message }
+        [PSCustomObject]@{ Queue = $QueueIdentity; Success = $false; Skipped = $false; Unknown = (Test-ConnectionCut $_); Error = $_.Exception.Message }
     }
 }
 
@@ -964,7 +1062,7 @@ function Invoke-QueueResume {
         [PSCustomObject]@{ Queue = $QueueIdentity; Success = $true; Skipped = $false; Error = $null }
     }
     catch {
-        [PSCustomObject]@{ Queue = $QueueIdentity; Success = $false; Skipped = $false; Error = $_.Exception.Message }
+        [PSCustomObject]@{ Queue = $QueueIdentity; Success = $false; Skipped = $false; Unknown = (Test-ConnectionCut $_); Error = $_.Exception.Message }
     }
 }
 
@@ -986,7 +1084,7 @@ function Invoke-MessageRetry {
     )
 
     $results = foreach ($id in $MessageIdentities) {
-        $r = [PSCustomObject]@{ Identity = $id; Success = $false; Skipped = $false; Unsure = $false; Status = ''; Error = $null }
+        $r = [PSCustomObject]@{ Identity = $id; Success = $false; Skipped = $false; Unsure = $false; Unknown = $false; Status = ''; Error = $null }
         $unread = 'no status returned'
         try { $r.Status = "$((Get-Message -Identity $id -ErrorAction Stop | Select-Object -First 1).Status)" }
         catch { $unread = $_.Exception.Message }
@@ -1002,7 +1100,7 @@ function Invoke-MessageRetry {
                     $r.Error = if ($r.Status) { "status before was $($r.Status)" } else { "status before not read: $unread" }
                 }
             }
-            catch { $r.Error = $_.Exception.Message }
+            catch { $r.Unknown = Test-ConnectionCut $_; $r.Error = $_.Exception.Message }
         }
         $r
     }
@@ -1030,6 +1128,7 @@ function Suspend-QueueMessages {
             [PSCustomObject]@{
                 Identity = $id
                 Success  = $false
+                Unknown  = Test-ConnectionCut $_
                 Error    = $_.Exception.Message
             }
         }
@@ -1066,6 +1165,7 @@ function Remove-QueueMessages {
             [PSCustomObject]@{
                 Identity = $id
                 Success  = $false
+                Unknown  = Test-ConnectionCut $_
                 Error    = $_.Exception.Message
             }
         }

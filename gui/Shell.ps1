@@ -139,6 +139,9 @@ function Connect-ShellJobs {
     } -ShowRunning {
         param([int]$Count)
         $script:App.Ui.Shell.LblRunning.Text = if ($Count -gt 0) { "Running: $Count job(s)" } else { '' }
+    } -JobEnded {
+        param($Job, $Link)
+        Update-ShellLink -Job $Job -Link $Link
     }
 }
 
@@ -156,6 +159,15 @@ function Show-ShellConnection {
     $ui.BtnDisconnect.Visibility = if ($View.CanDisconnect) { 'Visible' } else { 'Collapsed' }
     if ($View.Server) { $ui.CmbServer.Text = $View.Server }
     Set-ShellStatus $View.Status
+}
+
+function Update-ShellLink {
+    # The mark follows whether the server answers. Drawn only when that changes, and not
+    # over a Connect that runs: its own outcome is drawn next and knows of the loss
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Job, $Link)
+    $step = Set-AppLink -Job $Job -Link $Link
+    if ($step -and $script:App.Ui.Shell.BtnConnect.IsEnabled) { Show-ShellConnection -View (Get-ConnectionView -Step $step -Reason "$($Link.Reason)") }
 }
 
 function Set-ShellScope {
@@ -292,6 +304,11 @@ function Update-ShellAutoRefresh {
     $script:App.NextRefresh = (Get-Date) + $script:App.RefreshInterval
     # Not while an answer is still awaited (avoid pileup)
     if (-not $script:AppState.Connected -or (Get-AwaitedJobCount) -gt 0) { return }
+    $closing = Get-AsyncCleanupCount
+    if ($closing -ge 10) {
+        Set-ShellStatus "Auto-refresh waits: $closing finished jobs still close their connection"
+        return
+    }
     Invoke-ShellTab -Action Auto
 }
 
@@ -552,5 +569,6 @@ function Show-ShellWindow {
         try { $script:App.Window.Close() } catch {}
         # The dispatcher belongs to the thread: a second start in this console gets the same one
         $dispatcher.remove_UnhandledException($onError)
+        Wait-AppJobs
     }
 }
