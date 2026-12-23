@@ -20,6 +20,31 @@ BeforeAll {
         @($r.Rows | ForEach-Object { "$($_.'session-id')$($_.'sequence-number')" }) -join ' '
     }
     $script:Told = { param($List) @($List | ForEach-Object { "$($_.Kind): $($_.Text) ($($_.Detail))" -replace '\d\d:\d\d:\d\d', 'HH:mm:ss' }) -join '; ' }
+
+    # --- Tracking ----------------------------------------------------------------
+    $script:T0 = [datetime]'2026-12-23T12:00:00'
+    $script:Event = {
+        param([string]$Server, [double]$Second, [string]$Id, [string]$To = 'a@x')
+        $script:Log += [PSCustomObject]@{ On = $Server; Timestamp = $script:T0.AddSeconds($Second); ClientIp = ''; ClientHostname = ''; ServerIp = ''; ServerHostname = $Server; ConnectorId = ''; Source = 'SMTP'
+            EventId = 'RECEIVE'; InternalMessageId = 1; MessageId = $Id; Recipients = @($To); RecipientStatus = @(); Sender = 's@x'; ReturnPath = ''; Directionality = ''; MessageSubject = 'x'; TotalBytes = 5; RecipientCount = 1; RelatedRecipientAddress = '' }
+    }
+    function Get-MessageTrackingLog {
+        [CmdletBinding()]
+        param($Server, $Start, $End, $ResultSize, $Sender, $MessageId, $Recipients, $EventId, $MessageSubject)
+        $script:Asked += "$Server $($Start.ToString('HH:mm:ss')) $(if ($End) { $End.ToString('HH:mm:ss') } else { '-' }) $ResultSize"
+        if ($script:Down -contains $Server) { throw "RPC to $Server failed" }
+        $hit = @($script:Log | Where-Object { $_.On -eq $Server -and $_.Timestamp -ge $Start -and (-not $End -or $_.Timestamp -le $End) -and (-not $Sender -or $_.Sender -eq $Sender) })
+        # In no order: a limited answer is any part of the whole one
+        [array]::Reverse($hit)
+        if ("$ResultSize" -eq 'Unlimited') { $hit } else { $hit | Select-Object -First ([int]"$ResultSize") }
+    }
+    $script:Track = {
+        param([double]$Second, [hashtable]$More = @{})
+        $r = Read-TrackingFollow -Server $script:Servers -Begin $script:T0 -Position $script:Pos -Now $script:T0.AddSeconds($Second) @More
+        $script:Pos = $r.Position
+        $script:Last = $r
+        @($r.Rows | ForEach-Object { $_.MessageId }) -join ' '
+    }
 }
 
 Describe 'Follow: logs' {
@@ -270,6 +295,170 @@ Describe 'Follow: logs' {
         & $script:Write 'OTHER.LOG' "two`r`n"
         $null = & $script:Read
         $script:Last.Notes.Count | Should -Be 0
+    }
+}
+
+Describe 'Follow: message tracking' {
+    BeforeEach {
+        $script:Log = @(); $script:Asked = @(); $script:Down = @(); $script:Pos = $null; $script:Servers = @('EX1')
+    }
+
+    It 'brings each event once, in the order of the time' {
+        & $script:Event 'EX1' 10 'm2'; & $script:Event 'EX1' 5 'm1'
+        & $script:Track 20 | Should -Be 'm1 m2'
+        & $script:Event 'EX1' 25 'm3'
+        & $script:Track 30 | Should -Be 'm3'
+        & $script:Track 40 | Should -Be ''
+    }
+
+    It 'does not lose an event that reaches the log late' {
+        & $script:Event 'EX1' 400 'm1'
+        $null = & $script:Track 401
+        & $script:Event 'EX1' 130 'late'
+        & $script:Track 410 | Should -Be 'late'
+        & $script:Track 420 | Should -Be ''
+    }
+
+    It 'finds a late event also after a quiet time, when the clock has moved the position' {
+        $null = & $script:Track 5000
+        & $script:Event 'EX1' 4710 'late'
+        & $script:Track 5010 | Should -Be 'late'
+        $script:Asked[-1] | Should -Be 'EX1 13:13:20 - 5000'
+    }
+
+    It 'takes two equal events of one answer for two, and the same ones of the next answer for the same' {
+        & $script:Event 'EX1' 5 'm1'; & $script:Event 'EX1' 5 'm1'
+        & $script:Track 20 | Should -Be 'm1 m1'
+        & $script:Event 'EX1' 5 'm1'
+        & $script:Track 30 | Should -Be 'm1'
+        & $script:Track 40 | Should -Be ''
+        @($script:Pos.EX1.Seen.Keys).Count | Should -Be 3
+    }
+
+    It 'does not merge events that differ only in <Name>' -ForEach @(@{ Name = 'the recipient'; Id = 'm1'; To = 'b@x' }, @{ Name = 'the case of the Message-ID'; Id = 'M1'; To = 'a@x' }) {
+        & $script:Event 'EX1' 5 'm1'
+        $null = & $script:Track 20
+        & $script:Event 'EX1' 5 $Id $To
+        & $script:Track 30 | Should -BeExactly $Id
+    }
+
+    It 'keeps the filters and asks for nothing before the beginning' {
+        $null = & $script:Event 'EX1' -10 'before'; & $script:Event 'EX1' 5 'm1'
+        & $script:Track 20 @{ Search = @{ Sender = 'other@x' } } | Should -Be ''
+        $script:Pos = $null
+        & $script:Track 20 @{ Search = @{ Sender = 's@x' } } | Should -Be 'm1'
+    }
+
+    It 'skips nothing when a server has more events than one answer takes, in whatever order they come' {
+        foreach ($i in 1..200) { & $script:Event 'EX1' ($i / 2) "m$i" }
+        $all = @(); $reads = 0
+        do { $all += (& $script:Track 120 @{ Limit = 30; MaxQueries = 3 }) -split ' ' | Where-Object { $_ }; $reads++; if ($script:Last.More) { $script:Last.Problems[0].Kind | Should -Be 'Limit' } } while ($script:Last.More -and $reads -lt 50)
+        $reads | Should -BeGreaterThan 1
+        $reads | Should -BeLessThan 50
+        $all -join ' ' | Should -Be (@(1..200 | ForEach-Object { "m$_" }) -join ' ')
+        $script:Last.Problems.Count | Should -Be 0
+    }
+
+    It 'moves on with every read when the overlap alone does not fit into the limit, and says up to when it has read' {
+        $null = & $script:Track 1
+        $all = @(); $next = 1; $at = 0; $before = $script:Pos.EX1.Through
+        # Two events a second: the overlap holds 600 of them, one answer 20
+        foreach ($round in 1..40) {
+            $at = 20 * $round
+            while ($next -le 2 * $at) { & $script:Event 'EX1' ($next / 2) "m$next"; $next++ }
+            $all += (& $script:Track ($at + 1) @{ Limit = 20; MaxQueries = 4 }) -split ' ' | Where-Object { $_ }
+            $script:Pos.EX1.Through | Should -BeGreaterThan $before
+            $before = $script:Pos.EX1.Through
+            if ($script:Last.More) {
+                $script:Last.Lag | Should -Be "read up to $($before.ToString('HH:mm:ss'))"
+                $script:Last.Problems[0].Kind | Should -Be 'Limit'
+                $script:Last.Problems[0].Detail | Should -BeLike "read up to $($before.ToString('HH:mm:ss')),*"
+            } else { $before | Should -BeGreaterThan $script:T0.AddSeconds($at - 2) }
+        }
+        $script:Pos.EX1.Seen.Count | Should -BeLessThan 1300
+        $reads = 0
+        while ($script:Last.More -and $reads -lt 20) { $all += (& $script:Track ($at + 1) @{ Limit = 20; MaxQueries = 4 }) -split ' ' | Where-Object { $_ }; $reads++ }
+        $all -join ' ' | Should -Be (@(1..($next - 1) | ForEach-Object { "m$_" }) -join ' ')
+    }
+
+    It 'moves on even when no question of the usual number is small enough' {
+        foreach ($i in 1..3000) { & $script:Event 'EX1' ($i / 10) "m$i" }
+        $null = & $script:Track 301 @{ Limit = 15; MaxQueries = 1 }
+        $script:Pos.EX1.Through | Should -BeGreaterThan $script:T0
+        $script:Last.Rows.Count | Should -BeGreaterThan 0
+    }
+
+    It 'finds a late event on a server whose overlap does not fit into the limit' {
+        $null = & $script:Track 1
+        $found = @()
+        foreach ($at in 1..40 | ForEach-Object { 20 * $_ }) {
+            foreach ($s in ($at - 19)..$at) { & $script:Event 'EX1' $s "m$s" }
+            if ($at -eq 300) { & $script:Event 'EX1' 60.5 'late' }
+            $found += (& $script:Track ($at + 1) @{ Limit = 30 }) -split ' ' | Where-Object { $_ }
+        }
+        @($found | Where-Object { $_ -eq 'late' }).Count | Should -Be 1
+        $found.Count | Should -Be 801
+        $script:Last.Problems.Count | Should -Be 0
+    }
+
+    It 'after a long gap reads each period once, not twice' {
+        $null = & $script:Track 1
+        foreach ($i in 1..2000) { & $script:Event 'EX1' (400 + 2 * $i) "m$i" }
+        $script:Asked = @(); $all = @(); $reads = 0
+        do { $all += (& $script:Track 5000 @{ Limit = 100 }) -split ' ' | Where-Object { $_ }; $reads++ } while ($script:Last.More -and $reads -lt 50)
+        $all.Count | Should -Be 2000
+        # 2000 events in answers below 100, some of them asked in vain
+        $script:Asked.Count | Should -BeLessThan 80
+    }
+
+    It 'reads a single second whole that has more events than the limit' {
+        foreach ($i in 1..40) { & $script:Event 'EX1' 5.5 "m$i" }
+        $all = @(); $reads = 0
+        do { $all += (& $script:Track 20 @{ Limit = 10 }) -split ' ' | Where-Object { $_ }; $reads++ } while ($script:Last.More -and $reads -lt 20)
+        $all.Count | Should -Be 40
+        $script:Last.More | Should -BeFalse
+    }
+
+    It 'goes on with the other servers when one is silent, asks it less often, and reads it later without a gap' {
+        $script:Servers = 'EX1', 'EX2'
+        & $script:Event 'EX2' 5 'b1'
+        & $script:Track 10 | Should -Be 'b1'
+        $script:Down = @('EX2')
+        & $script:Event 'EX1' 12 'a1'; & $script:Event 'EX2' 12 'b2'
+        & $script:Track 20 | Should -Be 'a1'
+        "$($script:Last.Problems[0].Server) $(& $script:Told $script:Last.Problems)" | Should -Be 'EX2 Incomplete: EX2: RPC to EX2 failed (no data since HH:mm:ss)'
+        $script:Asked = @()
+        $script:Pos.EX2.Failed.Retry = $script:T0.AddSeconds(80)
+        $null = & $script:Track 30
+        $script:Asked -join ';' | Should -Not -BeLike '*EX2*'
+        $script:Last.Problems.Count | Should -Be 1
+        $script:Down = @()
+        & $script:Track 90 | Should -Be 'b2'
+        $script:Last.Problems.Count | Should -Be 0
+    }
+
+    It 'throws when no server could be read' {
+        $script:Down = @('EX1')
+        { & $script:Track 10 } | Should -Throw 'Message tracking query failed: EX1: RPC to EX1 failed'
+    }
+
+    It 'forgets events that no later read can bring again' {
+        & $script:Event 'EX1' 5 'm1'
+        $null = & $script:Track 20
+        & $script:Event 'EX1' 2000 'm2'
+        $null = & $script:Track 2001
+        $script:Pos.EX1.Seen.Count | Should -Be 1
+    }
+
+    It 'fills a table with the columns and the levels of a search' {
+        & $script:Event 'EX1' 5 'm1'
+        $null = & $script:Track 20
+        $table = New-TrackingFollowTable
+        $script:Last.Values[0][1] = 7
+        $row = $table.Rows.Add($script:Last.Values[0])
+        "$($row['MessageId'])|$($row['Timestamp'].Ticks -eq $script:T0.AddSeconds(5).Ticks)|$($row['Recipients'])|$($row['InternalMessageId'].GetType().Name)|$($row['RowIndex'])|$($row['SameMessage'])" | Should -Be 'm1|True|a@x|Int64|7|False'
+        $want = ConvertTo-TrackingTable @($script:Last.Rows)
+        @($want.Columns | ForEach-Object { $_.ColumnName } | Sort-Object) -join ',' | Should -Be (@($table.Columns | ForEach-Object { $_.ColumnName } | Sort-Object) -join ',')
     }
 }
 

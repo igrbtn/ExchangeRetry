@@ -369,3 +369,243 @@ function ConvertTo-LogFollowValue {
     }
     return , $list
 }
+
+# --- Message Tracking --------------------------------------------------------
+
+function New-TrackingFollowTable {
+    # Empty table with the columns of ConvertTo-TrackingTable. Their types are fixed: the
+    # first events may lack a value the later ones have
+    [CmdletBinding()]
+    param()
+    $table = New-Object System.Data.DataTable
+    foreach ($c in Get-TrackingFollowColumn) { [void]$table.Columns.Add($c.Name, $c.Type) }
+    return , $table
+}
+
+function Get-TrackingFollowColumn {
+    $types = @{ RowIndex = [int]; SameMessage = [bool]; Timestamp = [datetime]; InternalMessageId = [long]; TotalBytes = [long]; RecipientCount = [long] }
+    foreach ($name in @('RowKey', 'RowIndex', 'SameMessage', 'RowLevel', 'FullError') + $script:FollowEventField) {
+        [PSCustomObject]@{ Name = $name; Type = $(if ($types[$name]) { $types[$name] } else { [string] }) }
+    }
+}
+
+# Fields of an event of Get-MessageTrackingRead
+$script:FollowEventField = 'Timestamp', 'ClientIp', 'ClientHostname', 'ServerIp', 'ServerHostname', 'ConnectorId', 'Source', 'EventId', 'InternalMessageId', 'MessageId',
+    'Recipients', 'RecipientStatus', 'Sender', 'ReturnPath', 'Directionality', 'Subject', 'TotalBytes', 'RecipientCount', 'RelatedRecipientAddress'
+
+function ConvertTo-TrackingFollowValue {
+    [CmdletBinding()]
+    param([array]$Events = @(), [string[]]$Key = @())
+    $list = New-Object 'System.Collections.Generic.List[object[]]'
+    $table = ConvertTo-TrackingTable $Events
+    if ($null -eq $table) { return , $list }
+    $columns = @(Get-TrackingFollowColumn)
+    $n = 0
+    foreach ($row in $table.Rows) {
+        $values = [object[]]::new($columns.Count)
+        for ($c = 0; $c -lt $columns.Count; $c++) {
+            $v = $row[$columns[$c].Name]
+            if ($v -isnot [DBNull]) { $values[$c] = $v -as $columns[$c].Type }
+        }
+        $values[0] = $Key[$n++]
+        $list.Add($values)
+    }
+    return , $list
+}
+
+function Get-FollowSecond {
+    # The whole second at or before a time
+    param([datetime]$Time)
+    $Time.AddTicks(-($Time.Ticks % [timespan]::TicksPerSecond))
+}
+
+function Read-ServerAddition {
+    <#
+    .SYNOPSIS
+        New events of one server.
+    .DESCRIPTION
+        An answer with as many events as the limit may lack any of them, so it is not used.
+        Usually one question brings the overlap and what is new. When that is too much, the
+        two are read apart in periods that fit: first on from Through, then once more what
+        is older than the overlap by now, on from Late. Either moves on with every read,
+        however many events there are.
+    .PARAMETER Record
+        Through (read whole up to here), Late (up to here also read again for late events),
+        Final (Start and End of a period that was old enough at its first reading), Seen
+        (events since Late, with their time), Behind (the last read did not reach the
+        present), LateBehind (nor the end of the overlap), Span (seconds that fitted into
+        one answer). It is changed: hand over a copy.
+    .PARAMETER Add
+        Called with each new event and its key.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][hashtable]$Search, [Parameter(Mandatory)][hashtable]$Record,
+        [Parameter(Mandatory)][scriptblock]$Add, [int]$Limit = 5000, [int]$MaxQueries = 8, [datetime]$Now = (Get-Date))
+
+    $ask = @{ Server = $Server; Search = $Search; Record = $Record; Add = $Add; Limit = $Limit; Now = $Now }
+    $settled = Get-FollowSecond ($Now - $script:FollowOverlap)
+    # As many as that in the overlap alone: the question would be in vain
+    if (-not $Record.Behind -and -not $Record.LateBehind -and $Record.Seen.Count -lt $Limit) {
+        $read = Read-FollowPeriod @ask -From (Get-FollowSecond $Record.Late)
+        if ($read.Whole) {
+            Set-FollowThrough -Record $Record -Newest $read.Newest -Quiet $settled
+            $late = $Record.Through - $script:FollowOverlap
+            if ($late -gt $Record.Late) { $Record.Late = $late }
+            Remove-FollowSeen -Record $Record
+            return
+        }
+    }
+
+    $Record.Behind = $true
+    $from = Get-FollowSecond $Record.Through
+    $moved = $false
+    for ($i = 0; $i -lt $MaxQueries -or -not $moved; $i++) {
+        # Open at the end: the clock of the server may be ahead
+        $to = if ($Record.Span -gt 0 -and $from.AddSeconds($Record.Span) -lt $Now) { $from.AddSeconds($Record.Span) }
+        $read = Read-FollowPeriod @ask -From $from -To $to
+        if (-not $read.Whole) { continue }
+        $moved = $true
+        if (-not $read.To) {
+            Set-FollowThrough -Record $Record -Newest $read.Newest -Quiet $settled
+            $Record.Behind = $false
+            break
+        }
+        if ($read.To -le $settled) {
+            if ($Record.Final -and $Record.Final.End -eq $from) { $Record.Final = @{ Start = $Record.Final.Start; End = $read.To } }
+            else { $Record.Final = @{ Start = $from; End = $read.To } }
+        }
+        $Record.Through = $from = $read.To
+    }
+
+    $from = Get-FollowSecond $Record.Late
+    $moved = $false
+    for ($i = 0; $i -lt $MaxQueries -or -not $moved; $i++) {
+        if ($Record.Final -and $from -ge $Record.Final.Start -and $from -lt $Record.Final.End) { $from = $Record.Final.End }
+        $end = if ($Record.Through -lt $settled) { Get-FollowSecond $Record.Through } else { $settled }
+        if ($from -ge $end) { break }
+        $to = if ($Record.Span -gt 0 -and $from.AddSeconds($Record.Span) -lt $end) { $from.AddSeconds($Record.Span) } else { $end }
+        $read = Read-FollowPeriod @ask -From $from -To $to
+        if (-not $read.Whole) { continue }
+        $moved = $true
+        $from = $read.To
+    }
+    if ($from -gt $Record.Late) { $Record.Late = $from }
+    $Record.LateBehind = $from -lt $end
+    Remove-FollowSeen -Record $Record
+}
+
+function Read-FollowPeriod {
+    # One question. Whole: the answer was used; otherwise Span is shorter now. To: up to
+    # where, nothing for the present
+    param([string]$Server, [hashtable]$Search, [hashtable]$Record, [scriptblock]$Add, [int]$Limit, [datetime]$From, $To, [datetime]$Now)
+    $period = @{ Start = $From }
+    if ($To) { $period.End = $To }
+    $read = Get-MessageTrackingRead @Search @period -Server $Server -ResultSize $Limit
+    if ($read.LimitedServers.Count -gt 0) {
+        $whole = [int][math]::Ceiling(($(if ($To) { $To } else { $Now }) - $From).TotalSeconds)
+        if ($whole -gt 1) { $Record.Span = [math]::Max(1, [int][math]::Floor($whole / 2)); return @{ Whole = $false } }
+        # More in one second than fits: all of that second
+        $To = $From.AddSeconds(1)
+        $read = Get-MessageTrackingRead @Search -Start $From -End $To -Server $Server -ResultSize Unlimited
+    }
+    # Quieter again: try more at once
+    elseif ($Record.Span -gt 0 -and $read.Events.Count -lt $Limit / 2) { $Record.Span = [math]::Min(86400, 2 * $Record.Span) }
+    $newest = $null
+    # Equal events of one answer are different events, those of two answers the same ones
+    $times = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
+    foreach ($e in $read.Events) {
+        $at = [datetime]$e.Timestamp
+        $key = "$($at.Ticks)|$(@(foreach ($name in $script:FollowEventField) { if ($name -ne 'Timestamp') { "$($e.$name)" } }) -join '|')"
+        $n = 0
+        [void]$times.TryGetValue($key, [ref]$n)
+        $times[$key] = $n + 1
+        if ($n -gt 0) { $key = "$key|$($n + 1)" }
+        if (-not $newest -or $at -gt $newest) { $newest = $at }
+        if ($Record.Seen.ContainsKey($key)) { continue }
+        $Record.Seen[$key] = $at
+        $null = & $Add $e "$Server|$key"
+    }
+    @{ Whole = $true; To = $To; Newest = $newest }
+}
+
+function Set-FollowThrough {
+    # The present was reached. In a quiet hour the clock moves the position, else each read
+    # would go back further
+    param([hashtable]$Record, $Newest, [datetime]$Quiet)
+    foreach ($t in $Newest, $Quiet) { if ($t -and $t -gt $Record.Through) { $Record.Through = $t } }
+}
+
+function Remove-FollowSeen {
+    # Events no later read can bring again
+    param([hashtable]$Record)
+    $keep = $Record.Late.AddSeconds(-2)
+    foreach ($key in @($Record.Seen.Keys)) { if ($Record.Seen[$key] -lt $keep) { [void]$Record.Seen.Remove($key) } }
+}
+
+function Read-TrackingFollow {
+    <#
+    .SYNOPSIS
+        Tracking events that are new since the last read, with a position per server: one
+        that is late or silent does not hold up the others, and is read from its own
+        position when it answers again.
+    .PARAMETER Search
+        Filters of the search, for Get-MessageTrackingRead.
+    .PARAMETER Begin
+        No event before this time.
+    .OUTPUTS
+        As Read-LogFollow. Throws when no server could be read.
+    #>
+    [CmdletBinding()]
+    param(
+        [hashtable]$Search = @{}, [string[]]$Server = @(), [string]$ScopeError, [hashtable]$Position, [Parameter(Mandatory)][datetime]$Begin,
+        [int]$MaxRows = $script:FollowMaxRows, [int]$Limit = 5000, [int]$MaxQueries = 8, [datetime]$Now = (Get-Date)
+    )
+
+    $new = New-Object 'System.Collections.Generic.List[object]'
+    $add = { param($e, $key) $new.Add([PSCustomObject]@{ Time = [datetime]$e.Timestamp; Event = $e; Key = $key }) }
+    $next = @{}
+    $problems = @()
+    $failures = @()
+    $behind = @()
+    foreach ($name in $Server) {
+        $old = if ($Position) { $Position[$name] }
+        $r = if ($old) { $old.Clone() } else { @{ Through = $Begin; Late = $Begin; Final = $null; Behind = $false; LateBehind = $false; Span = 0; ReadAt = $null } }
+        $r.Seen = New-Object 'System.Collections.Generic.Dictionary[string,datetime]' ([StringComparer]::Ordinal)
+        if ($old) { foreach ($key in $old.Seen.Keys) { $r.Seen[$key] = $old.Seen[$key] } }
+        $next[$name] = $r
+        # A silent server costs its timeout, and the others wait for it
+        if (-not $r.Failed -or $Now -ge $r.Failed.Retry) {
+            try {
+                Read-ServerAddition -Server $name -Search $Search -Record $r -Add $add -Limit $Limit -MaxQueries $MaxQueries -Now $Now
+                $r.Remove('Failed')
+                $r.ReadAt = $Now
+            } catch {
+                $since = if ($r.Failed) { $r.Failed.Since } else { $r.ReadAt }
+                $r.Failed = @{ Since = $since; Retry = (Get-Date).AddSeconds(60); Reason = "$_" -replace '^Message tracking query failed: ' }
+            }
+        }
+        if ($r.Failed) {
+            $failures += $r.Failed.Reason
+            $problems += New-Problem -Kind Incomplete -Text $r.Failed.Reason -Server $name -Detail (Format-FollowSince $r.Failed.Since)
+        } elseif ($r.Behind) {
+            $behind += $r.Through
+            $problems += New-Problem -Kind Limit -Server $name -Text "More events than one read takes ($Limit in one answer)" -Detail "read up to $($r.Through.ToString('HH:mm:ss')), the rest comes with the next reads"
+        } elseif ($r.LateBehind) {
+            $problems += New-Problem -Kind Limit -Server $name -Text "Too many events to look for late ones in time" -Detail "new events are complete, late ones are looked for up to $($r.Late.ToString('HH:mm:ss')) so far"
+        }
+    }
+    if ($failures.Count -eq @($Server).Count) { throw "Message tracking query failed: $($failures -join '; ')" }
+    if ($ScopeError) { $problems += New-Problem -Kind Incomplete -Text (Format-ScopeError $ScopeError) }
+
+    # By time within one read; what comes late stands below, with its own time
+    $sorted = @($new | Sort-Object Time)
+    $cut = [math]::Max(0, $sorted.Count - $MaxRows)
+    if ($cut -gt 0) { $sorted = @($sorted[$cut..($sorted.Count - 1)]) }
+    $rows = [System.Collections.Generic.List[PSObject]]::new()
+    foreach ($s in $sorted) { $rows.Add($s.Event) }
+    [PSCustomObject]@{
+        Rows = $rows; Values = ConvertTo-TrackingFollowValue -Events $rows.ToArray() -Key @($sorted | ForEach-Object { $_.Key }); Fields = @(); Cut = $cut
+        More = $behind.Count -gt 0; Lag = $(if ($behind) { "read up to $((@($behind) | Sort-Object)[0].ToString('HH:mm:ss'))" })
+        Position = $next; Begin = @{}; Files = 0; Problems = $problems; Notes = @()
+    }
+}
