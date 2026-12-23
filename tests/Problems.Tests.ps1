@@ -187,14 +187,12 @@ Describe 'Every tab reports the same way' {
                 $code[$f.BaseName] | Should -Match "Button (= )?\`$ui\.$name\b" -Because "$name must be tied to a table"
                 # Right after the title, so before every button of the head
                 if ($name -notin 'MarkPaths', 'MarkDomains') { "$($b.PreviousSibling.PreviousSibling.LocalName) $($b.PreviousSibling.PreviousSibling.Style) $($b.PreviousSibling.Style)" | Should -Match 'BarTitle|TitleText|HeadLevelText' -Because $name }
-                $script:Marked[$name] = $true
+                $script:Marked["$($f.BaseName)/$name"] = $true
             }
         }
         $ties = @($code.Values | ForEach-Object { [regex]::Matches($_, 'Button (= )?\$ui\.Mark\w+') }).Count
         $ties | Should -Be $script:Marked.Count
         foreach ($t in $told | Sort-Object -Unique) {
-            # Its panels come with the next step
-            if ($t -eq 'Dashboard/Dashboard') { continue }
             $tab, $table = $t -split '/'
             $of = @($code.Values | Where-Object { $_ -match "Add-ProblemMark [^\n]*-Tab '$tab'" })
             $of.Count | Should -Be 1 -Because $t
@@ -203,9 +201,8 @@ Describe 'Every tab reports the same way' {
         }
     }
 
-    It 'only the Dashboard has red lines of its own, and every red state carries its problems' {
+    It 'no tab has a red line of its own, and every red state carries its problems' {
         foreach ($f in Get-ChildItem (Join-Path $script:GuiRoot 'xaml') -Filter '*.xaml') {
-            if ($f.Name -in 'Dashboard.xaml', 'Theme.xaml') { continue }
             [System.IO.File]::ReadAllText($f.FullName) | Should -Not -Match 'PanelNote|Binding (Has)?Note[,}].*PanelNote|HasNote' -Because $f.Name
         }
         $read = [PSCustomObject]@{ Errors = @('EX1: a'); LimitedServers = @('EX1 (FAIL)', 'local'); ResultSize = 5 }

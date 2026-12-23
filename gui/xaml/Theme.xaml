@@ -119,7 +119,7 @@
     </Style.Triggers>
   </Style>
 
-  <!-- Panels: a frame, a header, a note under it. Those of the alerts take the level from Tag -->
+  <!-- Panels: a frame and a header. Those of the alerts take the level from Tag -->
   <Style x:Key="Panel" TargetType="Border">
     <Setter Property="BorderBrush" Value="{DynamicResource BrushLine}"/>
     <Setter Property="BorderThickness" Value="1"/>
@@ -147,17 +147,6 @@
     <Setter Property="ResizeDirection" Value="Rows"/>
     <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
     <Setter Property="Background" Value="{DynamicResource BrushLine}"/>
-  </Style>
-  <Style x:Key="PanelNote" TargetType="TextBlock">
-    <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
-    <Setter Property="TextWrapping" Value="Wrap"/>
-    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-    <!-- Two lines, the whole text is in the tooltip. Without a whole LineHeight a longer text is cut after the first -->
-    <Setter Property="LineHeight" Value="19"/>
-    <Setter Property="LineStackingStrategy" Value="BlockLineHeight"/>
-    <Setter Property="MaxHeight" Value="42"/>
-    <Setter Property="Margin" Value="10,2"/>
-    <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
   </Style>
   <Style x:Key="AlertPanel" TargetType="Border" BasedOn="{StaticResource Panel}">
     <Style.Triggers>

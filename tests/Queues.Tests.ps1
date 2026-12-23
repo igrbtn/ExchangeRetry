@@ -168,7 +168,7 @@ Describe 'Handlers of the Queues tab' {
             & $script:Reply1 'RecentErrors' (& $script:NewErrors -Errors @('EX2: silent'))
             & $script:Head 'Queues' | Should -Match '^Queues \(3\)\|As of \S+\|\|Incomplete EX2: silent$'
             & $script:Head 'Errors' | Should -Match '^Recent errors \(2\)\|FAIL: 2 \| DEFER: 0 \| DSN: 0 \| As of \S+\|\|Incomplete EX2: silent$'
-            $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, INCOMPLETE, not read: EX2: silent'
+            $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, 1 problem'
         }
 
         It '<Way> reads <Slots> again' -TestCases @(

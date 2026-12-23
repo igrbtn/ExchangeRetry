@@ -116,6 +116,8 @@ Describe 'Dashboard panels' {
         $script:AppDataPath = Join-Path $TestDrive 'panels'
         $script:Events = @(Import-Csv (Join-Path $PSScriptRoot 'fixtures/t29-s1-tracking.csv'))
         $script:Retry = '[{LRT=12/21/2026 9:12:17 AM};{LED=451 4.4.397 Error communicating with target host.};{FQDN=t29.test};{IP=10.0.0.9}]'
+        # What a panel reports to the Problems window
+        $script:Told = { param($View, $Panel) @($View.States[$Panel].Problems | Where-Object { $_ } | ForEach-Object { "$($_.Kind)|$($_.Part)|$($_.Text)" }) }
         $script:Column = { param($View, $Column) ($View.Delivery.Rows | ForEach-Object { "$($_.$Column)" }) -join ' ' }
     }
     AfterAll { $script:AppDataPath = $script:KeepAppData }
@@ -152,8 +154,9 @@ Describe 'Dashboard panels' {
         ($v.Delivery.Rows | ForEach-Object Name) -join '|' | Should -Be 'Messages|Delivered|Partial|Failed|Pending|Deferred messages|NDR sent|Recipients|Delivered|Failed|Pending|Delivery rate, recipients'
         $v.AsOf | Should -Be "As of $($d.Generated.ToString('yyyy-MM-dd HH:mm:ss'))"
         $v.Scope | Should -Be 'Scope: EX01'
-        ($v.Connectors.Rows | ForEach-Object { "$($_.Name) $($_.Text) $($_.Level)" }) | Should -Be @('Send connectors 1: 0 enabled, 1 disabled ', 'Receive connectors 5: 4 enabled, 1 disabled ')
-        "$($v.HasData) $($v.HasAlerts) $($v.Note)|$($v.Status)|$($v.Delivery.Notes.Count) $($v.Queues.HasNote)" | Should -Be 'True True |Dashboard refreshed|0 False'
+        ($v.Connectors.Rows | ForEach-Object { "$($_.Name) $($_.Text)" }) | Should -Be @('Send connectors 1: 0 enabled, 1 disabled', 'Receive connectors 5: 4 enabled, 1 disabled')
+        "$($v.HasData) $($v.HasAlerts) $($v.Note)|$($v.Status)|$($v.Queues.Empty)" | Should -Be "True True |Dashboard updated at $($d.Generated.ToString('HH:mm:ss'))|"
+        foreach ($panel in 'Alerts', 'Delivery', 'Queues', 'Connectors') { & $script:Told $v $panel | Should -BeNullOrEmpty -Because $panel; $v.States[$panel].At | Should -Be $d.Generated }
     }
 
     It 'queues: total, by status, the retry queues with a short error and the whole one' {
@@ -221,63 +224,99 @@ Describe 'Dashboard panels' {
         } finally { Remove-Item (Join-Path $script:AppDataPath 'settings.json') }
     }
 
-    It 'one silent server of two is named in both panels and in the alerts' {
+    It 'one silent server of two is a problem of both panels and of the alerts, and no text on the page' {
         $script:Down = @('EX02')
         $d = Get-DashboardData -Server 'EX01', 'EX02'
         $v = Get-DashboardView -Data $d
-        $v.Queues.Note | Should -Be 'INCOMPLETE, servers not read: EX02: EX02 is silent'
-        $v.Delivery.Notes.Text | Should -Be @('Last 1 hour: INCOMPLETE, not read: EX02: EX02 is silent', 'Last 24 hours: INCOMPLETE, not read: EX02: EX02 is silent')
-        "$($v.Queues.HasNote) $($v.Queues.HasStatuses) $($v.Scope)" | Should -Be 'True True Scope: EX01, EX02'
-        @($v.Alerts.Rows.Message -match 'EX02 is silent').Count | Should -Be 2
-        $v.Status | Should -Be 'Dashboard INCOMPLETE, not read: queues, last 1 hour, last 24 hours: EX02: EX02 is silent'
+        & $script:Told $v 'Queues' | Should -Be 'Incomplete||EX02: EX02 is silent'
+        & $script:Told $v 'Delivery' | Should -Be 'Incomplete|last 1 hour|EX02: EX02 is silent', 'Incomplete|last 24 hours|EX02: EX02 is silent'
+        & $script:Told $v 'Connectors' | Should -BeNullOrEmpty
+        @(& $script:Told $v 'Alerts' | Sort-Object -Unique) | Should -Be 'Incomplete||EX02: EX02 is silent'
+        "$($v.Queues.HasStatuses) $($v.Scope) $($v.Queues.Empty)" | Should -Be 'True Scope: EX01, EX02 '
+        $v.Status | Should -Be "Dashboard updated at $($d.Generated.ToString('HH:mm:ss'))"
         $v.Delivery.Rows[0].Day | Should -Be "$($d.DeliveryStats.Messages)"
+        # A real alert keeps its label; the icon beside it comes from the problems above
+        "$($v.Alerts.Label) $($v.Alerts.Level)" | Should -Be 'ALERTS: CRITICAL Error'
+        $v.Alerts.Rows.Count | Should -BeGreaterThan 1
+        ($v | Select-Object * -ExcludeProperty States | ConvertTo-Json -Depth 3 -WarningAction SilentlyContinue) | Should -Not -Match 'silent|INCOMPLETE'
     }
 
-    It 'nobody answered: no numbers, the reason in every panel, a critical alert' {
+    It 'nobody answered: no numbers and no zero, the reasons in the problems of every panel, no alert' {
         $script:Down = @('EX01')
         function script:Get-SendConnector { param($ErrorAction) throw 'access denied' }
-        $v = Get-DashboardView -Data (Get-DashboardData -Server 'EX01')
-        $v.Queues.Note | Should -Be 'Not read: Failed to get queues: EX01: EX01 is silent'
-        "$($v.Queues.Summary)|$($v.Queues.HasStatuses) $($v.Queues.HasRetry)" | Should -Be '|False False'
-        $v.Delivery.Notes[1].Text | Should -Be 'Last 24 hours: not read: EX01: EX01 is silent'
+        $d = Get-DashboardData -Server 'EX01'
+        $v = Get-DashboardView -Data $d
+        $time = $d.Generated.ToString('HH:mm:ss')
+        & $script:Told $v 'Queues' | Should -Be 'Failed||Failed to get queues: EX01: EX01 is silent'
+        (& $script:Told $v 'Delivery')[1] | Should -Be 'Failed|last 24 hours|EX01: EX01 is silent'
+        & $script:Told $v 'Connectors' | Should -Be 'Failed|send|access denied'
+        "$($v.Queues.Summary)|$($v.Queues.HasStatuses) $($v.Queues.HasRetry)|$($v.Queues.Empty)" | Should -Be "|False False|Not read at $time, see Problems"
         & $script:Column $v 'Day' | Should -Be '- - - - - - - - - - - -'
-        "$($v.Connectors.Rows[0].Text) $($v.Connectors.Rows[0].Level)" | Should -Be 'not read: access denied Error'
-        $v.Alerts.Level | Should -Be 'Error'
+        @($v.Delivery.Rows | ForEach-Object { $_.HourTip; $_.DayTip } | Sort-Object -Unique) | Should -Be 'Not read, see Problems'
+        $v.Connectors.Rows[0].Text | Should -Be 'not read'
+        "$($v.Alerts.Label) $($v.Alerts.Level) $($v.Alerts.Rows.Count)" | Should -Be 'ALERTS: UNAVAILABLE Error 0'
+        (& $script:Told $v 'Alerts')[0] | Should -Match '^Failed\|'
         # The receive connectors were read
-        $v.Status | Should -BeLike 'Dashboard INCOMPLETE, not read: queues, last 1 hour, last 24 hours, send connectors: Failed to get queues*'
+        $v.Status | Should -Be "Dashboard updated at $time"
         function script:Get-ReceiveConnector { throw 'gone' }
-        (Get-DashboardView -Data (Get-DashboardData -Server 'EX01')).Status | Should -Be 'Dashboard not read: Failed to get queues: EX01: EX01 is silent'
+        (Get-DashboardView -Data (Get-DashboardData -Server 'EX01')).Status | Should -Match '^Dashboard not read at \d\d:\d\d:\d\d$'
     }
 
-    It 'a period that alone was not read is named' {
+    It 'no queue on the servers that answered is not a server without queues' {
+        $script:Queues = @()
+        $d = Get-DashboardData -Server 'EX01'
+        (Get-DashboardView -Data $d).Queues.Empty | Should -BeNullOrEmpty
+        $d.QueueIncomplete = 'EX02: x'
+        $q = (Get-DashboardView -Data $d).Queues
+        "$($q.HasStatuses) $($q.Empty)" | Should -Be "False Nothing found at $($d.Generated.ToString('HH:mm:ss')), but not everything was read, see Problems"
+    }
+
+    It 'a period that alone was not read is named in the problems' {
         $d = Get-DashboardData -Server 'EX01'
         $d.DeliveryStats1h = @{ Error = 'timeout' }
         $v = Get-DashboardView -Data $d
-        @($v.Delivery.Notes.Text) | Should -Be @('Last 1 hour: not read: timeout')
-        "$($v.Delivery.Rows[0].Hour) $($v.Delivery.Rows[0].Day)" | Should -Be "- $($d.DeliveryStats.Messages)"
+        & $script:Told $v 'Delivery' | Should -Be 'Failed|last 1 hour|timeout'
+        "$($v.Delivery.Rows[0].Hour) $($v.Delivery.Rows[0].HourTip)|$($v.Delivery.Rows[0].Day) $($v.Delivery.Rows[0].DayTip)" | Should -Be "- Not read, see Problems|$($d.DeliveryStats.Messages) "
     }
 
-    It 'no green All clear above red: <What>' -TestCases @(
-        @{ What = 'the last hour is below the threshold'; Break = { param($d) $d.DeliveryStats1h.DeliveryRate = 10.0 }; Text = 'Delivery rate of the last hour (10% of recipients) is below threshold (95%)' }
-        @{ What = 'the last hour was not read'; Break = { param($d) $d.DeliveryStats1h = @{ Error = 'timeout' } }; Text = 'Delivery of the last hour was not read: timeout' }
-        @{ What = 'send connectors were not read'; Break = { param($d) $d.SendConnectors.Error = 'denied' }; Text = 'Send connectors were not read: denied' }
-        @{ What = 'receive connectors were not read'; Break = { param($d) $d.ReceiveConnectors.Error = 'denied' }; Text = 'Receive connectors were not read: denied' }
+    It 'no green All clear above red: the last hour is below the threshold' {
+        $text = 'Delivery rate of the last hour (10% of recipients) is below threshold (95%)'
+        $script:Queues = @($script:Queues[2])
+        $d = Get-DashboardData -Server 'EX01'
+        $d.DeliveryStats.RecipientsFailed = 0
+        $d.DeliveryStats1h.DeliveryRate = 99.0
+        (Get-DashboardView -Data $d).Alerts.Label | Should -Be 'ALERTS: All clear'
+        $d.DeliveryStats1h.DeliveryRate = 10.0
+        $v = Get-DashboardView -Data $d
+        "$($v.Alerts.Label)|$($v.Alerts.Level)|$($v.Alerts.Summary)|$($v.Alerts.Rows[0].Name) $($v.Alerts.Rows[0].Message)" | Should -Be "ALERTS: none, but check|Warning|Check: 1|Check $text"
+        $v.Delivery.Rows[-1].HourLevel | Should -Be 'Error'
+        # With an alert its label stays, and the check is still listed
+        $d.DeliveryStats.RecipientsFailed = 1000
+        $a = (Get-DashboardView -Data $d).Alerts
+        "$($a.Label)|$($a.Summary)|$($a.Rows[-1].Message)" | Should -Be "ALERTS: CRITICAL|Critical: 1, Check: 1|$text"
+    }
+
+    It 'no green All clear when <What>, and an alert found all the same keeps its label' -TestCases @(
+        @{ What = 'the queues were read in part'; Break = { param($d) $d.QueueIncomplete = 'EX2: x' }; Text = 'EX2: x' }
+        @{ What = 'the queues were not read'; Break = { param($d) $d.QueueError = 'x'; $d.QueueData = @() }; Text = 'x' }
+        @{ What = 'the last hour was read in part'; Break = { param($d) $d.DeliveryStats1h.Incomplete = 'EX2: x' }; Text = 'EX2: x' }
+        @{ What = 'the last hour was not read'; Break = { param($d) $d.DeliveryStats1h = @{ Error = 'timeout' } }; Text = 'timeout' }
+        @{ What = 'the last day was read in part'; Break = { param($d) $d.DeliveryStats.Incomplete = 'EX2: x' }; Text = 'EX2: x' }
+        @{ What = 'the send connectors were not read'; Break = { param($d) $d.SendConnectors.Error = 'denied' }; Text = 'denied' }
+        @{ What = 'the receive connectors were not read'; Break = { param($d) $d.ReceiveConnectors.Error = 'denied' }; Text = 'denied' }
     ) {
         $script:Queues = @($script:Queues[2])
         $d = Get-DashboardData -Server 'EX01'
         $d.DeliveryStats.RecipientsFailed = 0
         $d.DeliveryStats1h.DeliveryRate = 99.0
-        $v = Get-DashboardView -Data $d
-        "$($v.Alerts.Label) $($v.Alerts.Rows.Count) $($v.Delivery.Rows[-1].HourLevel)" | Should -Be 'ALERTS: All clear 0 '
         & $Break $d
         $v = Get-DashboardView -Data $d
-        "$($v.Alerts.Label)|$($v.Alerts.Level)|$($v.Alerts.Summary)" | Should -Be 'ALERTS: none, but check|Warning|Check: 1'
-        "$($v.Alerts.Rows[0].Name) $($v.Alerts.Rows[0].Level) $($v.Alerts.Rows[0].Message)" | Should -Be "Check Warning $Text"
-        $v.Delivery.Rows[-1].HourLevel | Should -Be $(if ($What -match 'below') { 'Error' } else { '' })
-        # With an alert its label stays, and the check is still listed
+        "$($v.Alerts.Label)|$($v.Alerts.Level)|$($v.Alerts.Rows.Count)" | Should -Be 'ALERTS: none in what was read|Warning|0'
+        & $script:Told $v 'Alerts' | Should -Be "Incomplete||$Text"
         $d.DeliveryStats.RecipientsFailed = 1000
-        $a = (Get-DashboardView -Data $d).Alerts
-        "$($a.Label)|$($a.Summary)|$($a.Rows[-1].Message)" | Should -Be "ALERTS: CRITICAL|Critical: 1, Check: 1|$Text"
+        $v = Get-DashboardView -Data $d
+        "$($v.Alerts.Label)|$($v.Alerts.Summary)" | Should -Be 'ALERTS: CRITICAL|Critical: 1'
+        & $script:Told $v 'Alerts' | Should -Be "Incomplete||$Text"
     }
 
     It 'the time shown is that of the read, not of the drawing' {
@@ -300,17 +339,20 @@ Describe 'Dashboard panels' {
     It 'alerts that cannot be evaluated are unavailable, the figures stay' {
         Mock Test-TransportAlerts { throw 'Alerts not evaluated: bad settings' }
         $v = Get-DashboardView -Data (Get-DashboardData -Server 'EX01')
-        "$($v.Alerts.Label) $($v.Alerts.Level)|$($v.Alerts.Rows[0].Message)" | Should -Be 'ALERTS: UNAVAILABLE Error|No alert was evaluated: Alerts not evaluated: bad settings'
-        "$($v.HasData) $($v.Status)" | Should -Be 'True Dashboard refreshed, Alerts not evaluated: bad settings'
+        "$($v.Alerts.Label) $($v.Alerts.Level)|$($v.Alerts.Rows.Count) $($v.HasData)" | Should -Be 'ALERTS: UNAVAILABLE Error|0 True'
+        "$($v.States.Alerts.Problems[0].Server) $(& $script:Told $v 'Alerts')" | Should -Be 'This computer Failed||Alerts not evaluated: bad settings'
+        & $script:Told $v 'Queues' | Should -BeNullOrEmpty
     }
 
     It 'without data: a text only, or a failure with unavailable alerts' {
         { Get-DashboardView -Data $null } | Should -Throw 'the refresh returned no data'
         $v = Get-DashboardEmptyView -Text 'Not connected'
         "$($v.Note) $($v.HasAlerts) $($v.HasData) $($v.AsOf)$($v.Scope)$($v.Status)" | Should -Be 'Not connected False False '
-        $v = Get-DashboardEmptyView -Text 'No data' -Reason 'no answer' -At $script:At
-        "$($v.HasAlerts) $($v.HasData) $($v.Alerts.Label) $($v.Alerts.Level) $($v.Status)" | Should -Be 'True False ALERTS: UNAVAILABLE Error Dashboard error: no answer'
-        "$($v.Alerts.Rows[0].Time) $($v.Alerts.Rows[0].Message)" | Should -Be '10:20:30 No alert was evaluated: no answer'
+        & $script:Told $v 'Alerts' | Should -BeNullOrEmpty
+        $v = Get-DashboardEmptyView -Reason 'no answer' -At $script:At
+        "$($v.HasAlerts) $($v.HasData) $($v.Alerts.Label) $($v.Alerts.Level) $($v.Status)" | Should -Be 'True False ALERTS: UNAVAILABLE Error Dashboard not read at 10:20:30'
+        $v.Note | Should -Be 'No data: not read at 10:20:30, see Problems'
+        foreach ($panel in 'Alerts', 'Delivery', 'Queues', 'Connectors') { & $script:Told $v $panel | Should -Be 'Failed||no answer' }
         # One shape for the bindings
         ($v.PSObject.Properties.Name | Sort-Object) | Should -Be @((Get-DashboardView -Data (Get-DashboardData -Server 'EX01')).PSObject.Properties.Name | Sort-Object)
     }
@@ -326,14 +368,14 @@ Describe 'Queue views' {
         $v = Get-QueueStateView -Errors @('EX02: no answer', 'EX03: no answer') -Count 3 -At $script:At
         $v.Text | Should -Be 'INCOMPLETE at 10:20:30, servers not read: EX02: no answer; EX03: no answer'
         $v.Level | Should -Be 'Error'
-        $v.Status | Should -Be 'Queues: 3 loaded, INCOMPLETE, servers not read: EX02: no answer; EX03: no answer'
+        $v.Status | Should -Be 'Queues: 3 loaded'
     }
 
     It 'a failed read names the last good one' {
         (Get-QueuesUnavailableView -Reason 'no answer' -At $script:At).Text | Should -Be 'QUEUES UNAVAILABLE at 10:20:30 (no good read yet): no answer'
         $v = Get-QueuesUnavailableView -Reason 'no answer' -LastRead $script:At.AddMinutes(-1) -At $script:At
         $v.Text | Should -Be 'QUEUES UNAVAILABLE at 10:20:30 (last good read 10:19:30): no answer'
-        $v.Status | Should -Be 'Queue error: no answer'
+        $v.Status | Should -Be 'Queues not read at 10:20:30'
     }
 
     It 'queue action: <Outcome>' -TestCases @(

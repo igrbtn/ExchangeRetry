@@ -55,8 +55,9 @@
       <DockPanel>
         <Border DockPanel.Dock="Top" Tag="{Binding Alerts.Level}" Style="{DynamicResource AlertHead}">
           <DockPanel>
-            <TextBlock Text="{Binding Alerts.Label}" Tag="{Binding Alerts.Level}" Style="{DynamicResource HeadLevelText}"/>
-            <TextBlock Text="{Binding Alerts.Summary}" Style="{DynamicResource MutedText}"/>
+            <TextBlock Text="{Binding Alerts.Label}" Tag="{Binding Alerts.Level}" Style="{DynamicResource HeadLevelText}" Margin="0,0,2,0"/>
+            <Button x:Name="MarkAlerts" Style="{DynamicResource ProblemMark}"/>
+            <TextBlock Text="{Binding Alerts.Summary}" Style="{DynamicResource MutedText}" Margin="0,0,8,0"/>
           </DockPanel>
         </Border>
         <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Alerts">
@@ -91,18 +92,14 @@
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="110"/>
                   </Grid.ColumnDefinitions>
-                  <TextBlock Text="Delivery" Style="{DynamicResource TitleText}"/>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Delivery" Style="{DynamicResource BarTitle}"/>
+                    <Button x:Name="MarkDelivery" Style="{DynamicResource ProblemMark}"/>
+                  </StackPanel>
                   <TextBlock Grid.Column="1" Text="Last 1 hour" TextAlignment="Right"/>
                   <TextBlock Grid.Column="2" Text="Last 24 hours" TextAlignment="Right"/>
                 </Grid>
               </Border>
-              <ItemsControl ItemsSource="{Binding Delivery.Notes}" Focusable="False">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding Text}" Style="{DynamicResource PanelNote}" TextWrapping="NoWrap"/>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
               <ItemsControl ItemsSource="{Binding Delivery.Rows}" Focusable="False">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
@@ -125,13 +122,18 @@
           <DockPanel Grid.Column="1">
             <Border DockPanel.Dock="Bottom" Style="{DynamicResource Panel}" Margin="0,8,0,0">
               <StackPanel>
-                <Border Style="{DynamicResource PanelHead}"><TextBlock Text="Connectors" Style="{DynamicResource TitleText}"/></Border>
+                <Border Style="{DynamicResource PanelHead}">
+                  <DockPanel LastChildFill="False">
+                    <TextBlock Text="Connectors" Style="{DynamicResource BarTitle}"/>
+                    <Button x:Name="MarkConnectors" Style="{DynamicResource ProblemMark}"/>
+                  </DockPanel>
+                </Border>
                 <ItemsControl ItemsSource="{Binding Connectors.Rows}" Focusable="False">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
                       <DockPanel Margin="10,2">
                         <TextBlock Text="{Binding Name}" Width="170"/>
-                        <TextBlock Text="{Binding Text}" Tag="{Binding Level}" Style="{DynamicResource LevelText}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Text}"/>
                       </DockPanel>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
@@ -143,12 +145,12 @@
               <StackPanel>
                 <Border Style="{DynamicResource PanelHead}">
                   <DockPanel>
-                    <TextBlock Text="Queues" Style="{DynamicResource TitleText}"/>
-                    <TextBlock Text="{Binding Queues.Summary}" Style="{DynamicResource MutedText}"/>
+                    <TextBlock Text="Queues" Style="{DynamicResource BarTitle}"/>
+                    <Button x:Name="MarkQueues" Style="{DynamicResource ProblemMark}"/>
+                    <TextBlock Text="{Binding Queues.Summary}" Style="{DynamicResource MutedText}" Margin="0,0,8,0"/>
                   </DockPanel>
                 </Border>
-                <TextBlock Text="{Binding Queues.Note}" Style="{DynamicResource PanelNote}"
-                           Visibility="{Binding Queues.HasNote, Converter={StaticResource BoolToVisibility}}"/>
+                <TextBlock Text="{Binding Queues.Empty}" Style="{DynamicResource EmptyNote}"/>
                 <StackPanel Visibility="{Binding Queues.HasStatuses, Converter={StaticResource BoolToVisibility}}">
                   <Grid Margin="10,3">
                     <Grid.ColumnDefinitions>

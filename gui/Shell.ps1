@@ -135,6 +135,16 @@ function Set-ShellStatus {
 
 # --- Problems ----------------------------------------------------------------
 
+function Set-ShellReadStatus {
+    # After a read: how it went and how many problems are stored now. The reasons would not
+    # fit into the line, and other tabs are read behind the open one
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$Tab, [string]$Table)
+    $of = @{ Tab = $Tab }
+    if ($Table) { $of.Table = $Table }
+    Set-ShellStatus "$Text$(Format-ProblemCount -Count @(Get-AppProblem @of).Count)"
+}
+
 function Set-ShellProblem {
     <#
     .SYNOPSIS
