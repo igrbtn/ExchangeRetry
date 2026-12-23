@@ -109,15 +109,15 @@ Describe 'Order of events' {
         $script:Events | Should -Be @('callback x')
     }
 
-    It 'the session a job opened is removed before its runspace goes, also after <Case>' -TestCases @(
+    It 'the session a job opened is removed before its runspace goes, a disconnected one is left, also after <Case>' -TestCases @(
         @{ Case = 'an answer'; End = { 1 }; Want = 'callback 1' }, @{ Case = 'a failure'; End = { throw 'boom' }; Want = 'error boom' }
     ) {
         $seen = [System.Collections.ArrayList]::Synchronized([System.Collections.ArrayList]::new())
         $null = Start-AsyncJob -Name 'A' -Parameters @{ Seen = $seen; End = "$End" } -ScriptBlock {
             param($Seen, $End)
             $global:Seen = $Seen
-            function global:Get-PSSession { 'session 1' }
-            function global:Remove-PSSession { process { [void]$global:Seen.Add("removed $_") } }
+            function global:Get-PSSession { [PSCustomObject]@{ Name = 'session 1'; State = 'Opened' }; [PSCustomObject]@{ Name = 'session 2'; State = 'Disconnected' } }
+            function global:Remove-PSSession { process { [void]$global:Seen.Add("removed $($_.Name)") } }
             & ([scriptblock]::Create($End))
         } -OnComplete { param($r) $script:Events.Add("callback $r") } -OnError { param($e) $script:Events.Add("error $e") }
         Wait-AllJobs

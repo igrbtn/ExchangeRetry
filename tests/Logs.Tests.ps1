@@ -977,7 +977,7 @@ Describe 'Handlers of the Logs tab' {
                 & $script:Act
                 Mock Complete-QueueAction { throw 'broken view' }
                 if ($Where -eq 'at the end') { $null = & $script:RunJob 'Enable SendProtocol' } else { $null = & $script:Tell (& $script:JobOf 'Enable SendProtocol') $null 'lost' }
-                $script:Tab.LblAction.Text | Should -Match 'outcome unknown, broken view'
+                $script:Tab.LblAction.Text | Should -Match 'outcome unknown, the operator log may lack this change: broken view'
                 $script:Tab.LblAction.Tag | Should -Be 'Error'
                 $null = & $script:RunJob 'CheckLogging'
             }

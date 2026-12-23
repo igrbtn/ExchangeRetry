@@ -665,7 +665,7 @@ function Get-LoggingOutcome {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$State, [array]$Result = @(), [switch]$Failed, [string]$Reason)
     try { Complete-QueueAction @PSBoundParameters }
-    catch { [PSCustomObject]@{ Status = "$($State.Action): outcome unknown, $_"; Level = 'Error' } }
+    catch { [PSCustomObject]@{ Status = "$($State.Action): outcome unknown, the operator log may lack this change: $_"; Level = 'Error' } }
 }
 
 function Complete-LoggingChange {
