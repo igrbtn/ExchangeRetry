@@ -25,6 +25,7 @@ function Add-Follow {
         Added    after rows were added or cut off
         Show     param($f, $state): head and problems
         Failed   param($f, $reason): the first read failed, Follow is off again
+        Server   whose data it is, when that is not the connected server (optional)
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Grid, [Parameter(Mandatory)]$Toggle, [Parameter(Mandatory)]$Button, [Parameter(Mandatory)][hashtable]$Actions)
@@ -251,7 +252,7 @@ function Show-Follow {
     param([Parameter(Mandatory)][hashtable]$Follow)
     $f = $Follow
     $reason = if ($f.Reason) { $f.Reason } elseif ($f.Slow) { "the read that began at $($f.ReadAt.ToString('HH:mm:ss')) has no answer yet" }
-    $state = Get-FollowState -Problem $f.Problems -Note $f.Notes -Reason $reason -Since $f.AsOf
+    $state = Get-FollowState -Problem $f.Problems -Note $f.Notes -Reason $reason -Since $f.AsOf -Server $(if ($f.Actions.Server) { & $f.Actions.Server $f })
     $null = & $f.Actions.Show $f $state
     Show-FollowControl -Follow $f
 }
@@ -277,14 +278,16 @@ function Test-FollowHeld {
 function Set-FollowScroll {
     <#
     .SYNOPSIS
-        The table has moved. Without new rows and with the same height it was the operator:
-        remember whether the end is shown. Otherwise go on to the end if it was.
+        The table has moved. Without new rows it was the operator: remember whether the end
+        is shown. The height does not tell: rows count as parts there, so it changes a
+        little with every scrolling. Otherwise go on to the end if it was shown.
     #>
     [CmdletBinding()]
     param([hashtable]$Follow, [double]$Moved, [double]$Grown, [double]$Resized, [double]$Offset, [double]$End)
     if (-not $Follow -or -not $Follow.On) { return }
-    if ($Grown -eq 0 -and $Resized -eq 0) { if ($Moved -ne 0) { $Follow.AtEnd = $Offset -ge $End - 0.5 } }
-    elseif (-not (Test-FollowHeld -Follow $Follow)) { Move-FollowEnd -Follow $Follow }
+    $byHand = $Moved -ne 0 -and ($Grown -eq 0 -or ($Grown -gt 0 -and $Moved -lt 0))
+    if ($byHand) { $Follow.AtEnd = $Offset -ge $End - 0.5 }
+    elseif (($Grown -ne 0 -or $Resized -ne 0) -and -not (Test-FollowHeld -Follow $Follow)) { Move-FollowEnd -Follow $Follow }
 }
 
 function Move-FollowEnd {
@@ -303,7 +306,10 @@ function Add-FollowRow {
     if ($Read.Rows.Count -eq 0) { return }
     $held = Test-FollowHeld -Follow $f
     $scroll = if ($held) { Get-GridScroll -Grid $g }
-    $top = if ($scroll -and $g.Items.Count -gt 0) { $g.Items[[int][math]::Min($scroll.VerticalOffset, $g.Items.Count - 1)] }
+    # The first row may be shown in part only
+    $first = if ($scroll) { [int][math]::Floor($scroll.VerticalOffset) }
+    $part = if ($scroll) { $scroll.VerticalOffset - $first }
+    $top = if ($scroll -and $g.Items.Count -gt 0) { $g.Items[[math]::Min($first, $g.Items.Count - 1)] }
 
     $script:App.FillingGrid = $true
     try {
@@ -329,7 +335,7 @@ function Add-FollowRow {
         $f.New += $Read.Rows.Count + $Read.Cut
         if ($top) {
             $at = $g.Items.IndexOf($top)
-            $scroll.ScrollToVerticalOffset([math]::Max(0, $at))
+            $scroll.ScrollToVerticalOffset($(if ($at -ge 0) { $at + $part } else { 0 }))
         }
     } else { Move-FollowEnd -Follow $f }
     if ($f.Actions.Added) { $null = & $f.Actions.Added $f }

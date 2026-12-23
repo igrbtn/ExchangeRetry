@@ -519,6 +519,7 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Due
             (& $script:Params).Position.P | Should -Be 2
             & $script:Head | Should -Match '^Results \(3\)\|FOLLOWING since \S+ \| .* EX1, EX2 \| .*Sender: s@x.*\|\|$'
+            [regex]::Matches((& $script:Head), 'as of').Count | Should -Be 1
             "$($script:Tab.ChkFollow.IsChecked)|$($script:Ui.LblFollow.Text)|$($script:Tab.LblPeriod.Text)" | Should -Be 'True|Following: Message Tracking|End follows clock'
         }
 

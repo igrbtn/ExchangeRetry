@@ -241,7 +241,7 @@ Describe 'Follow: logs' {
         $null = & $script:Read
         $keep = $script:Pos
         Rename-Item $script:Dir "$($script:Dir)-away"
-        { & $script:Read } | Should -Throw '*Could not find*'
+        { & $script:Read } | Should -Throw 'Could not find*'
         Rename-Item "$($script:Dir)-away" $script:Dir
         [object]::ReferenceEquals($script:Pos, $keep) | Should -BeTrue
         & $script:Write 'RECV-1.LOG' (& $script:Line 'a' 4)

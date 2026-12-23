@@ -506,6 +506,7 @@ function Add-LogFollow {
     $f = Add-Follow -Name "$Mode logs" -Grid $m.Grid -Toggle $ui.ChkFollow -Button $ui.BtnNew -Actions @{
         Request = { param($f) New-LogFollowRequest -Slot $script:App.Logs.Modes[$f.Mode].Slot -LogPath $f.Asked.Path -Filter $f.Asked.Filter -Position $f.Position -Field $f.Fields }
         Ended   = { param($f) Get-LogFollowEnd -Mode $f.Mode }
+        Server  = { param($f) Get-LogServer -Path $f.Asked.Path }
         Reset   = { param($f) Reset-LogFollow -Mode $f.Mode }
         Prepare = { param($f, $read) Set-LogFollowTable -Mode $f.Mode -Field $read.Fields }
         Added   = {

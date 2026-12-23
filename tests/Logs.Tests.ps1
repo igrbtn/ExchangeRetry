@@ -292,6 +292,13 @@ Describe 'Handlers of the Logs tab' {
             $f.AtEnd | Should -BeTrue
             Set-FollowScroll -Follow $f -Moved -2 -Offset 3 -End 5
             $f.AtEnd | Should -BeFalse
+            $f.AtEnd = $true
+            # Rows count as parts in the height, so it changes a little while the operator scrolls
+            Set-FollowScroll -Follow $f -Moved -600 -Resized 0.4 -Offset 400 -End 1000
+            $f.AtEnd | Should -BeFalse
+            $f.AtEnd = $true
+            Set-FollowScroll -Follow $f -Moved -600 -Grown 5 -Offset 400 -End 1005
+            $f.AtEnd | Should -BeFalse
             $f.New = 4
             Set-FollowScroll -Follow $f -Moved 2 -Offset 5 -End 5
             $f.AtEnd | Should -BeTrue
@@ -306,11 +313,12 @@ Describe 'Handlers of the Logs tab' {
                 & $script:Append 3, 4
                 $null = & $script:Next
                 & $script:Pick 3
-                $script:Scroll.VerticalOffset = 2
+                $script:Scroll.VerticalOffset = 2.6
                 & $script:Append 5, 6
                 $null = & $script:Next
                 & $script:Numbers | Should -Be '3 4 5 6'
-                $script:Scroll.VerticalOffset | Should -Be 0
+                # Also the part of the first row that is above the edge
+                [math]::Round($script:Scroll.VerticalOffset, 3) | Should -Be 0.6
                 & $script:HeadNow | Should -Match '^Protocol log entries \(4\)\|FOLLOWING .*\| 2 older row\(s\) cut off \|'
                 & $script:Handlers['GridProtocol.SelectionChanged']
                 $script:Tab.TxtDetail.Text | Should -Match 'sequence-number: 4'
@@ -384,6 +392,8 @@ Describe 'Handlers of the Logs tab' {
             & $script:Due
             $f = & $script:F
             $f.AsOf = [datetime]'2026-12-23T09:08:07'
+            # The folder is of this computer, whatever server the window is connected to
+            $script:AppState.Server = 'EX1'
             $null = & $script:Tell (& $script:JobOf 'FollowProtocolLogs') $null 'network away'
             & $script:Numbers | Should -Be '1 2'
             & $script:Notes | Should -Be 'Incomplete This computer: network away (no data since 09:08:07)'

@@ -90,7 +90,8 @@ function Get-FollowFile {
     if ([System.IO.File]::Exists($full)) { return New-Object System.IO.FileInfo $full }
     # Asked for its files at once: Exists says only no, this one says why
     $folder = New-Object System.IO.DirectoryInfo $full
-    $all = foreach ($f in $folder.GetFiles('*', [System.IO.SearchOption]::AllDirectories)) { if ($f.Extension -in '.log', '.csv') { $f } }
+    try { $found = $folder.GetFiles('*', [System.IO.SearchOption]::AllDirectories) } catch { throw $_.Exception.GetBaseException() }
+    $all = foreach ($f in $found) { if ($f.Extension -in '.log', '.csv') { $f } }
     # -10 comes after -9
     @($all) | Where-Object { $_ } | Sort-Object CreationTimeUtc, { $_.Name.Length }, Name
 }

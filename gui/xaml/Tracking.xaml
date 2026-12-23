@@ -160,7 +160,7 @@
               <Button x:Name="BtnExport" Content="Export..." Style="{DynamicResource Btn}"/>
               <Button x:Name="BtnCsv" Content="Export CSV" Style="{DynamicResource Btn}" ToolTip="The shown columns only"/>
               <Button x:Name="BtnNew" DockPanel.Dock="Right" Visibility="Collapsed" Style="{DynamicResource BtnPrimary}" ToolTip="Take back the selection and the sorting, and follow the end of the list again"/>
-              <TextBlock x:Name="LblPicked" DockPanel.Dock="Right" Style="{DynamicResource LabelText}" Margin="12,0,0,0"/>
+              <TextBlock x:Name="LblPicked" DockPanel.Dock="Right" Style="{DynamicResource LabelText}" Margin="12,0,8,0"/>
               <TextBlock x:Name="LblBusy" DockPanel.Dock="Right" Text="Searching..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
               <TextBlock Text="{Binding Info}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>

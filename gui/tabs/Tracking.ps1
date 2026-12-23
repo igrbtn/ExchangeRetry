@@ -366,7 +366,8 @@ function Show-TrackingFollow {
     # Leave the field alone while Follow is off: End may have been fixed just now
     if ($f.On -and -not $t.EndFixed) { Reset-TrackingEnd }
     $search = $f.Asked.Search + @{ Start = $f.Asked.Begin; End = $(if ($f.AsOf) { $f.AsOf } else { Get-Date }); Server = $f.Asked.Scope.Server }
-    $t.Info = "$(Get-FollowInfo -Follow $f) | $(Format-TrackingSearch -Search $search -At $search.End)"
+    # The time of the answer stands in the first part already
+    $t.Info = "$(Get-FollowInfo -Follow $f) | $((Format-TrackingSearch -Search $search -At $search.End) -replace ', as of [\d:]+')"
     $t.Missing = $State.Text
     $ui.LblBusy.Visibility = if ($f.On -and -not $f.AsOf -and -not $f.Reason) { 'Visible' } else { 'Collapsed' }
     $ui.HeadResults.DataContext = Get-TablePanelView -Title 'Results' -Total $(if ($f.Table) { $f.Rows.Count }) -State $State -Info $t.Info
