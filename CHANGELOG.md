@@ -3,7 +3,7 @@
 **0.11.2** - Findings of the acceptance of 0.11.1 (T-53).
 - **Summary** report: "Top 20 Senders" counts messages, by the same rule as the statistics table By Sender, and "By Server" counts the events each server logged. Before, the first counted events, and the second took the server from `ServerHostname`, which for SEND names the next hop.
 - A new last column **LoggedBy** says which server logged an event: in Message Tracking (choose it with Columns), its exports, the Cross-Server Trace and the message path, and in the search of the command line. `ServerHostname` stays as Exchange writes it, all earlier columns are unchanged.
-- **Logs**: when the server does not answer, the reason is `no connection to the server` instead of `Log path not found`.
+- **Logs**: when the server does not answer, the reason is `no connection to the server` instead of `Log path not found`, and a refusal of Windows is told as `Log path cannot be read` with the reason.
 - **Problems**: a lost connection is one entry of the connected server, not one for every server that was asked through it.
 - **Header Analyzer**: the protocol of a hop is read also when it stands behind a comment or has more than one word.
 - **CSV**: a text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front, in every CSV of the window and the command line. Numbers, dates, JSON and text reports are unchanged. In exports of SMTP protocol logs this concerns the column `event` too, whose values are `+`, `-`, `<`, `>` and `*`.

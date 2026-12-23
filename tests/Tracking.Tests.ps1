@@ -444,7 +444,7 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Handlers['LstColumns.SelectionChanged']
             & $script:Shown | Should -Be 'Timestamp EventId Sender Recipients Subject RecipientStatus ServerHostname ConnectorId'
             & $script:Click 'BtnColumnsAll'
-            (& $script:Shown).Split(' ').Count | Should -Be 19
+            (& $script:Shown).Split(' ').Count | Should -Be 20
             & $script:Click 'BtnColumnsNone'
             & $script:Shown | Should -Be ''
             & $script:Click 'BtnColumnsDefault'
@@ -726,7 +726,7 @@ Describe 'Handlers of the Message Tracking tab' {
 }
 
 Describe 'Tracking.xaml and ResultWindow.xaml' {
-    It 'the columns of <File> are those of its table, named and bound alike' -TestCases @(@{ File = 'Tracking'; Count = 19 }, @{ File = 'ResultWindow'; Count = 18 }) {
+    It 'the columns of <File> are those of its table, named and bound alike' -TestCases @(@{ File = 'Tracking'; Count = 20 }, @{ File = 'ResultWindow'; Count = 18 }) {
         $xml = [xml](Get-Content (Join-Path $script:GuiRoot "xaml/$File.xaml") -Raw)
         $names = @((& $script:NewRead).Table.Columns | ForEach-Object { $_.ColumnName })
         $columns = @($xml.SelectNodes("//*[local-name()='DataGridTextColumn']"))
@@ -877,7 +877,7 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
         $script:Seen.Marked[2] | Should -Be $script:Seen.Theme
         $script:Seen.Marked[1] | Should -Not -Be $script:Seen.Theme
         $script:Seen.Other | Should -Be '01010'
-        "$($script:Seen.All) $($script:Seen.First) $($script:Seen.Sort)" | Should -Be '19 Collapsed Sender'
+        "$($script:Seen.All) $($script:Seen.First) $($script:Seen.Sort)" | Should -Be '20 Collapsed Sender'
         "$($script:Seen.Follows) $($script:Seen.Fixed)" | Should -Be 'False True'
         $script:Seen.Day | Should -Be '2026-12-22 True'
         $script:Seen.Picked | Should -Be '2026-12-20 10:00 False'

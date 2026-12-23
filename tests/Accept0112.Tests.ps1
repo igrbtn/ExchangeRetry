@@ -110,6 +110,26 @@ Describe 'N3: which server logged an event' {
         [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'gui/xaml/ResultWindow.xaml')) | Should -Match 'Header="LoggedBy" Binding="\{Binding LoggedBy\}"[^\n]*\n\s*<DataGridTextColumn Header="ServerHostname"'
     }
 
+    It 'the table of the tab has a column for every field of an event, the new one last and hidden' {
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'gui/xaml/Tracking.xaml'))
+        $columns = @([regex]::Matches($text, '<DataGridTextColumn Header="([^"]+)" Binding="\{Binding ([^},]+)[^"]*"[^>]*>'))
+        @($script:FollowEventField | Where-Object { $_ -notin $columns.ForEach({ $_.Groups[2].Value }) }) | Should -BeNullOrEmpty
+        $columns[-1].Value | Should -BeLike '*Header="LoggedBy"*Visibility="Collapsed"*'
+    }
+
+    It 'without -Server it is the server of the session behind the command, or this computer' {
+        $script:Logged = @(& $script:CrossMail '<a1>' | ForEach-Object { $_.On = $null; $_ })
+        $keep = $env:COMPUTERNAME
+        try {
+            $env:COMPUTERNAME = 'EX7'
+            $e = @((Get-MessageTrackingRead).Events)
+            "$($e.Count) $(@($e.LoggedBy | Select-Object -Unique) -join ',')" | Should -Be '5 ex7'
+            Get-TransportReportData -ReportType Summary | Should -Match 'By Server:\r?\n  ex7: 5 events\r?\n'
+            Mock Get-Command { [PSCustomObject]@{ Module = New-Module { $script:PSSession = [PSCustomObject]@{ ComputerName = 'EX9.lab.test' } } } } -ParameterFilter { $Name -eq 'Get-MessageTrackingLog' }
+            @((Get-MessageTrackingRead).Events)[0].LoggedBy | Should -Be 'ex9'
+        } finally { $env:COMPUTERNAME = $keep; $script:Logged = @(& $script:CrossMail '<a1>') }
+    }
+
     It 'an event that two names of one server bring is still shown once' {
         $script:Logged = @(& $script:CrossMail '<a1>') + @(& $script:CrossMail '<a1>' | ForEach-Object { if ($_.On -eq 'EX2') { $_.On = 'EX2.lab.test'; $_ } })
         try { @(Trace-CrossServerMessage -MessageId '<a1>' -Servers 'EX1', 'EX2', 'EX2.lab.test').Count | Should -Be 5 } finally { $script:Logged = @(& $script:CrossMail '<a1>') }
@@ -141,10 +161,22 @@ Describe 'N6: the protocol of a hop' {
         @{ From = 'Exim'; With = 'esmtps'; Text = 'from [192.0.2.1] (helo=mx) by mail.z.test with esmtps (TLS1.3) tls TLS_AES_256_GCM_SHA384 (Exim 4.96) (envelope-from <s@x>) id 1abc for r@z.test; Mon, 21 Dec 2026 10:00:15 +0500' }
         @{ From = 'nothing after it'; With = 'SMTP'; Text = 'from a by b with SMTP; Mon, 21 Dec 2026 10:00:15 +0500' }
         @{ From = 'no protocol, only a cipher in a comment'; With = $null; Text = 'from a (using TLSv1.2 with cipher X (128/128 bits)) by b id 1; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'comments in comments'; With = 'ESMTP'; Text = 'from a (x (with one (two)) with three) by b (c) with ESMTP (d (e)) id 1; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'a bracket too many'; With = 'ESMTP'; Text = 'from a (x)) by b with ESMTP id 1; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'a bracket that opens for good, a comment after it'; With = 'ESMTP'; Text = 'from a (x by b (with one) with ESMTP id 1; Mon, 21 Dec 2026 10:00:15 +0500' }
         @{ From = 'a comment that never ends'; With = 'Microsoft SMTP Server'; Text = 'from a by b with Microsoft SMTP Server (version=TLS1_2' }
     ) {
         $folded = $Text -replace ' (with|id|for) ', "`r`n`t`$1 "
         foreach ($raw in $Text, $folded) { (Parse-EmailHeaders -RawHeaders "Received: $raw`r`nSubject: x").Hops[0].With | Should -BeExactly $With }
+    }
+
+    It 'a header with 20000 comments in each other takes no time to speak of' {
+        $text = "Received: from a $('(' * 20000)$(')' * 20000) by b with ESMTP id 1`r`nSubject: x"
+        # The measure is this computer: the same text, one character after the other
+        $own = (Measure-Command { $b = New-Object System.Text.StringBuilder; foreach ($c in $text.ToCharArray()) { if ("$c" -match '[()]') { [void]$b.Append($c) } } }).TotalMilliseconds
+        $took = (Measure-Command { $script:Hop = (Parse-EmailHeaders -RawHeaders $text).Hops[0] }).TotalMilliseconds
+        $script:Hop.With | Should -Be 'ESMTP'
+        $took | Should -BeLessThan (10 * $own)
     }
 
     It 'the window and the command line show it whole' {
@@ -164,6 +196,8 @@ Describe 'N4: logs of a server that does not answer' {
             { Parse-SmtpProtocolLog -LogPath $script:Share }
             { Search-TransportLogs -LogPath $script:Share -Pattern 'x' }
             { Parse-ConnectivityLog -LogPath $script:Share }
+            { Search-TransportLogs -LogPath '//EX2/C$/Logs' -Pattern 'x' }
+            { Search-TransportLogs -LogPath '\\EX2\logs\*.log' -Pattern 'x' }
         )
     }
 
@@ -180,19 +214,48 @@ Describe 'N4: logs of a server that does not answer' {
         @{ What = 'no such folder'; Thrown = { New-Object System.IO.DirectoryNotFoundException 'gone' } }
         @{ What = 'no such file'; Thrown = { New-Object System.IO.FileNotFoundException 'gone' } }
         @{ What = 'no such share'; Thrown = { & $script:NetError 67 } }
-        @{ What = 'a path with a wildcard'; Thrown = { New-Object System.ArgumentException 'illegal' } }
+        @{ What = 'not a path'; Thrown = { New-Object System.ArgumentException 'illegal' } }
     ) {
         $script:Thrown = $Thrown
         Mock Get-PathAttribute { throw (& $script:Thrown) }
         Mock Test-Path { $false }
-        foreach ($r in $script:Readers) { $r | Should -Throw "*: Log path not found: $script:Share" }
+        foreach ($r in $script:Readers[0..2]) { $r | Should -Throw "*: Log path not found: $script:Share" }
     }
 
     It 'a path of this computer is not asked twice' {
         Mock Get-PathAttribute { throw 'not for this one' }
-        foreach ($path in (Join-Path $TestDrive 'nowhere'), '\\?\C:\nowhere') { { Assert-LogPath -LogPath $path } | Should -Throw 'Log path not found:*' }
-        { Assert-LogPath -LogPath $TestDrive } | Should -Not -Throw
+        Set-Content (Join-Path $TestDrive 'a.log') 'x'
+        foreach ($path in "$TestDrive", (Join-Path $TestDrive '*')) { { Assert-LogPath -LogPath $path } | Should -Not -Throw }
         Should -Invoke Get-PathAttribute -Times 0 -Exactly
+        foreach ($path in (Join-Path $TestDrive 'nowhere'), '\\?\C:\nowhere') { { Assert-LogPath -LogPath $path } | Should -Throw 'Log path not found:*' }
+        Should -Invoke Get-PathAttribute -Times 2 -Exactly
+    }
+
+    It 'of <Path> the folder <Folder> is asked' -TestCases @(
+        @{ Path = '\\EX2\logs\*.log'; Folder = '\\EX2\logs' }
+        @{ Path = '\\EX2\logs\2026*\a?.log'; Folder = '\\EX2\logs' }
+        @{ Path = '//EX2/logs/a?.log'; Folder = '//EX2/logs' }
+        @{ Path = '\\EX2\logs\a.log'; Folder = '\\EX2\logs\a.log' }
+    ) {
+        $script:Folder = $Folder
+        Mock Get-PathAttribute { }
+        Mock Test-Path { $true }
+        { Assert-LogPath -LogPath $Path } | Should -Not -Throw
+        Should -Invoke Get-PathAttribute -Times 1 -Exactly -ParameterFilter { $Path -eq $script:Folder }
+    }
+
+    It 'a refusal is told as Windows tells it: <What>' -TestCases @(
+        @{ What = 'no access'; Path = '\\EX2\logs'; Thrown = { New-Object System.UnauthorizedAccessException 'Access is denied' }; Say = 'Access is denied' }
+        @{ What = 'no access here'; Path = 'C:\logs'; Thrown = { New-Object System.UnauthorizedAccessException 'Access is denied' }; Say = 'Access is denied' }
+        @{ What = 'wrong password'; Path = '\\EX2\logs'; Thrown = { & $script:NetError 1326 }; Say = 'Windows says 1326' }
+    ) {
+        $script:Thrown = $Thrown
+        Mock Get-PathAttribute { throw (& $script:Thrown) }
+        Mock Test-Path { $false }
+        { Assert-LogPath -LogPath $Path } | Should -Throw "Log path cannot be read: ${Path}: $Say"
+        # Who may list the files needs no attributes of the folder
+        Mock Test-Path { $true }
+        { Assert-LogPath -LogPath $Path } | Should -Not -Throw
     }
 
     It 'the problem names the server of the share, not the connected one' {
@@ -295,6 +358,30 @@ Describe 'N5: the connected server goes silent' {
         $d = Get-DashboardData -Server 'EX3'
         "$($d.SendConnectors.Error)|$($d.ReceiveConnectors.Error)" | Should -Be "$cut|$cut"
     }
+
+    It 'a command that names no server: <Report> gives the same entry as the others' -TestCases @('Connectors', 'AgentLog', 'RoutingTable', 'DSN', 'Pipeline', 'BackPressure' | ForEach-Object { @{ Report = $_ } }) {
+        $script:Play = @{ EX1 = 'cut'; EX2 = 'lost'; EX3 = 'lost' }
+        foreach ($name in 'Get-TransportConfig', 'Get-TransportService', 'Get-SendConnector', 'Get-ReceiveConnector', 'Get-TransportAgent', 'Get-AgentLog', 'Get-ExchangeDiagnosticInfo') {
+            Set-Item "function:script:$name" { & $script:Ask 'EX1' }
+        }
+        $failures = [System.Collections.ArrayList]::new()
+        $null = Get-TransportReportData -ReportType $Report -Server $script:All -Failures $failures
+        $failures.Count | Should -BeGreaterThan 0
+        Set-AppProblem -Tab 'T' -Table 'Report' -At $script:T0 -Problem (Get-ReportStateView -Failures $failures).Problems
+        @(Get-AppProblem -Tab 'T' | ForEach-Object { "$($_.Server)|$($_.Reason)" }) | Should -Be 'EX1|no connection to the server: Processing data from remote server ex1 failed'
+    }
+
+    It 'so do paths, logging, messages of a queue, rules and certificates' {
+        $script:Play = @{ EX1 = 'cut' }
+        foreach ($name in 'Get-TransportService', 'Get-Message', 'Get-TransportRule', 'Get-ExchangeCertificate', 'Get-SendConnector', 'Get-ReceiveConnector') { Set-Item "function:script:$name" { & $script:Ask 'EX1' } }
+        $n = 0
+        foreach ($do in { Get-TransportLogPaths -Server 'EX1' }, { Get-TransportLoggingStatus -Server 'EX1' }, { Get-QueueMessages -QueueIdentity 'EX1\1' }, { Get-ExchangeTransportRules }, { Get-ExchangeCertificates }) {
+            $n++
+            $said = try { & $do; 'nothing' } catch { "$_" }
+            Set-AppProblem -Tab 'T' -Table "T$n" -At $script:T0 -Problem @(New-Problem -Kind Failed -Text $said)
+        }
+        @(Get-AppProblem -Tab 'T' | ForEach-Object { "$($_.Server)|$($_.Reason)" }) | Should -Be 'EX1|no connection to the server: Processing data from remote server ex1 failed'
+    }
 }
 
 Describe 'N10: CSV files and formulas' {
@@ -327,6 +414,27 @@ Describe 'N10: CSV files and formulas' {
         "$($back[1].None)$($back[0].None)" | Should -Be ''
         $script:Rows[1].Subject | Should -Be '=1+1'
         @($back[0].PSObject.Properties.Name) | Should -Be @($script:Rows[0].PSObject.Properties.Name)
+    }
+
+    It 'every cell is protected as if each had been looked at, whatever stands in the others' {
+        $values = '=', '=1; b==2', '; b=-', '@{b=-1}', "`t", 'x', '', $null, -1, [char]'-', "line`r`n=two", '; c', ('=a', 'b' | Write-Output -NoEnumerate)
+        $rows = @(foreach ($a in $values) { foreach ($b in $values) { [PSCustomObject]@{ a = $a; b = $b; 'c-d e' = $a } } })
+        $rows += [PSCustomObject]@{ 'c-d e' = '-'; b = '='; a = '+' }
+        foreach ($data in $rows, @($rows | Select-Object @{ n = 'x=y; b'; e = { $_.a } }, b), @((ConvertTo-DataTable $rows).Rows | Select-Object a, b), @((ConvertTo-DataTable $rows).Rows)) {
+            # Of the file as it was before: the cells that Excel would run
+            $data | Export-Csv (Join-Path $TestDrive 'f.csv') -NoTypeInformation -Encoding UTF8
+            Export-CsvFile -Data $data -Path (Join-Path $TestDrive 'e.csv')
+            $before = @(Import-Csv (Join-Path $TestDrive 'f.csv')); $after = @(Import-Csv (Join-Path $TestDrive 'e.csv'))
+            $wrong = @(for ($i = 0; $i -lt $data.Count; $i++) {
+                foreach ($p in $before[$i].PSObject.Properties) {
+                    $v = $data[$i].($p.Name)
+                    $want = if ($p.Value -match '^[=+\-@\t\r]' -and ($v -isnot [ValueType] -or $v -is [char])) { "'$($p.Value)" } else { $p.Value }
+                    if ($after[$i].($p.Name) -cne $want) { "row $i $($p.Name): '$($after[$i].($p.Name))' for '$want'" }
+                }
+            })
+            $after.Count | Should -Be $data.Count
+            $wrong -join "`n" | Should -BeNullOrEmpty
+        }
     }
 
     It 'a file without such texts is the same as before, byte by byte' {

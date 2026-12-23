@@ -108,7 +108,7 @@ Both are in `%APPDATA%\ExchangeRetry`, for each Windows user separately:
 - The delivery rate counts **recipients**, not messages. A message to 10 people with one failure is 90%, not 0%. [How it is counted](docs/guide.md#delivery-figures).
 - When a server goes silent, the window stays usable, but it may take a minute or two until every tab says so. [What happens then](docs/guide.md#a-server-that-goes-silent).
 - A single message in Retry cannot be sent again by itself, Exchange has no such command. **Retry Queue** makes the whole queue try now.
-- In a CSV export a text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front, so that Excel does not run the subject of a foreign mail as a formula. Numbers and dates are as they were. For scripts take JSON, the data there is exact.
+- In a CSV export a text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front, so that Excel does not run the subject of a foreign mail as a formula. Numbers and dates are as they were. Where Windows uses a semicolon as list separator (Russian settings, for example), a double click cuts the lines at other places and this protection is not complete: open the file through the import of Excel with the comma as delimiter. For scripts take JSON, the data there is exact.
 - The window does not run on Server Core. Use the command line there.
 
 ## More

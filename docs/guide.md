@@ -38,7 +38,7 @@ The window has seven tabs. The nine tabs of the window before 0.9.0 are all in t
 - **Locked-Log Reading** - log parsers open files with `FileShare.ReadWrite`, so the current .LOG being written by the transport service is readable; unreadable files are skipped with a warning
 - **Async Architecture** - all Exchange operations run in PowerShell runspaces. The tab says that it is reading, the status line how many jobs run, and **Jobs** there opens the job console
 - **Export** - Queues, recent errors, Message Tracking, Logs, the hops of Header Analyzer and the statistics tables to CSV or JSON, a report to a text file. **Export CSV** in Message Tracking writes only the columns chosen there. Dashboard and Diagnostics have no export
-- **CSV and Excel** - a text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front in every CSV file, or Excel would take it for a formula, and the sender of a mail writes its subject. The window shows the text as it is. Numbers and dates are not changed. Values such as `+` and `-` in the column `event` of a protocol log get the apostrophe too. **JSON** has the data exactly as they are: take it for scripts
+- **CSV and Excel** - a text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front in every CSV file, or Excel would take it for a formula, and the sender of a mail writes its subject. The window shows the text as it is. Numbers and dates are not changed. Values such as `+` and `-` in the column `event` of a protocol log get the apostrophe too. **JSON** has the data exactly as they are: take it for scripts. Excel opens a CSV by double click with the list separator of Windows; where that is a semicolon (Russian settings, for example) it cuts the lines at other places, and a cell may begin in the middle of a text. Import the file there with the comma as delimiter
 - **Exchange Compatibility** - cmdlet usage verified against on-prem Exchange 2013/2016/2019/SE (no cloud-only parameters)
 
 ## Requirements
@@ -131,7 +131,7 @@ When the connection to the server is lost without an answer (a dropped VPN, a se
 
 - **The mark** beside Connect turns red: `No connection: <server> (since 10:15:02)`, also when the server is there but refuses the session; the status line gives the reason. It turns green again with the first read that was started after that and got an answer: the next auto-refresh, or F5. Without either it stays red also when the server is back.
 - **The status line** says what was not read; `Dashboard refreshed` appears only when everything was.
-- **The Logs tab** reads the files of a server directly. A server that does not answer there is `no connection to the server`, with the text of Windows; `Log path not found` means that the server answered and the folder is not there.
+- **The Logs tab** reads the files of a server directly. A server that does not answer there is `no connection to the server`, with the text of Windows; `Log path cannot be read` that it or this computer refused, with the reason; `Log path not found` that the folder is not there.
 - **An action** (Suspend, Resume, Remove, Retry, protocol logging) that is cut off while the command runs is `UNKNOWN` in the operator log: the server may have done it, look at the queue when it is back. `FAILED: no connection to the server` means that nothing was sent.
 - **Closing the window** does not wait. The process ends a little later, without a window: about a second normally, about 16 seconds in the test with a silent server, longer while a call cannot be interrupted.
 - Finished jobs close their connection in the background, which takes 20 to 40 seconds each while the server is silent. From 10 of them on, auto-refresh pauses; at 30, reads and actions are refused with that reason until some are done. Connect and the DNS check always work.
@@ -163,7 +163,7 @@ Dashboard, Summary report, Statistics and the CLI summary read every tracking ev
   - **Partial** - some recipients delivered, the others failed.
 - Delivery rate is over **recipients**: delivered / (delivered + failed) recipients; pending recipients are not in the rate. A message to 10 recipients with 1 failure gives 9 of 10 = 90% and one Partial message. The text always says so: `90.0% of recipients (9 of 10 recipients with an outcome delivered, 0 pending)`.
 - The Critical alert (default threshold 95%) uses this per-recipient rate.
-- The Summary report uses the same rules: **Top 20 Senders** counts messages like By Sender, **By Server** counts the events that each server logged. An NDR has no sender and stands in neither list of senders.
+- The Summary report uses the same rules: **Top 20 Senders** counts messages like By Sender, **By Server** counts the events that each server logged. An NDR that Exchange makes is not counted as a message, so it stands in neither list; any other mail with an empty sender stands in both as `<>`.
 - Statistics show the counts by status in the status line and a Partial column in By Sender and By Hour; the rate in By Hour is per recipient as well.
 
 ## Message Tracking EventId Colors

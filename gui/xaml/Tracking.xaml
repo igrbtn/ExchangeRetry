@@ -200,6 +200,7 @@
               <DataGridTextColumn Header="TotalBytes" Binding="{Binding TotalBytes}" Width="100" MinWidth="70" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
               <DataGridTextColumn Header="RecipientCount" Binding="{Binding RecipientCount}" Width="120" MinWidth="70" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
               <DataGridTextColumn Header="RelatedRecipientAddress" Binding="{Binding RelatedRecipientAddress}" Width="200" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="LoggedBy" Binding="{Binding LoggedBy}" Width="140" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
             </DataGrid.Columns>
           </DataGrid>
           <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadResults}" Style="{DynamicResource EmptyNote}"/>
