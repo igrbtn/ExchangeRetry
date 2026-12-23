@@ -37,6 +37,7 @@
         <Button x:Name="BtnProblems" DockPanel.Dock="Right" Visibility="Collapsed" Style="{DynamicResource BtnProblems}"
                 ToolTip="{Binding Tag, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <TextBlock x:Name="LblRunning" DockPanel.Dock="Right" Style="{DynamicResource RunningText}"/>
+        <TextBlock x:Name="LblFollow" DockPanel.Dock="Right" Style="{DynamicResource RunningText}"/>
         <TextBlock x:Name="LblStatusTime" DockPanel.Dock="Right" Style="{DynamicResource MutedText}"/>
         <TextBlock x:Name="LblStatus" Text="Ready" Style="{DynamicResource StatusText}"/>
       </DockPanel>

@@ -8,6 +8,8 @@
     already there, Search takes a regex and shows the lines around a match.
     A path the window has filled in follows the server; any other path is the operator's
     and stays.
+    Follow (gui/Follow.ps1) shows new lines of Protocol and Connectivity as they are
+    written. It filters while it reads, in both modes.
     A change of the logging reads the state first, asks with the names of the connectors,
     and changes those and no others.
 .NOTES
@@ -54,8 +56,10 @@ function Initialize-LogsTab {
     foreach ($name in 'Protocol', 'Connectivity', 'Search') {
         # Filled: path the window has put into the field. Asked, Read and State: the last
         # answer; Columns: names of the columns the table has now
-        $script:App.Logs.Modes[$name] += @{ Type = @(Get-LogTypeName -Mode $name)[0]; Path = ''; Filled = ''; Text = ''; Asked = $null; Read = $null; State = $null; At = $null; Busy = $false; Columns = '' }
+        $script:App.Logs.Modes[$name] += @{ Type = @(Get-LogTypeName -Mode $name)[0]; Path = ''; Filled = ''; Text = ''; RowFilter = ''; Followed = $false; Follow = $null; Asked = $null; Read = $null; State = $null; At = $null; Busy = $false; Columns = '' }
     }
+
+    foreach ($name in 'Protocol', 'Connectivity') { $script:App.Logs.Modes[$name].Follow = Add-LogFollow -Mode $name }
 
     # Before the handler: filling the list is no choice of the operator
     $ui.LstMode.SelectedIndex = 0
@@ -72,11 +76,13 @@ function Initialize-LogsTab {
         $e.Handled = $true
         if ($e.IsRepeat) { return }
         # The filter of Connectivity needs no new load
-        if ($script:App.Logs.Mode -eq 'Connectivity' -and $script:App.Logs.Modes.Connectivity.Read) { Show-LogRows -Mode 'Connectivity' } else { Start-LogRead }
+        if ($script:App.Logs.Mode -eq 'Connectivity' -and $script:App.Logs.Modes.Connectivity.Read) { Set-LogRowFilter } else { Start-LogRead }
     })
     $ui.TxtFilter.Add_TextChanged({
         if ($script:App.Logs.Mode -eq 'Connectivity' -and -not $script:App.Logs.Setting) { $script:App.Logs.FilterDue = (Get-Date).AddMilliseconds(250) }
     })
+    $ui.ChkFollow.Add_Click({ Switch-LogFollow })
+    $ui.BtnNew.Add_Click({ Resume-Follow -Follow $script:App.Logs.Modes[$script:App.Logs.Mode].Follow })
     $ui.BtnExport.Add_Click({ Export-ShownLog })
     foreach ($grid in $ui.GridProtocol, $ui.GridConnectivity, $ui.GridSearch) { $grid.Add_SelectionChanged({ Show-LogDetail }) }
     $ui.BtnCheckLogging.Add_Click({ Update-LoggingState })
@@ -94,7 +100,11 @@ function Initialize-LogsTab {
         Export    = { Export-ShownLog }
         Find      = { [void]$script:App.Ui.Logs.TxtFilter.Focus() }
         Reset     = { Reset-LogFields }
-        Tick      = { if ((Get-Date) -ge $script:App.Logs.FilterDue) { Show-LogRows -Mode 'Connectivity' } }
+        Tick      = {
+            if ((Get-Date) -ge $script:App.Logs.FilterDue) { Set-LogRowFilter }
+            Update-Follow -Follow $script:App.Logs.Modes.Protocol.Follow
+            Update-Follow -Follow $script:App.Logs.Modes.Connectivity.Follow
+        }
     }
 }
 
@@ -103,6 +113,7 @@ function Clear-LogsTab {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Text)
     $l = $script:App.Logs
+    foreach ($name in 'Protocol', 'Connectivity') { Stop-Follow -Follow $l.Modes[$name].Follow -Reason 'the connection was changed' -Forget }
     Save-LogFields
     $l.PathError = ''
     $l.Status = $null
@@ -179,7 +190,7 @@ function Switch-LogMode {
         return
     }
     if ($mode -eq $l.Mode) { return }
-    if ($l.FilterDue -ne [datetime]::MaxValue) { Show-LogRows -Mode 'Connectivity' }
+    if ($l.FilterDue -ne [datetime]::MaxValue) { Set-LogRowFilter }
     Save-LogFields
     $l.Mode = $mode
     Show-LogFields
@@ -196,6 +207,9 @@ function Show-LogMode {
     $m = $l.Modes[$l.Mode]
     $ui.LblFilter.Text = $m.Label
     $ui.BtnLoad.Content = $m.Button
+    # A text search looks around each match, so there is nothing to follow
+    $ui.ChkFollow.Visibility = if ($m.Follow) { 'Visible' } else { 'Collapsed' }
+    if ($m.Follow) { Show-FollowControl -Follow $m.Follow } else { $ui.BtnNew.Visibility = 'Collapsed' }
     $ui.BoxLogging.Visibility = if ($l.Mode -eq 'Protocol') { 'Visible' } else { 'Collapsed' }
     Show-LogHead
     Show-LogDetail
@@ -281,6 +295,15 @@ function Start-LogRead {
     if ($limit.Error) { Set-ShellStatus "Not read: $($limit.Error)"; return }
 
     $asked = @{ Type = $m.Type; Path = $path; Typed = $m.Path -cne $m.Filled; MaxFiles = $limit.Value; Filter = ''; Pattern = '' }
+    if ($m.Follow.On) {
+        $reason = Get-LogFollowEnd -Mode $mode
+        if (-not $reason) {
+            $asked.Filter = $m.Text
+            Start-Follow -Follow $m.Follow -Asked $asked
+            return
+        }
+        Stop-Follow -Follow $m.Follow -Reason $reason
+    }
     Set-ShellStatus "$($m.Title): reading $path..."
     # When this one cannot start, an earlier read of the mode still runs and its answer still comes
     $was = $m.Busy
@@ -322,6 +345,7 @@ function Set-LogResult {
     $m.State = $State
     $m.At = Get-Date
     $m.Busy = $false
+    $m.Followed = $false
     Set-ShellProblem -Tab 'Logs' -Table $m.Title -State $State
     Show-LogRows -Mode $Mode
 }
@@ -333,6 +357,21 @@ function Show-LogFailure {
     $label = if ($Mode -eq 'Search') { 'SEARCH FAILED' } else { 'LOAD FAILED' }
     Set-LogResult -Mode $Mode -Asked $Asked -State (Get-ReadFailureView -Label $label -Reason $Reason -Server (Get-LogServer -Path $Asked.Path))
     Set-ShellStatus "$($script:App.Logs.Modes[$Mode].Title), error: $Reason"
+}
+
+function Set-LogRowFilter {
+    # The filter of Connectivity was typed: for the rows that are there, or for Follow
+    [CmdletBinding()]
+    param()
+    $l = $script:App.Logs
+    $m = $l.Modes.Connectivity
+    if (-not $m.Follow.On) { Show-LogRows -Mode 'Connectivity'; return }
+    $l.FilterDue = [datetime]::MaxValue
+    if ($l.Mode -eq 'Connectivity') { $m.Text = "$($script:App.Ui.Logs.TxtFilter.Text)" }
+    if ($m.Text -ceq $m.Follow.Asked.Filter) { return }
+    $asked = $m.Follow.Asked.Clone()
+    $asked.Filter = $m.Text
+    Start-Follow -Follow $m.Follow -Asked $asked
 }
 
 function Show-LogRows {
@@ -397,9 +436,10 @@ function Show-LogHead {
     $l = $script:App.Logs
     $ui = $script:App.Ui.Logs
     $m = $l.Modes[$l.Mode]
-    $total = if ($m.Read) { @($m.Read.Rows).Count }
+    $total = if ($m.Read) { $m.Read.Rows.Count }
     $shown = if ($m.Read -and $m.RowFilter) { $m.Grid.Items.Count }
-    $info = if ($m.Asked) { Format-LogRequest -Asked $m.Asked -Read $m.Read -RowFilter $m.RowFilter -At $(if ($m.Read) { $m.At }) }
+    $info = if ($m.Followed) { "$(Get-FollowInfo -Follow $m.Follow) | $(Format-LogRequest -Asked $m.Asked -Read $m.Read -RowFilter $m.RowFilter)" }
+        elseif ($m.Asked) { Format-LogRequest -Asked $m.Asked -Read $m.Read -RowFilter $m.RowFilter -At $(if ($m.Read) { $m.At }) }
     $ui.HeadLogs.DataContext = Get-TablePanelView -Title $m.Title -Total $total -Shown $shown -State $m.State -Info $info
     # An answer to what was typed, so it stands beside the field
     $wrong = if ($l.Mode -eq 'Search') { "$($m.Read.Info.PatternError)" }
@@ -415,7 +455,7 @@ function Show-LogDetail {
     $l = $script:App.Logs
     $m = $l.Modes[$l.Mode]
     $row = $m.Grid.SelectedItem
-    $text = if ($null -ne $row -and $m.Read) { Format-LogRow -Row @($m.Read.Rows)[[int]$row['RowIndex']] } else { '' }
+    $text = if ($null -ne $row -and $m.Read) { Format-LogRow -Row $m.Read.Rows[[int]$row['RowIndex'] - $m.Read.Offset] } else { '' }
     $box = $script:App.Ui.Logs.TxtDetail
     if ($box.Text -ceq $text) { return }
     $box.Text = $text
@@ -432,7 +472,7 @@ function Get-ShownLogRow {
     if ($m.RowFilter) {
         $picked = [int[]]@(foreach ($r in $m.Grid.Items) { $r['RowIndex'] })
         [array]::Sort($picked)
-        $rows = @(foreach ($i in $picked) { $rows[$i] })
+        $rows = @(foreach ($i in $picked) { $rows[$i - $m.Read.Offset] })
     }
     # A CSV file has the columns of its first row only, and files may have different fields
     $names = @($m.Read.Columns | ForEach-Object { $_.Field })
@@ -451,8 +491,112 @@ function Export-ShownLog {
     [CmdletBinding()]
     param()
     # What was typed a moment ago is not in the table yet
-    if ($script:App.Logs.FilterDue -ne [datetime]::MaxValue) { Show-LogRows -Mode 'Connectivity' }
+    if ($script:App.Logs.FilterDue -ne [datetime]::MaxValue) { Set-LogRowFilter }
     Export-ShownData -Data @(Get-ShownLogRow) -DefaultName $script:App.Logs.Modes[$script:App.Logs.Mode].File
+}
+
+# --- Follow ------------------------------------------------------------------
+
+function Add-LogFollow {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Mode)
+    $ui = $script:App.Ui.Logs
+    $m = $script:App.Logs.Modes[$Mode]
+    $f = Add-Follow -Name "$Mode logs" -Grid $m.Grid -Toggle $ui.ChkFollow -Button $ui.BtnNew -Actions @{
+        Request = { param($f) New-LogFollowRequest -Slot $script:App.Logs.Modes[$f.Mode].Slot -LogPath $f.Asked.Path -Filter $f.Asked.Filter -Position $f.Position -Field $f.Fields }
+        Ended   = { param($f) Get-LogFollowEnd -Mode $f.Mode }
+        Reset   = { param($f) Reset-LogFollow -Mode $f.Mode }
+        Prepare = { param($f, $read) Set-LogFollowTable -Mode $f.Mode -Field $read.Fields }
+        Added   = {
+            param($f)
+            $script:App.Logs.Modes[$f.Mode].Read.Offset = $f.Offset
+            if ($script:App.Logs.Mode -eq $f.Mode) { Show-LogDetail }
+        }
+        Show    = { param($f, $state) Show-LogFollow -Mode $f.Mode -State $state }
+        Failed  = { param($f, $reason) Show-LogFailure -Mode $f.Mode -Asked $f.Asked -Reason $reason }
+    }
+    $f.Mode = $Mode
+    $f
+}
+
+function Switch-LogFollow {
+    # The switch was clicked; what it shows is set by the state, not by the click
+    [CmdletBinding()]
+    param()
+    $l = $script:App.Logs
+    $f = $l.Modes[$l.Mode].Follow
+    if ($f.On) { Stop-Follow -Follow $f; return }
+    Save-LogFields
+    $m = $l.Modes[$l.Mode]
+    $path = $m.Path.Trim()
+    if (-not $path) {
+        Set-ShellStatus 'Logs: enter a path first'
+        Show-FollowControl -Follow $f
+        return
+    }
+    if ($l.Mode -eq 'Connectivity') { $l.FilterDue = [datetime]::MaxValue }
+    Start-Follow -Follow $f -Asked @{ Type = $m.Type; Path = $path; Typed = $m.Path -cne $m.Filled; MaxFiles = 0; Filter = $m.Text; Pattern = '' }
+}
+
+function Get-LogFollowEnd {
+    # The rows belong to one type and one path. The filter is no reason: Follow takes it over
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Mode)
+    $l = $script:App.Logs
+    $m = $l.Modes[$Mode]
+    $path = if ($l.Mode -eq $Mode) { "$($script:App.Ui.Logs.TxtPath.Text)" } else { $m.Path }
+    if ($m.Type -cne $m.Follow.Asked.Type) { 'the log type was changed' }
+    elseif ($path.Trim() -cne $m.Follow.Asked.Path) { 'the path was changed' }
+}
+
+function Reset-LogFollow {
+    # Rows of an earlier load would pass for followed ones
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Mode)
+    $m = $script:App.Logs.Modes[$Mode]
+    $m.Asked = $m.Follow.Asked
+    $m.RowFilter = ''
+    $m.Busy = $true
+    $m.Followed = $true
+    $m.Read = $null
+    $m.State = [PSCustomObject]@{ Text = ''; Level = '' }
+    if ($script:App.Logs.Mode -eq $Mode) { Show-LogDetail }
+}
+
+function Set-LogFollowTable {
+    # The first rows bring the columns, and later ones may bring more of them
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Mode, [string[]]$Field = @())
+    $m = $script:App.Logs.Modes[$Mode]
+    $f = $m.Follow
+    if ($f.Table -and $Field.Count -eq $f.Fields.Count) { return }
+    $columns = @(Get-LogColumn -Field $Field)
+    if ($f.Table) {
+        # Not under the grid: its view does not know the new column
+        Set-GridTable -Grid $m.Grid
+        foreach ($c in $columns) { if (-not $f.Table.Columns.Contains($c.Name)) { [void]$f.Table.Columns.Add($c.Name, (Get-LogFollowType $c.Field)) } }
+    } else { $f.Table = New-LogFollowTable -Columns $columns }
+    $f.Fields = $Field
+    $m.Read = [PSCustomObject]@{ Rows = $f.Rows; Offset = $f.Offset; Columns = $columns; Table = $f.Table; Info = @{ Read = 0 } }
+    Set-LogColumn -Mode $m -Columns $columns -Table $f.Table
+    Set-GridTable -Grid $m.Grid -Table $f.Table
+}
+
+function Show-LogFollow {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Mode, [Parameter(Mandatory)]$State)
+    $m = $script:App.Logs.Modes[$Mode]
+    $f = $m.Follow
+    # A read that has the table for itself since then
+    if (-not $m.Followed) { return }
+    if ($m.Read) {
+        $m.Read.Offset = $f.Offset
+        $m.Read.Info.Read = $f.Files
+    }
+    $m.Busy = $f.On -and -not $f.AsOf -and -not $f.Reason
+    $m.State = $State
+    Set-ShellProblem -Tab 'Logs' -Table $m.Title -State $State
+    if ($script:App.Logs.Mode -eq $Mode) { Show-LogHead }
 }
 
 # --- Protocol logging --------------------------------------------------------

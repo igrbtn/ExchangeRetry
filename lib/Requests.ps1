@@ -50,6 +50,7 @@ function Start-Request {
         $reason = Get-StaleReason -Stamp $Stamp
         if ($reason) { throw "$($Request.Name) not done: $reason" }
     }
+    if ($Request.Quiet) { $job['Quiet'] = $true }
     $job['State'] = $State + @{ Stamp = $Stamp }
     try {
         # Each of them holds memory until the silent server is given up. A Connect must stay possible
@@ -380,6 +381,28 @@ function New-ConnectivityLogRequest {
             try { return Get-LogTableRead -Reader 'Parse-ConnectivityLog' -Arguments @{ LogPath = $LogPath; MaxFiles = $MaxFiles } -MaxRows $MaxRows } catch { throw }
         }
         Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; MaxRows = $MaxRows }
+    }
+}
+
+function New-LogFollowRequest {
+    <#
+    .SYNOPSIS
+        The next read of Follow, in the slot of the load it takes the place of.
+    .PARAMETER Field
+        Fields the table has already.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('ProtocolLogs', 'ConnectivityLogs')][string]$Slot, [Parameter(Mandatory)][string]$LogPath, [string]$Filter, [hashtable]$Position, [string[]]$Field = @())
+
+    @{
+        Name        = "Follow$Slot"
+        Slot        = $Slot
+        Quiet       = $true
+        ScriptBlock = {
+            param($Params)
+            try { return Read-LogFollow @Params } catch { throw }
+        }
+        Parameters  = @{ Params = @{ LogPath = $LogPath; Filter = $Filter; Position = $Position; Field = $Field } }
     }
 }
 

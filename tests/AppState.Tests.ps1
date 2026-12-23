@@ -2,7 +2,7 @@
 
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
-    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:Read = { param($Value, $Slot = 'Queues') @{ Name = "read $Value"; Slot = $Slot; ScriptBlock = { param($V) $V }; Parameters = @{ V = $Value } } }
     $script:Finish = {
@@ -143,6 +143,8 @@ Describe 'Late answers' {
         foreach ($f in $functions) {
             $has = $f.Extent.Text -match "(?m)^\s+Slot\s+= (.+)$"
             $has | Should -Be ($f.Name -notin 'New-QueueActionRequest', 'New-MessageActionRequest', 'New-LoggingChangeRequest') -Because $f.Name
+            # Follow takes the place of the search or load in its slot
+            if ($f.Name -like 'New-*FollowRequest') { continue }
             if ($has) { $slots += $Matches[1] }
         }
         @($slots | Select-Object -Unique).Count | Should -Be $slots.Count

@@ -35,6 +35,7 @@ $script:NewShell = {
         LblStatus     = [PSCustomObject]@{ Text = 'Ready' }
         LblStatusTime = [PSCustomObject]@{ Text = '' }
         LblRunning    = [PSCustomObject]@{ Text = '' }
+        LblFollow     = [PSCustomObject]@{ Text = '' }
         LblNoTabs     = [PSCustomObject]@{ Visibility = 'Visible' }
         BtnProblems   = & $script:NewControl 'BtnProblems' @{ Content = ''; Tag = ''; Visibility = 'Collapsed' } 'Click'
         Tabs          = & $script:NewControl 'Tabs' @{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' } 'SelectionChanged'
@@ -57,6 +58,8 @@ function Show-Message { param($Text, $Title, $Icon) $script:Boxes += "$Icon|$Tit
 function Write-OperatorLog { param($Action, $Target, $Details) $script:Order += "log $Action $Target"; $script:OpLog += "$Action|$Target|$Details" }
 function Update-RecentServers { param($Server) $script:Recent = $Server }
 function Remove-RemoteModuleFolder { param($Path) if ($Path) { $script:Removed += $Path } }
+# Needs the events of WPF
+function Add-FollowScroll { param($Grid) }
 function Write-AsyncLog { param($Level, $Text) $script:JobLog += "$Level $Text" }
 
 $script:Reset = {
@@ -116,13 +119,29 @@ $script:XamlUi = {
                 $c
             }
             'TabControl' { [PSCustomObject]@{ SelectedIndex = 0 } }
-            default { & $script:NewControl $name @{ Text = $node.GetAttribute('Text'); Content = $node.GetAttribute('Content'); Tag = ''; Visibility = 'Collapsed'; DataContext = $null } 'Click' }
+            default { & $script:NewControl $name @{ Text = $node.GetAttribute('Text'); Content = $node.GetAttribute('Content'); Tag = ''; Visibility = 'Collapsed'; DataContext = $null; IsChecked = $false } 'Click' }
         }
     }
     $ui
 }
 # Bodies for the mocks of Set-GridTable and Add-ShellTab: the real ones need WPF
 $script:FillGrid = { param($Grid, $Table) $Grid.Items = @(if ($null -ne $Table) { $v = New-Object System.Data.DataView $Table; $v }) }
+# For Follow, which adds rows to the table the grid shows: the items are the live view, and the
+# scrolling part tells only its place. Rows fit into the page while there are at most Page
+$script:FillLive = {
+    param($Grid, $Table, $Filter)
+    $view = if ($null -ne $Table) { New-Object System.Data.DataView $Table } else { New-Object System.Data.DataView (New-Object System.Data.DataTable) }
+    $view.RowFilter = $Filter
+    Add-Member -InputObject $view NoteProperty SortDescriptions ([System.Collections.ArrayList]@()) -Force
+    Add-Member -InputObject $view ScriptMethod IndexOf { param($r) for ($i = 0; $i -lt $this.Count; $i++) { if ([object]::ReferenceEquals($this[$i].Row, $r.Row)) { return $i } }; -1 } -Force
+    $Grid.Items = $view
+    $Grid.SelectedItems = @(); $Grid.SelectedItem = $null
+}
+$script:NewScroll = {
+    [PSCustomObject]@{ VerticalOffset = 0; Asked = @() } |
+        Add-Member ScriptMethod ScrollToBottom { $this.Asked += 'end' } -PassThru |
+        Add-Member ScriptMethod ScrollToVerticalOffset { param($o) $this.Asked += "$o"; $this.VerticalOffset = $o } -PassThru
+}
 $script:AddTab = {
     param($Title, $Actions)
     $script:App.Tabs.Add($Actions)
