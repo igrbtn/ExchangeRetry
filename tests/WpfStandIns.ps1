@@ -65,8 +65,9 @@ function Show-Message { param($Text, $Title, $Icon) $script:Boxes += "$Icon|$Tit
 function Write-OperatorLog { param($Action, $Target, $Details) $script:Order += "log $Action $Target"; $script:OpLog += "$Action|$Target|$Details" }
 function Update-RecentServers { param($Server) $script:Recent = $Server }
 function Remove-RemoteModuleFolder { param($Path) if ($Path) { $script:Removed += $Path } }
-# Needs the events of WPF
-function Add-FollowScroll { param($Grid) }
+# A stand-in of a table has no events; a real one is listened to, or its test proves nothing
+$script:RealFollowScroll = ${function:Add-FollowScroll}
+function Add-FollowScroll { param($Grid) if ($Grid.PSObject.Methods['AddHandler']) { & $script:RealFollowScroll -Grid $Grid } }
 function Write-AsyncLog { param($Level, $Text) $script:JobLog += "$Level $Text" }
 
 $script:Reset = {
