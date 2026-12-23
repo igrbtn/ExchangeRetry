@@ -658,8 +658,9 @@ function Get-ProtocolLoggingView {
     }
     $all = @($Status."${kind}Connectors" | Where-Object { $_ })
     if ($front) {
-        # One without a role may belong here or not: the list would claim to be complete
-        $odd = @($all | Where-Object { -not "$($_.TransportRole)".Trim() } | ForEach-Object { "$($_.Name)" })
+        # A role that is not known by name (none, a bare number) may belong here or not: the
+        # list would claim to be complete
+        $odd = @($all | Where-Object { "$($_.TransportRole)" -notmatch 'HubTransport|FrontendTransport' } | ForEach-Object { "$($_.Name)" })
         if ($odd.Count -gt 0) { $view.Reason = "the transport role was not read for $($odd -join ', ')"; return $view }
         $all = @($all | Where-Object { "$($_.TransportRole)" -match 'FrontendTransport' })
     }
@@ -728,7 +729,8 @@ function Set-TransportLogging {
         $found = @(if ($send) { Get-SendConnector -ErrorAction Stop } else { Get-ReceiveConnector -Server $Server -ErrorAction Stop })
         if ($LogType -eq 'FrontendReceiveProtocol') { $found = @($found | Where-Object { "$($_.TransportRole)" -match 'FrontendTransport' }) }
         $gone = @($Connector | Where-Object { @($found | ForEach-Object { "$($_.Name)" }) -notcontains $_ })
-        if ($gone.Count -gt 0) { $stop = "connector(s) not found any more: $($gone -join '; '); nothing was changed" }
+        $where = if ($LogType -eq 'FrontendReceiveProtocol') { 'among the Front End connectors any more, or its role was not read' } else { 'any more' }
+        if ($gone.Count -gt 0) { $stop = "connector(s) not found ${where}: $($gone -join '; '); nothing was changed" }
     } catch { $stop = "connectors not read, nothing was changed: $(& $say $_)" }
     if ($stop) {
         foreach ($name in $Connector) { [PSCustomObject]@{ Identity = $name; Success = $false; Error = $stop } }
