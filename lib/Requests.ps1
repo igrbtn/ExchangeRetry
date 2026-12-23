@@ -13,7 +13,7 @@
     an action: it changes something on the server, so its outcome always reaches
     the callbacks, and it runs only on the connection it was confirmed for.
 .NOTES
-    Version: 0.10.0
+    Version: 0.11.0
 #>
 
 function Start-Request {
@@ -50,6 +50,7 @@ function Start-Request {
         $reason = Get-StaleReason -Stamp $Stamp
         if ($reason) { throw "$($Request.Name) not done: $reason" }
     }
+    if ($Request.Quiet) { $job['Quiet'] = $true }
     $job['State'] = $State + @{ Stamp = $Stamp }
     try {
         # Each of them holds memory until the silent server is given up. A Connect must stay possible
@@ -310,6 +311,28 @@ function New-MessageTrackingRequest {
     }
 }
 
+function New-TrackingFollowRequest {
+    <#
+    .SYNOPSIS
+        The next read of Follow, in the slot of the search it takes the place of.
+    .PARAMETER Search
+        Filters only (New-TrackingSearchParams without the period and the servers).
+    #>
+    [CmdletBinding()]
+    param([hashtable]$Search = @{}, [string[]]$Server = @(), [string]$ScopeError, [Parameter(Mandatory)][datetime]$Begin, [hashtable]$Position)
+
+    @{
+        Name        = 'FollowTracking'
+        Slot        = 'MessageTracking'
+        Quiet       = $true
+        ScriptBlock = {
+            param($Params)
+            try { return Read-TrackingFollow @Params } catch { throw }
+        }
+        Parameters  = @{ Params = @{ Search = $Search; Server = $Server; ScopeError = $ScopeError; Begin = $Begin; Position = $Position } }
+    }
+}
+
 function New-CrossTraceRequest {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$MessageId, [Parameter(Mandatory)][string[]]$Server)
@@ -380,6 +403,28 @@ function New-ConnectivityLogRequest {
             try { return Get-LogTableRead -Reader 'Parse-ConnectivityLog' -Arguments @{ LogPath = $LogPath; MaxFiles = $MaxFiles } -MaxRows $MaxRows } catch { throw }
         }
         Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; MaxRows = $MaxRows }
+    }
+}
+
+function New-LogFollowRequest {
+    <#
+    .SYNOPSIS
+        The next read of Follow, in the slot of the load it takes the place of.
+    .PARAMETER Field
+        Fields the table has already.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('ProtocolLogs', 'ConnectivityLogs')][string]$Slot, [Parameter(Mandatory)][string]$LogPath, [string]$Filter, [hashtable]$Position, [string[]]$Field = @())
+
+    @{
+        Name        = "Follow$Slot"
+        Slot        = $Slot
+        Quiet       = $true
+        ScriptBlock = {
+            param($Params)
+            try { return Read-LogFollow @Params } catch { throw }
+        }
+        Parameters  = @{ Params = @{ LogPath = $LogPath; Filter = $Filter; Position = $Position; Field = $Field } }
     }
 }
 

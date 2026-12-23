@@ -2,6 +2,29 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.11.0 (T-50)
+
+- Follow holds no session. Every read is a job of its own that gets the position and returns the new rows together with the next position; the window takes both or neither. A failed or late read therefore leaves neither a gap nor a double.
+- One helper of the window for all tables (`gui/Follow.ps1`), one file for the reads (`lib/Follow.ps1`). The reads use the slot of the load or search they replace, so an answer that is not wanted any more is dropped by the existing rules.
+- The jobs are quiet: the job log has only their failures, and they do not hold up the auto-refresh.
+- Interval 10 s, `FollowIntervalSec` in the settings, not below 5: every read of message tracking opens a remote session. After failures 10, 20, 40, 60 s.
+- Position in a log: the byte after the last whole line, per file, with the first 255 bytes as its mark, so another file of the same name is recognised. The two newest files of each kind are always opened, because the folder shows an old length of a file that is open. A file is opened with sharing for reading, writing and deleting.
+- An unfinished last line waits. Only when a newer file has taken over and the line has not grown since the read before, it is taken as it is.
+- Follow on Logs begins 256 KB before the end of the newest file: the operator sees the latest rows at once, and a log of 10 MB is not read for that. One read takes 4 MB; the rest comes at once with the next one.
+- Tracking position is per server: read whole up to a time, and the events of the last 5 minutes before it. A server that fails does not hold up the others and is read from its own position later.
+- A repeated event is one whose 19 fields are all equal. Equal events inside one answer are different events and are counted, so two real ones are not merged.
+- Limit of 5000 events in one answer. An answer that reaches it is not used, because it does not say which events are missing; the period is halved until the answer is whole. The rest is told as a limit in Problems, and the head says up to when it was read.
+- When the overlap alone holds more events than one answer (more than 5000 in 5 minutes), asking for it with every read would stand still. The two questions are then separate, each with a place of its own: new events forward from `Through`, and every period once more when it is 5 minutes old, from `Late`. Both move on with every read, because a period is made smaller until it fits, whatever the usual number of questions (8) is. The cost is each event read twice, however long the overlap. After a long gap a period that is old enough at its first reading is not read again.
+- The overlap stays 5 minutes. Measured in the lab with a tail on both servers: a tracking event was in the file after 0.2 s in the middle, 0.4 s in 95% of the cases and 8.1 s at worst (two busy minutes of the host, which held up the tail too), far below a fifth of the overlap, 60 s. A wider period now and then is therefore not read.
+- Tables have `RowHeaderWidth` 0. Follow may fill a table for the first time while its tab is hidden, and the rows made then got an empty row header, 6 px to the right of the others.
+- The switch listens to `Checked` and `Unchecked`, not to `Click`: a screen reader sets it without a click.
+- Another filter while Follow is on reads again from where Follow began. To filter only from now on would leave rows in the list that do not match, or lose those that did not match before.
+- Sorted by a column, the list stands still and counts new rows; the button removes the sorting. A sorted list has no end to go to.
+- A change of Scope ends Follow on Message Tracking only: the logs are read from a path and do not depend on it.
+- 5000 rows are kept. What was cut off is counted in the head; `Load & Parse` or a search still reads everything.
+- After a failure the rows stay, unlike those of a failed load: they are not the answer to another question. A gap that Follow knows of stays in Problems as long as its rows are on the screen.
+- After Disconnect the read that still waits for the silent server is forgotten; it does not hold up Follow on the next connection.
+
 ## 2026-12-23, v0.10.0 (T-51)
 
 - Owner decision: only the badge beside Jobs, no marks in the headings of the tables. The number is that of the open tab, after merging: what the list shows.

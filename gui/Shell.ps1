@@ -8,7 +8,7 @@
     the window. Its own timers fell silent while the mouse rested over a table
     (docs/gui-wpf.md, 4.3), so none is used here.
 .NOTES
-    Version: 0.10.0
+    Version: 0.11.0
 #>
 
 function Initialize-Shell {
@@ -33,6 +33,9 @@ function Initialize-Shell {
         Poller          = $null
         RefreshInterval = [timespan]::FromSeconds($(if ($seconds -gt 0) { $seconds } else { 30 }))
         NextRefresh     = [datetime]::MaxValue
+        FollowInterval  = Get-FollowInterval -Settings $Settings
+        # State of Follow by the name of its table (Add-Follow)
+        Follows         = @{}
         # Read after Connect for the tabs that need them
         LogPaths        = $null
         AcceptedDomains = @()

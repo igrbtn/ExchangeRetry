@@ -32,6 +32,8 @@ function Get-DefaultSettings {
             ErrorsShown = $true
         }
         RefreshIntervalSec  = 30
+        # Logs and Message Tracking with Follow on; not below 5
+        FollowIntervalSec   = 10
         AlertThresholds     = @{
             MaxQueueDepth   = 100
             MinDeliveryRate = 95

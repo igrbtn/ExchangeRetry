@@ -126,6 +126,8 @@
             <TextBlock Text="EventId:" Style="{DynamicResource LabelText}"/>
             <ComboBox x:Name="CmbEvent" Width="170" Style="{DynamicResource Field}" AutomationProperties.Name="EventId"/>
             <Button x:Name="BtnSearch" Content="Search" Style="{DynamicResource BtnPrimary}"/>
+            <CheckBox x:Name="ChkFollow" Content="Follow" Margin="0,0,16,0" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                      ToolTip="Show new events as they are logged, from 15 minutes ago on or from Start when that is later"/>
           </StackPanel>
           <!-- Last: its text changes its length and must not move the button -->
           <TextBlock x:Name="LblPeriod" Style="{DynamicResource StateText}"/>
@@ -157,7 +159,8 @@
               </Popup>
               <Button x:Name="BtnExport" Content="Export..." Style="{DynamicResource Btn}"/>
               <Button x:Name="BtnCsv" Content="Export CSV" Style="{DynamicResource Btn}" ToolTip="The shown columns only"/>
-              <TextBlock x:Name="LblPicked" DockPanel.Dock="Right" Style="{DynamicResource LabelText}" Margin="12,0,0,0"/>
+              <Button x:Name="BtnNew" DockPanel.Dock="Right" Visibility="Collapsed" Style="{DynamicResource BtnPrimary}" ToolTip="Take back the selection and the sorting, and follow the end of the list again"/>
+              <TextBlock x:Name="LblPicked" DockPanel.Dock="Right" Style="{DynamicResource LabelText}" Margin="12,0,8,0"/>
               <TextBlock x:Name="LblBusy" DockPanel.Dock="Right" Text="Searching..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
               <TextBlock Text="{Binding Info}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>

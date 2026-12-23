@@ -8,8 +8,8 @@ BeforeDiscovery {
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
-    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
-    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Problems', 'Shell') { . (Join-Path $script:GuiRoot "$n.ps1") }
+    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Problems', 'Shell', 'Follow') { . (Join-Path $script:GuiRoot "$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
     . (Join-Path $PSScriptRoot 'WpfStandIns.ps1')

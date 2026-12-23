@@ -10,6 +10,13 @@ $script:NewControl = {
     }
     $c
 }
+# Tells of every change, also of those the code makes, as in WPF
+$script:NewCheck = {
+    param([string]$Name)
+    $c = & $script:NewControl $Name @{ Name = $Name; Value = $false; Visibility = 'Visible' } 'Checked', 'Unchecked'
+    $c | Add-Member ScriptProperty IsChecked { $this.Value } { param($v) if ($this.Value -eq $v) { return }; $this.Value = $v; $h = $script:Handlers["$($this.Name).$(if ($v) { 'Checked' } else { 'Unchecked' })"]; if ($h) { $null = & $h } }
+    $c
+}
 $script:NewCombo = {
     $c = [PSCustomObject]@{ Text = ''; Items = [System.Collections.ArrayList]@(); SelectedItem = $null }
     $c | Add-Member -MemberType ScriptProperty -Name SelectedIndex -Value { $this.Items.IndexOf($this.SelectedItem) }
@@ -35,6 +42,7 @@ $script:NewShell = {
         LblStatus     = [PSCustomObject]@{ Text = 'Ready' }
         LblStatusTime = [PSCustomObject]@{ Text = '' }
         LblRunning    = [PSCustomObject]@{ Text = '' }
+        LblFollow     = [PSCustomObject]@{ Text = '' }
         LblNoTabs     = [PSCustomObject]@{ Visibility = 'Visible' }
         BtnProblems   = & $script:NewControl 'BtnProblems' @{ Content = ''; Tag = ''; Visibility = 'Collapsed' } 'Click'
         Tabs          = & $script:NewControl 'Tabs' @{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' } 'SelectionChanged'
@@ -57,6 +65,9 @@ function Show-Message { param($Text, $Title, $Icon) $script:Boxes += "$Icon|$Tit
 function Write-OperatorLog { param($Action, $Target, $Details) $script:Order += "log $Action $Target"; $script:OpLog += "$Action|$Target|$Details" }
 function Update-RecentServers { param($Server) $script:Recent = $Server }
 function Remove-RemoteModuleFolder { param($Path) if ($Path) { $script:Removed += $Path } }
+# A stand-in of a table has no events; a real one is listened to, or its test proves nothing
+$script:RealFollowScroll = ${function:Add-FollowScroll}
+function Add-FollowScroll { param($Grid) if ($Grid.PSObject.Methods['AddHandler']) { & $script:RealFollowScroll -Grid $Grid } }
 function Write-AsyncLog { param($Level, $Text) $script:JobLog += "$Level $Text" }
 
 $script:Reset = {
@@ -73,6 +84,8 @@ $script:Reset = {
 # What the window shows of the connection, in one line
 $script:Shown = { "$($script:Ui.LblConn.Text)|$($script:Ui.LblConn.Tag)|$($script:Ui.BtnConnect.IsEnabled)|$($script:Ui.BtnDisconnect.Visibility)" }
 $script:Click = { param($Name) & $script:Handlers["$Name.Click"] }
+# A click on a switch, or a program that sets it
+$script:Tick = { param($Name) $script:Tab[$Name].IsChecked = -not $script:Tab[$Name].IsChecked }
 $script:Answer = { $s = @($script:Started | Where-Object { $_.Request.Slot -eq 'Connect' })[-1]; & $s.OnComplete $script:Reply $s.State }
 $script:Press = {
     param([string]$Key, [string]$Modifiers = 'None', [bool]$Repeat)
@@ -116,6 +129,7 @@ $script:XamlUi = {
                 $c
             }
             'TabControl' { [PSCustomObject]@{ SelectedIndex = 0 } }
+            'CheckBox' { & $script:NewCheck $name }
             default { & $script:NewControl $name @{ Text = $node.GetAttribute('Text'); Content = $node.GetAttribute('Content'); Tag = ''; Visibility = 'Collapsed'; DataContext = $null } 'Click' }
         }
     }
@@ -123,6 +137,22 @@ $script:XamlUi = {
 }
 # Bodies for the mocks of Set-GridTable and Add-ShellTab: the real ones need WPF
 $script:FillGrid = { param($Grid, $Table) $Grid.Items = @(if ($null -ne $Table) { $v = New-Object System.Data.DataView $Table; $v }) }
+# For Follow, which adds rows to the table the grid shows: the items are the live view, and the
+# scrolling part tells only its place. Rows fit into the page while there are at most Page
+$script:FillLive = {
+    param($Grid, $Table, $Filter)
+    $view = if ($null -ne $Table) { New-Object System.Data.DataView $Table } else { New-Object System.Data.DataView (New-Object System.Data.DataTable) }
+    $view.RowFilter = $Filter
+    Add-Member -InputObject $view NoteProperty SortDescriptions ([System.Collections.ArrayList]@()) -Force
+    Add-Member -InputObject $view ScriptMethod IndexOf { param($r) for ($i = 0; $i -lt $this.Count; $i++) { if ([object]::ReferenceEquals($this[$i].Row, $r.Row)) { return $i } }; -1 } -Force
+    $Grid.Items = $view
+    $Grid.SelectedItems = @(); $Grid.SelectedItem = $null
+}
+$script:NewScroll = {
+    [PSCustomObject]@{ VerticalOffset = 0; Asked = @() } |
+        Add-Member ScriptMethod ScrollToBottom { $this.Asked += 'end' } -PassThru |
+        Add-Member ScriptMethod ScrollToVerticalOffset { param($o) $this.Asked += "$o"; $this.VerticalOffset = $o } -PassThru
+}
 $script:AddTab = {
     param($Title, $Actions)
     $script:App.Tabs.Add($Actions)

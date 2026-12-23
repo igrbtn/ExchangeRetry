@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ExchangeRetry v0.10.0 - Exchange Transport Manager"
+        Title="ExchangeRetry v0.11.0 - Exchange Transport Manager"
         Style="{DynamicResource ShellWindow}" UseLayoutRounding="True" SnapsToDevicePixels="True">
   <Window.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
@@ -37,6 +37,7 @@
         <Button x:Name="BtnProblems" DockPanel.Dock="Right" Visibility="Collapsed" Style="{DynamicResource BtnProblems}"
                 ToolTip="{Binding Tag, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <TextBlock x:Name="LblRunning" DockPanel.Dock="Right" Style="{DynamicResource RunningText}"/>
+        <TextBlock x:Name="LblFollow" DockPanel.Dock="Right" Style="{DynamicResource RunningText}"/>
         <TextBlock x:Name="LblStatusTime" DockPanel.Dock="Right" Style="{DynamicResource MutedText}"/>
         <TextBlock x:Name="LblStatus" Text="Ready" Style="{DynamicResource StatusText}"/>
       </DockPanel>

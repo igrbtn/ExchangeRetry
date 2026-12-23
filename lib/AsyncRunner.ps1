@@ -93,7 +93,7 @@ function Get-AsyncExchangeModule {
 $script:AsyncInitScriptText = @'
 param([string]$ExchangeRetryLibRoot, [string]$ExchangeRetryWorkDir, [string]$ExchangeRetrySnapin, [string]$ExchangeRetryRemoteModule, [hashtable]$ExchangeRetryLink)
 Set-Location -LiteralPath $ExchangeRetryWorkDir
-foreach ($ExchangeRetryLib in 'Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1') {
+foreach ($ExchangeRetryLib in 'Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1', 'Follow.ps1') {
     . (Join-Path $ExchangeRetryLibRoot $ExchangeRetryLib)
 }
 if ($ExchangeRetrySnapin) {
@@ -201,7 +201,10 @@ function Start-AsyncJob {
         # when it is still wanted. Asked right before the callback.
         [scriptblock]$StaleReason,
         # Runs instead of OnComplete and OnError for such an answer, same arguments
-        [scriptblock]$OnStale
+        [scriptblock]$OnStale,
+        # A read that is repeated all the time (Follow): the job log has only its
+        # failures, and it does not hold up the auto-refresh
+        [switch]$Quiet
     )
 
     $script:AsyncJobId++
@@ -247,6 +250,7 @@ function Start-AsyncJob {
         State       = $State
         StaleReason = $StaleReason
         OnStale     = $OnStale
+        Quiet       = [bool]$Quiet
         Result      = $null
         Error       = $null
         InitError   = $initFailure
@@ -255,7 +259,7 @@ function Start-AsyncJob {
 
     $script:AsyncJobs.Add($job)
 
-    Write-AsyncLog START "#$jobId $Name"
+    if (-not $Quiet) { Write-AsyncLog START "#$jobId $Name" }
     Update-AsyncProgress
 
     return $job
@@ -330,10 +334,10 @@ function Close-AsyncCleaner {
 
 function Get-AwaitedJobCount {
     # Running jobs whose answer is still wanted. A dropped one, such as a cancelled
-    # Connect waiting for its timeout, must not hold up the auto-refresh.
+    # Connect waiting for its timeout, must not hold up the auto-refresh, nor a quiet one.
     [CmdletBinding()]
     param()
-    @($script:AsyncJobs | Where-Object { $_.Status -eq 'Running' -and -not ($_.StaleReason -and "$(& $_.StaleReason $_.State)") }).Count
+    @($script:AsyncJobs | Where-Object { $_.Status -eq 'Running' -and -not $_.Quiet -and -not ($_.StaleReason -and "$(& $_.StaleReason $_.State)") }).Count
 }
 
 function Invoke-AsyncCallback {
@@ -422,7 +426,7 @@ function Update-AsyncJobs {
 
                     if ($job.InitError) { Write-AsyncLog WARN "#$($job.Id) $($job.Name) finished despite runspace init error: $($job.InitError)" }
                     if ($errors.Count -gt 0) { Write-AsyncLog WARN "#$($job.Id) $($job.Name): $($errors[0])" }
-                    Write-AsyncLog DONE "#$($job.Id) $($job.Name) ($([math]::Round($job.Duration.TotalSeconds, 1))s)"
+                    if (-not $job.Quiet) { Write-AsyncLog DONE "#$($job.Id) $($job.Name) ($([math]::Round($job.Duration.TotalSeconds, 1))s)" }
                     Update-AsyncProgress
 
                     Complete-AsyncJob -Job $job -Callback $job.OnComplete -Argument $result

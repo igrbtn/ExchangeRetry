@@ -60,6 +60,8 @@
           <TextBlock Text="Max files:" Style="{DynamicResource LabelText}"/>
           <TextBox x:Name="TxtMaxFiles" Text="50" Width="60" Style="{DynamicResource TextField}" ToolTip="Only the newest files, 1 to 500" AutomationProperties.Name="Max files"/>
           <Button x:Name="BtnLoad" Content="Load &amp; Parse" Style="{DynamicResource BtnPrimary}"/>
+          <CheckBox x:Name="ChkFollow" Content="Follow" Margin="0,0,16,0" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                    ToolTip="Show new lines of the logs as they are written, from the end of the newest file on"/>
           <TextBlock x:Name="LblMaxFiles" Tag="Error" Style="{DynamicResource StateText}" Margin="0,0,8,0"/>
           <!-- Last: it takes the rest of the line and is cut there -->
           <TextBlock x:Name="LblPath" Style="{DynamicResource StateText}"/>
@@ -94,6 +96,7 @@
             <DockPanel>
               <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
               <Button x:Name="BtnExport" Content="Export..." Style="{DynamicResource Btn}"/>
+              <Button x:Name="BtnNew" DockPanel.Dock="Right" Visibility="Collapsed" Style="{DynamicResource BtnPrimary}" ToolTip="Take back the selection and the sorting, and follow the end of the list again"/>
               <TextBlock x:Name="LblBusy" DockPanel.Dock="Right" Text="Reading..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
               <TextBlock Text="{Binding Info}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>

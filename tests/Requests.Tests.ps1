@@ -17,10 +17,13 @@ BeforeDiscovery {
         @{ Fn = 'New-MessageActionRequest'; With = @{ Action = 'RemoveMessage'; Identity = 'EX1\3\1'; WithNDR = $false }; Name = 'RemoveMessages (1)'; Calls = 'Remove-QueueMessages'; Gets = @{ MessageIdentities = 'EX1\3\1'; WithNDR = 'False' } }
         @{ Fn = 'New-MessageTrackingRequest'; With = @{ Start = [datetime]'2026-12-21'; End = [datetime]'2026-12-22'; MessageId = ' <a> '; Sender = 's@x'; Recipient = 'r@x'; Subject = 'hi'; EventId = 'FAIL'; Server = 'EX1', 'EX2'; ScopeError = 'denied' }
             Name = 'MessageTracking'; Calls = 'Get-MessageTrackingRead'; Gets = @{ MessageId = '<a>'; Sender = 's@x'; Recipient = 'r@x'; Subject = 'hi'; EventId = 'FAIL'; Server = 'EX1 EX2'; ScopeError = 'denied'; Start = "$([datetime]'2026-12-21')"; End = "$([datetime]'2026-12-22')" } }
+        @{ Fn = 'New-TrackingFollowRequest'; With = @{ Search = @{ Sender = 's@x' }; Begin = [datetime]'2026-12-21'; Server = 'EX1', 'EX2'; ScopeError = 'denied'; Position = @{ a = 1 } }
+            Name = 'FollowTracking'; Calls = 'Read-TrackingFollow'; Gets = @{ Search = 'System.Collections.Hashtable'; Begin = "$([datetime]'2026-12-21')"; Server = 'EX1 EX2'; ScopeError = 'denied'; Position = 'System.Collections.Hashtable' } }
         @{ Fn = 'New-CrossTraceRequest'; With = @{ MessageId = '<a>'; Server = 'EX1', 'EX2' }; Name = 'CrossTrace <a>'; Calls = 'Trace-CrossServerMessage'; Gets = @{ MessageId = '<a>'; Servers = 'EX1 EX2' } }
         @{ Fn = 'New-ProtocolLogRequest'; With = @{ LogPath = 'p'; MaxFiles = 7; Filter = 'f' }; Name = 'ProtocolLogs'; Calls = 'Parse-SmtpProtocolLog'; Gets = @{ LogPath = 'p'; MaxFiles = '7'; Filter = 'f'; MaxRows = '50000' } }
         @{ Fn = 'New-LogSearchRequest'; With = @{ LogPath = 'p'; Pattern = 'x' }; Name = 'LogSearch'; Calls = 'Search-TransportLogs'; Gets = @{ LogPath = 'p'; Pattern = 'x'; MaxFiles = '50'; MaxRows = '50000' } }
         @{ Fn = 'New-ConnectivityLogRequest'; With = @{ LogPath = 'p'; MaxFiles = 7 }; Name = 'ConnectivityLogs'; Calls = 'Parse-ConnectivityLog'; Gets = @{ LogPath = 'p'; MaxFiles = '7'; MaxRows = '50000' } }
+        @{ Fn = 'New-LogFollowRequest'; With = @{ Slot = 'ProtocolLogs'; LogPath = 'p'; Filter = 'f'; Position = @{ a = 1 }; Field = 'x', 'y' }; Name = 'FollowProtocolLogs'; Calls = 'Read-LogFollow'; Gets = @{ LogPath = 'p'; Filter = 'f'; Position = 'System.Collections.Hashtable'; Field = 'x y' } }
         @{ Fn = 'New-LoggingStatusRequest'; With = @{ Server = 'EX1' }; Name = 'CheckLogging'; Calls = 'Get-TransportLoggingStatus'; Gets = @{ Server = 'EX1' } }
         @{ Fn = 'New-LoggingChangeRequest'; With = @{ Server = 'EX1'; LogType = 'ReceiveProtocol'; View = [PSCustomObject]@{ Action = 'Disable'; NewState = $false; Connectors = @('A', 'B') } }
             Name = 'Disable ReceiveProtocol'; Calls = 'Set-TransportLogging'; Gets = @{ Server = 'EX1'; LogType = 'ReceiveProtocol'; Enabled = 'False'; Connector = 'A B' } }
@@ -38,7 +41,7 @@ BeforeDiscovery {
 
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
-    foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
+    foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
     $script:RequestsAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/Requests.ps1'), [ref]$null, [ref]$null)
     $script:ExchangeSnapin = $null
     $script:GuiText = @(Get-ChildItem (Join-Path $script:RepoRoot 'gui') -Recurse -Filter '*.ps1' | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n"
@@ -55,7 +58,7 @@ BeforeAll {
         $ps = [powershell]::Create()
         try {
             # What builds the table of the answer is the real one
-            foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views') { $null = $ps.AddScript(". '$(Join-Path $script:RepoRoot "lib/$f.ps1")'").Invoke(); $ps.Commands.Clear() }
+            foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow') { $null = $ps.AddScript(". '$(Join-Path $script:RepoRoot "lib/$f.ps1")'").Invoke(); $ps.Commands.Clear() }
             $null = $ps.AddScript("function $Stub { $attributes $($real.ParamBlock.Extent.Text)`n `$global:Got = @{} + `$PSBoundParameters }
                 function Get-ConnectorCertificateBindings { param(`$Failures) }").Invoke()
             $ps.Commands.Clear()
@@ -152,6 +155,16 @@ Describe 'Running jobs' {
         $null = Start-Request -Request $wait
         Get-AwaitedJobCount | Should -Be 1
         Set-AppConnected -Server 'EX1'
+        Get-AwaitedJobCount | Should -Be 0
+        Get-RunningJobCount | Should -Be 1
+        $until = (Get-Date).AddSeconds(30)
+        while ((Get-RunningJobCount) -gt 0 -and (Get-Date) -lt $until) { Update-AsyncJobs; Start-Sleep -Milliseconds 50 }
+    }
+
+    It 'the reads of Follow are quiet: no hold-up of the auto-refresh, and only failures in the job log' {
+        (New-TrackingFollowRequest -Begin (Get-Date)).Quiet | Should -BeTrue
+        (New-LogFollowRequest -Slot 'ProtocolLogs' -LogPath 'p').Quiet | Should -BeTrue
+        $null = Start-Request -Request @{ Name = 'quiet'; Slot = 'MessageTracking'; Quiet = $true; ScriptBlock = { Start-Sleep -Milliseconds 300 }; Parameters = @{} }
         Get-AwaitedJobCount | Should -Be 0
         Get-RunningJobCount | Should -Be 1
         $until = (Get-Date).AddSeconds(30)

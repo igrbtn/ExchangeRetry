@@ -9,8 +9,8 @@ BeforeDiscovery {
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
-    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
-    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Shell', 'tabs/Logs') { . (Join-Path $script:GuiRoot "$n.ps1") }
+    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Shell', 'Follow', 'tabs/Logs') { . (Join-Path $script:GuiRoot "$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
     . (Join-Path $PSScriptRoot 'WpfStandIns.ps1')
@@ -150,11 +150,342 @@ Describe 'Handlers of the Logs tab' {
         Mock Get-XamlElement { & $script:MakeUi }
         Mock Add-CellTip {}
         Mock Set-GridTable { & $script:FillFiltered $Grid $Table $Filter }
-        Mock New-LogGridColumn { $script:RowsAtColumn += @((& $script:Grid).Items.Count); [PSCustomObject]@{ Name = $Column.Name; Header = $Column.Field; IsNumber = $IsNumber } }
+        Mock New-LogGridColumn { $script:RowsAtColumn += @((& $script:Grid).Items.Count); [PSCustomObject]@{ Name = $Column.Name; Header = $Column.Field; IsNumber = $IsNumber; SortDirection = $null } }
         Mock Add-ShellTab { & $script:AddTab $Title $Actions }
         Mock Start-Request { & $script:RealStartRequest @PesterBoundParameters }
         Mock Start-AsyncJob { if ($script:StartFails) { throw $script:StartFails }; . $script:Start }
         & $script:Open
+    }
+
+    Context 'Follow' {
+        BeforeEach {
+            Mock Set-GridTable { & $script:FillLive $Grid $Table $Filter }
+            Mock Get-GridScroll { $script:Scroll }
+            $script:Scroll = & $script:NewScroll
+            foreach ($g in 'GridProtocol', 'GridConnectivity') { $script:Tab[$g] | Add-Member ScriptMethod UnselectAll { $this.SelectedItems = @(); $this.SelectedItem = $null } }
+            $script:FollowDir = & $script:NewFolder "follow-$([guid]::NewGuid().ToString('N'))" ([ordered]@{ 'RECV-1.LOG' = & $script:Smtp 'A' 1, 2 })
+            $script:File = Join-Path $script:FollowDir 'RECV-1.LOG'
+            $script:Append = { param([int[]]$Number, [string]$Mark = 'A') Add-Content -LiteralPath $script:File -Value @(& $script:Smtp $Mark $Number | Select-Object -Skip 1) }
+            $script:F = { $script:App.Logs.Modes[$script:App.Logs.Mode].Follow }
+            # The interval has passed
+            $script:Due = { $f = & $script:F; if ($f.NextAt -ne [datetime]::MaxValue) { $f.NextAt = [datetime]::MinValue }; Invoke-ShellTab -Action Tick }
+            $script:Next = { & $script:Due; & $script:RunJob "Follow$($script:App.Logs.Modes[$script:App.Logs.Mode].Slot)" }
+            $script:On = { param([string]$Filter) $script:Tab.TxtPath.Text = $script:FollowDir; $script:Tab.TxtFilter.Text = $Filter; & $script:Tick 'ChkFollow'; $null = & $script:RunJob "Follow$($script:App.Logs.Modes[$script:App.Logs.Mode].Slot)" }
+            $script:Numbers = { & $script:Cells 'sequence-number' }
+            $script:FollowJobs = { @($script:Jobs | Where-Object { $_.Name -like 'Follow*' }).Count }
+            $script:Notes = { & $script:Told 'Logs' 'Protocol log entries' }
+        }
+
+        It 'shows the end of the log, then each new line once, and says everywhere that it is on' {
+            & $script:On
+            & $script:Numbers | Should -Be '1 2'
+            & $script:Append 3
+            $null = & $script:Next
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '1 2 3'
+            $script:Scroll.Asked[-1] | Should -Be 'end'
+            "$($script:Tab.ChkFollow.IsChecked)|$($script:Ui.LblFollow.Text)|$($script:Tab.LblBusy.Visibility)" | Should -Be 'True|Following: Protocol logs|Collapsed'
+            & $script:HeadNow | Should -Be "Protocol log entries (3)|FOLLOWING since HH:mm:ss | as of HH:mm:ss | Send Protocol (path entered by hand) | 1 file(s) read | $($script:FollowDir)||"
+            # Quiet in the job log and no hold-up for the auto-refresh
+            Should -Invoke Start-AsyncJob -ParameterFilter { $Name -eq 'FollowProtocolLogs' -and $Quiet }
+        }
+
+        It 'reads after the interval, and never while the read before still runs' {
+            $script:App.FollowInterval.TotalSeconds | Should -Be 10
+            & $script:On
+            Invoke-ShellTab -Action Tick
+            & $script:FollowJobs | Should -Be 1
+            & $script:Due
+            & $script:FollowJobs | Should -Be 2
+            & $script:Due; & $script:Due
+            & $script:FollowJobs | Should -Be 2
+            # Not even for another filter: the read that runs has to end first
+            $script:Tab.TxtFilter.Text = 'x'
+            & $script:Click 'BtnLoad'
+            & $script:FollowJobs | Should -Be 2
+            $null = & $script:RunJob 'FollowProtocolLogs'
+            & $script:Due
+            & $script:FollowJobs | Should -Be 3
+        }
+
+        It 'an earlier load does not land in the table of Follow, also while a read before still runs' {
+            & $script:On
+            & $script:Due
+            $old = & $script:JobOf 'FollowProtocolLogs'
+            & $script:Tick 'ChkFollow'
+            & $script:Click 'BtnLoad'
+            $load = $script:Jobs[-1]
+            $load.Name | Should -Not -BeLike 'Follow*'
+            & $script:Tick 'ChkFollow'
+            & $script:FollowJobs | Should -Be 2
+            $p = $load.Parameters
+            & $script:Tell $load @(& $load.ScriptBlock @p) '' | Should -Be 'dropped'
+            $m = $script:App.Logs.Modes.Protocol
+            "$($m.Followed) $($m.Follow.On) $($m.Grid.Items.Count)" | Should -Be 'True True 0'
+            $null = & $script:Tell $old $null 'late'
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '1 2'
+            & $script:HeadNow | Should -Match 'FOLLOWING since'
+        }
+
+        It 'goes on at once when a read could not take everything' {
+            & $script:On
+            $script:FollowReadBytes = 10
+            try { & $script:Append 3; & $script:Append 4; $null = & $script:Next } finally { $script:FollowReadBytes = 4MB }
+            (& $script:F).More = $true; (& $script:F).NextAt = Get-Date
+            Invoke-ShellTab -Action Tick
+            & $script:FollowJobs | Should -Be 3
+        }
+
+        It 'another filter reads again from where Follow began: no line that matches is lost' {
+            & $script:On
+            & $script:Append 3
+            $null = & $script:Next
+            & $script:Append 4, 13
+            $script:Tab.TxtFilter.Text = 'A3'
+            $script:Tab.BtnLoad.Content | Should -Be 'Load & Parse'
+            & $script:Click 'BtnLoad'
+            $null = & $script:RunJob 'FollowProtocolLogs'
+            & $script:Numbers | Should -Be '3'
+            & $script:Append 31, 5
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '3 31'
+            & $script:HeadNow | Should -Match "FOLLOWING since .* filter 'A3'"
+            (& $script:F).On | Should -BeTrue
+        }
+
+        It 'an answer to the filter before is not shown' {
+            & $script:On
+            & $script:Append 3
+            & $script:Due
+            $old = & $script:JobOf 'FollowProtocolLogs'
+            $script:Tab.TxtFilter.Text = 'A2'
+            & $script:Click 'BtnLoad'
+            $p = $old.Parameters
+            $null = & $script:Tell $old @(& $old.ScriptBlock @p)
+            (& $script:Grid).Items.Count | Should -Be 0
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '2'
+        }
+
+        It 'Connectivity takes the filter over while it is typed' {
+            & $script:Mode 1
+            & $script:On
+            & $script:Numbers | Should -Be '1 2'
+            $script:Tab.TxtFilter.Text = 'a2'
+            & $script:TickLate
+            $null = & $script:RunJob 'FollowConnectivityLogs'
+            & $script:Numbers | Should -Be '2'
+            & $script:Append 3, 22
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '2 22'
+        }
+
+        It 'stands still and counts: <Why>' -TestCases @(@{ Why = 'a row is selected' }, @{ Why = 'the operator has scrolled up' }, @{ Why = 'the table is sorted' }) {
+            param($Why)
+            & $script:On
+            $g = & $script:Grid
+            switch ($Why) {
+                'a row is selected' { & $script:Pick 0 }
+                'the operator has scrolled up' { Set-FollowScroll -Follow (& $script:F) -Moved -1 -Offset 0 -End 5 }
+                'the table is sorted' { [void]$g.Items.SortDescriptions.Add('x') }
+            }
+            $script:Scroll.Asked = @()
+            & $script:Append 3, 4
+            $null = & $script:Next
+            & $script:Append 5
+            $null = & $script:Next
+            $script:Scroll.Asked | Should -Not -Contain 'end'
+            "$($script:Tab.BtnNew.Visibility) $($script:Tab.BtnNew.Content)" | Should -Be 'Visible 3 new rows, go to the end'
+            & $script:Click 'BtnNew'
+            "$($g.SelectedItems.Count) $($g.Items.SortDescriptions.Count) $($script:Tab.BtnNew.Visibility) $($script:Scroll.Asked[-1])" | Should -Be '0 0 Collapsed end'
+            & $script:Append 6
+            $null = & $script:Next
+            $script:Tab.BtnNew.Visibility | Should -Be 'Collapsed'
+        }
+
+        It 'new rows and another height are no scrolling of the operator' {
+            & $script:On
+            $f = & $script:F
+            Set-FollowScroll -Follow $f -Grown 5 -Offset 0 -End 5
+            Set-FollowScroll -Follow $f -Resized -3 -Offset 2 -End 5
+            $f.AtEnd | Should -BeTrue
+            Set-FollowScroll -Follow $f -Moved -2 -Offset 3 -End 5
+            $f.AtEnd | Should -BeFalse
+            $f.AtEnd = $true
+            # Rows count as parts in the height, so it changes a little while the operator scrolls
+            Set-FollowScroll -Follow $f -Moved -600 -Resized 0.4 -Offset 400 -End 1000
+            $f.AtEnd | Should -BeFalse
+            $f.AtEnd = $true
+            Set-FollowScroll -Follow $f -Moved -600 -Grown 5 -Offset 400 -End 1005
+            $f.AtEnd | Should -BeFalse
+            $f.New = 4
+            Set-FollowScroll -Follow $f -Moved 2 -Offset 5 -End 5
+            $f.AtEnd | Should -BeTrue
+            Invoke-ShellTab -Action Tick
+            $script:Tab.BtnNew.Visibility | Should -Be 'Collapsed'
+        }
+
+        It 'keeps the latest rows; a selected row keeps its text and its place while older ones go' {
+            $script:FollowMaxRows = 4
+            try {
+                & $script:On
+                & $script:Append 3, 4
+                $null = & $script:Next
+                & $script:Pick 3
+                $script:Scroll.VerticalOffset = 2.6
+                & $script:Append 5, 6
+                $null = & $script:Next
+                & $script:Numbers | Should -Be '3 4 5 6'
+                # Also the part of the first row that is above the edge
+                [math]::Round($script:Scroll.VerticalOffset, 3) | Should -Be 0.6
+                & $script:HeadNow | Should -Match '^Protocol log entries \(4\)\|FOLLOWING .*\| 2 older row\(s\) cut off \|'
+                & $script:Handlers['GridProtocol.SelectionChanged']
+                $script:Tab.TxtDetail.Text | Should -Match 'sequence-number: 4'
+                @(Get-ShownLogRow | ForEach-Object { $_.'sequence-number' }) -join ' ' | Should -Be '3 4 5 6'
+            } finally { $script:FollowMaxRows = 5000 }
+        }
+
+        It 'ends when <Why>' -TestCases @(
+            @{ Why = 'the path was changed'; Do = { $script:Tab.TxtPath.Text = 'elsewhere' } }
+            @{ Why = 'the log type was changed'; Do = { & $script:Type 'Receive Protocol' } }
+            @{ Why = 'the connection was changed'; Do = { Disconnect-Shell } }
+        ) {
+            param($Why, $Do)
+            & $script:Connect
+            & $script:On
+            & $Do
+            Invoke-ShellTab -Action Tick
+            "$((& $script:F).On)|$($script:Tab.ChkFollow.IsChecked)|$($script:Ui.LblFollow.Text)" | Should -Be 'False|False|'
+            $n = & $script:FollowJobs
+            & $script:Due
+            & $script:FollowJobs | Should -Be $n
+            if ($Why -ne 'the connection was changed') { $script:Ui.LblStatus.Text | Should -Be "Protocol logs: Follow is off, $Why" }
+        }
+
+        It 'a read that waits for a silent server does not hold up the next connection' {
+            & $script:Connect
+            & $script:On
+            & $script:Due
+            $old = & $script:JobOf 'FollowProtocolLogs'
+            Disconnect-Shell
+            & $script:Connect
+            $n = & $script:FollowJobs
+            & $script:On
+            & $script:FollowJobs | Should -Be ($n + 1)
+            & $script:Due
+            $new = & $script:FollowJobs
+            # The late end of the old one frees nothing
+            & $script:Tell $old $null 'timeout'
+            & $script:Due
+            & $script:FollowJobs | Should -Be $new
+        }
+
+        It 'an answer that arrives after the path was changed is not shown' {
+            & $script:On
+            & $script:Append 3
+            & $script:Due
+            $script:Tab.TxtPath.Text = 'elsewhere'
+            $null = & $script:RunJob 'FollowProtocolLogs'
+            & $script:Numbers | Should -Be '1 2'
+            (& $script:F).On | Should -BeFalse
+        }
+
+        It 'goes on while another mode is open, and the switch belongs to the open one' {
+            & $script:On
+            & $script:Mode 1
+            "$($script:Tab.ChkFollow.IsChecked) $($script:Tab.ChkFollow.Visibility)" | Should -Be 'False Visible'
+            & $script:Append 3
+            $script:App.Logs.Modes.Protocol.Follow.NextAt = [datetime]::MinValue
+            Invoke-ShellTab -Action Tick
+            $null = & $script:RunJob 'FollowProtocolLogs'
+            $script:Tab.ChkFollow.IsChecked | Should -BeFalse
+            & $script:Mode 2
+            $script:Tab.ChkFollow.Visibility | Should -Be 'Collapsed'
+            & $script:Mode 0
+            $script:Tab.ChkFollow.IsChecked | Should -BeTrue
+            & $script:Numbers | Should -Be '1 2 3'
+        }
+
+        It 'a failure keeps the rows and tells since when; then it goes on without a gap' {
+            & $script:On
+            & $script:Due
+            $f = & $script:F
+            $f.AsOf = [datetime]'2026-12-23T09:08:07'
+            # The folder is of this computer, whatever server the window is connected to
+            $script:AppState.Server = 'EX1'
+            $null = & $script:Tell (& $script:JobOf 'FollowProtocolLogs') $null 'network away'
+            & $script:Numbers | Should -Be '1 2'
+            & $script:Notes | Should -Be 'Incomplete This computer: network away (no data since 09:08:07)'
+            $script:Ui.LblStatus.Text | Should -Be 'Protocol logs: no data since 09:08:07, network away'
+            foreach ($i in 1..4) { & $script:Due; $null = & $script:Tell (& $script:JobOf 'FollowProtocolLogs') $null 'network away' }
+            ($f.NextAt - (Get-Date)).TotalSeconds | Should -BeGreaterThan 55
+            ($f.NextAt - (Get-Date)).TotalSeconds | Should -BeLessThan 61
+            & $script:Append 3
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '1 2 3'
+            & $script:Notes | Should -BeNullOrEmpty
+            $script:Ui.LblStatus.Text | Should -Be 'Protocol logs: reading again, from where it stopped'
+        }
+
+        It 'a gap stays in Problems as long as its rows are on the screen' {
+            & $script:On
+            Remove-Item $script:File
+            $script:File = Join-Path $script:FollowDir 'RECV-2.LOG'
+            Set-Content $script:File (& $script:Smtp 'B' 7)
+            $null = & $script:Next
+            & $script:Append 8 'B'
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '1 2 7 8'
+            & $script:Notes | Should -Match '^Incomplete This computer: RECV-1.LOG is gone \(rows written to it after'
+            & $script:Tick 'ChkFollow'
+            & $script:Notes | Should -Match 'RECV-1.LOG is gone'
+            & $script:HeadNow | Should -Match '\|Followed from HH:mm:ss to HH:mm:ss \|'
+            & $script:LoadAll
+            & $script:Notes | Should -BeNullOrEmpty
+        }
+
+        It 'a read without an answer is told after a while' {
+            & $script:On
+            & $script:Due
+            (& $script:F).ReadAt = (Get-Date).AddSeconds(-31)
+            Invoke-ShellTab -Action Tick
+            & $script:Notes | Should -Match 'the read that began at \d\d:\d\d:\d\d has no answer yet \(no data since'
+            $null = & $script:RunJob 'FollowProtocolLogs'
+            & $script:Notes | Should -BeNullOrEmpty
+        }
+
+        It 'a first read that fails is a failed load, and Follow is off' {
+            $script:Tab.TxtPath.Text = Join-Path $TestDrive 'gone'
+            & $script:Tick 'ChkFollow'
+            $null = & $script:RunJob 'FollowProtocolLogs'
+            "$((& $script:F).On)|$($script:Tab.ChkFollow.IsChecked)|$($script:Ui.LblFollow.Text)" | Should -Be 'False|False|'
+            & $script:HeadNow | Should -Match '!Failed This computer: '
+        }
+
+        It 'without a path it does not start' {
+            $script:Tab.TxtPath.Text = ''
+            & $script:Tick 'ChkFollow'
+            "$($script:Tab.ChkFollow.IsChecked) $(& $script:FollowJobs)" | Should -Be 'False 0'
+        }
+
+        It 'a load after Follow has the table for itself' {
+            & $script:On
+            & $script:Tick 'ChkFollow'
+            & $script:LoadAll
+            & $script:HeadNow | Should -Match '^Protocol log entries \(2\)\|Send Protocol'
+            $null = & $script:Due
+            & $script:FollowJobs | Should -Be 1
+        }
+
+        It 'a field that comes later gets its column, and the rows stay' {
+            & $script:On
+            Add-Content $script:File '#Fields: date-time,session-id,sequence-number,extra', '2026,s,9,more'
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '1 2 9'
+            & $script:Cells 'extra' | Should -Be '  more'
+            (& $script:Grid).Columns[-1].Name | Should -Be 'extra'
+        }
     }
 
     Context 'Modes' {

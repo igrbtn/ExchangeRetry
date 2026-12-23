@@ -246,6 +246,8 @@
     <Setter Property="CanUserAddRows" Value="False"/>
     <Setter Property="CanUserResizeRows" Value="False"/>
     <Setter Property="HeadersVisibility" Value="Column"/>
+    <!-- A table filled for the first time on a hidden tab makes rows with an empty header of 6 px -->
+    <Setter Property="RowHeaderWidth" Value="0"/>
     <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource BrushLine}"/>
     <Setter Property="VerticalGridLinesBrush" Value="{DynamicResource BrushLine}"/>
     <Setter Property="Background" Value="White"/>

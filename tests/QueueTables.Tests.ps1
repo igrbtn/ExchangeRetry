@@ -2,7 +2,7 @@
 
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
-    foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
+    foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
     $script:Led = '[{LED=451 4.4.0 DNS query failed};{MSG=};{FQDN=};{IP=};{LRT=}]'
     function script:New-TestQueue {
         param($Identity = 'EX1\3', $Status = 'Retry', $Count = 5, $Hop = 'x.test', $Err = $script:Led, $Next = [datetime]'2026-12-22T10:00:00')
@@ -213,7 +213,7 @@ Describe 'A read with its table' {
             param([hashtable]$Request, [string]$Fake)
             $ps = [powershell]::Create()
             try {
-                foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views') { $null = $ps.AddScript(". '$(Join-Path $script:RepoRoot "lib/$f.ps1")'").Invoke(); $ps.Commands.Clear() }
+                foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow') { $null = $ps.AddScript(". '$(Join-Path $script:RepoRoot "lib/$f.ps1")'").Invoke(); $ps.Commands.Clear() }
                 $null = $ps.AddScript($Fake).Invoke(); $ps.Commands.Clear()
                 $null = $ps.AddScript($Request.ScriptBlock)
                 foreach ($k in $Request.Parameters.Keys) { $null = $ps.AddParameter($k, $Request.Parameters[$k]) }

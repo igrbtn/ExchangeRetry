@@ -71,11 +71,12 @@
   ExchangeRetry.ps1 (WPF window)        ExchangeTrace.ps1 (command line)
   gui/Shell.ps1, gui/tabs, gui/xaml           |
   gui/XamlLoader.ps1, gui/Dialogs.ps1,        |
-  gui/Tables.ps1, gui/ResultWindow.ps1        |
+  gui/Tables.ps1, gui/ResultWindow.ps1,       |
+  gui/Follow.ps1                              |
         |                                     |
         v                                     v
   lib/ without controls: Connection (states, texts, connect and disconnect),
-  AppState, Requests, Views, AsyncRunner, Monitoring, Core, Diagnostics
+  AppState, Requests, Views, Follow, AsyncRunner, Monitoring, Core, Diagnostics
 ```
 
 The command line loads `lib/Core.ps1` only. How the window is built and why: `docs/gui-wpf.md`.

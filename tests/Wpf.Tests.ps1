@@ -9,8 +9,8 @@ BeforeDiscovery {
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
-    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
-    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Shell', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
+    foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Shell', 'Follow', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
 
@@ -87,6 +87,11 @@ Describe 'XAML files' {
         @($sizes | Where-Object { $_ -notmatch '^Theme\.xaml \w+ [\d.]+pt$' }) | Should -BeNullOrEmpty
         $sizes | Should -Contain 'Theme.xaml Window 11pt'
         $sizes | Should -Contain 'Theme.xaml DataGrid 10.5pt'
+    }
+
+    It 'give the rows of a table no room for a row header: it shifted rows made on a hidden tab' {
+        $theme = & $script:ReadXml ($script:XamlFiles | Where-Object Name -EQ 'Theme.xaml')
+        $theme.SelectSingleNode('//*[local-name()="Style" and @TargetType="DataGrid"]/*[@Property="RowHeaderWidth"]/@Value').Value | Should -Be '0'
     }
 }
 
