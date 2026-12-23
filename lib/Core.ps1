@@ -1463,7 +1463,9 @@ function Get-TrackingEventsForPeriod {
         the Summary report and the CLI summary, so their figures agree (W1).
     .OUTPUTS
         Events: the events; Errors: 'server: reason' per server that failed;
-        Complete: $false when a server failed.
+        Complete: $false when a server failed; Counts: Server and Events for each
+        server that was read. ServerHostname of an event is not always the server
+        that logged it: SEND has the next hop there, AGENTINFO nothing.
     #>
     [CmdletBinding()]
     param(
@@ -1478,7 +1480,9 @@ function Get-TrackingEventsForPeriod {
 
     $events = [System.Collections.Generic.List[object]]::new()
     $errors = @()
+    $counts = @()
     foreach ($srv in $targets) {
+        $before = $events.Count
         $params = @{
             Start       = $Start
             ResultSize  = 'Unlimited'
@@ -1488,6 +1492,7 @@ function Get-TrackingEventsForPeriod {
         if ($srv) { $params['Server'] = $srv }
         try {
             foreach ($entry in (Get-MessageTrackingLog @params)) { $events.Add($entry) }
+            $counts += [PSCustomObject]@{ Server = $(if ($srv) { $srv } else { 'local' }); Events = $events.Count - $before }
         }
         catch {
             $errors += "$(if ($srv) { $srv } else { 'local' }): $_"
@@ -1500,6 +1505,7 @@ function Get-TrackingEventsForPeriod {
         Events   = $events.ToArray()
         Errors   = $errors
         Complete = ($errors.Count -eq 0)
+        Counts   = @($counts)
     }
 }
 
@@ -3225,7 +3231,9 @@ function Get-TransportReportData {
                 [void]$sb.AppendLine("  $($ec.Name): $($ec.Count)")
             }
 
-            $ds = Get-DeliveryStats -TrackingData $allLogs.ToArray()
+            # Folding the events is the expensive part: once for the figures and the senders (R1)
+            $messages = @(Get-MessageSummary -TrackingData $allLogs.ToArray())
+            $ds = Get-DeliveryStats -TrackingData $allLogs.ToArray() -Messages $messages
             [void]$sb.AppendLine('')
             [void]$sb.AppendLine('Messages:')
             [void]$sb.AppendLine("  Accepted  : $($ds.Messages)")
@@ -3238,26 +3246,22 @@ function Get-TransportReportData {
             [void]$sb.AppendLine("Recipients: $($ds.Recipients) ($($ds.RecipientsDelivered) delivered, $($ds.RecipientsFailed) failed, $($ds.RecipientsPending) pending)")
             [void]$sb.AppendLine("Delivery Rate: $(Format-DeliveryRate -Stats $ds)")
 
-            # By server breakdown
-            $byServer = $allLogs | Group-Object ServerHostname
+            # By the server whose log has the event
             [void]$sb.AppendLine('')
             [void]$sb.AppendLine('By Server:')
-            foreach ($s in $byServer) {
-                [void]$sb.AppendLine("  $($s.Name): $($s.Count) events")
+            foreach ($s in $read.Counts) {
+                [void]$sb.AppendLine("  $($s.Server): $($s.Events) events")
             }
 
-            # Top 20 senders
-            # No Group-Object: too slow with many different senders (S7)
-            $bySender = @{}
-            foreach ($entry in $allLogs) { if ($entry.Sender) { $bySender["$($entry.Sender)"]++ } }
-            $topSenders = $bySender.GetEnumerator() |
-                Sort-Object @{ E = { $_.Value }; Descending = $true }, @{ E = { $_.Key } } |
+            # Top 20 senders, messages as in the statistics table By Sender
+            $topSenders = Get-SenderStatistics -Messages $messages |
+                Sort-Object @{ E = { $_.Messages }; Descending = $true }, @{ E = { $_.Sender } } |
                 Select-Object -First 20
 
             [void]$sb.AppendLine('')
             [void]$sb.AppendLine('Top 20 Senders:')
             foreach ($ts in $topSenders) {
-                [void]$sb.AppendLine("  $($ts.Value) msg  $($ts.Key)")
+                [void]$sb.AppendLine("  $($ts.Messages) msg  $($ts.Sender)")
             }
 
             # Recent failures
