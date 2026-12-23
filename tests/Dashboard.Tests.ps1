@@ -190,7 +190,7 @@ Describe 'Handlers of the Dashboard tab' {
         "$($script:Tab.Page.VerticalOffset) $($wheel.Handled)" | Should -Be '148 False'
     }
 
-    It 'Ctrl+E has nothing to export, as in the old window' {
+    It 'Ctrl+E has nothing to export' {
         & $script:Press 'E' 'Control' | Should -BeTrue
         $script:Ui.LblStatus.Text | Should -Be 'Ctrl+E: No export for this tab'
     }

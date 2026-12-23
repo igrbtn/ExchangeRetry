@@ -21,7 +21,7 @@ Describe 'Views.ps1 does not know the window' {
     }
 
     It 'is loaded by the window and by every job runspace' {
-        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1')) | Should -Match "foreach \(\`$libName in @\([^)]*'Views\.ps1'"
+        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1')) | Should -Match "'lib/Views\.ps1'"
         [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'lib/AsyncRunner.ps1')) | Should -Match "foreach \(\`$ExchangeRetryLib in [^)]*'Views\.ps1'"
     }
 }
@@ -208,14 +208,14 @@ Describe 'Dashboard panels' {
         ($q.Statuses | Where-Object Status -EQ 'Suspended').Level | Should -Be 'Warning'
     }
 
-    It 'the alerts are those of the old window, the worst first, with a count' {
+    It 'the alerts are those of the rules, the worst first, with a count' {
         $d = Get-DashboardData -Server 'EX01'
-        $old = Get-AlertsView -Alerts (Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats)
+        $rules = Get-AlertsView -Alerts (Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats)
         $a = (Get-DashboardView -Data $d).Alerts
-        "$($a.Label) $($a.Level) $($a.Summary)" | Should -Be "$($old.Label) $($old.Level) Critical: 1, Warning: 2, Check: 1"
+        "$($a.Label) $($a.Level) $($a.Summary)" | Should -Be "$($rules.Label) $($rules.Level) Critical: 1, Warning: 2, Check: 1"
         # The last hour of the fixture is below the threshold too, which the rules do not judge
         $a.Rows[3].Message | Should -Match '^Delivery rate of the last hour '
-        ($a.Rows[0..2] | ForEach-Object { "$($_.Name): $($_.Message)" }) | Should -Be @(Get-Lines $old.Text | ForEach-Object { $_ -replace '^\S+ \S+ - ' })[2, 0, 1]
+        ($a.Rows[0..2] | ForEach-Object { "$($_.Name): $($_.Message)" }) | Should -Be @(Get-Lines $rules.Text | ForEach-Object { $_ -replace '^\S+ \S+ - ' })[2, 0, 1]
         ($a.Rows | ForEach-Object Level) | Should -Be @('Error', 'Warning', 'Warning', 'Warning')
         $a.Rows[0].Time | Should -Match '^\d\d:\d\d:\d\d$'
     }
@@ -447,11 +447,10 @@ Describe 'Log views' {
     }
 
     It 'every type offered by the window is known' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
-        foreach ($combo in 'cmbProtoType', 'cmbLogType') {
-            $m = [regex]::Match($gui, "\`$$combo\.Items\.AddRange\(@\(([^)]+)\)\)")
-            $m.Success | Should -BeTrue
-            foreach ($type in ($m.Groups[1].Value -split ',' | ForEach-Object { $_.Trim().Trim("'") } | Where-Object { $_ -notin 'Custom...', 'Pipeline Tracing' })) {
+        foreach ($mode in 'Protocol', 'Connectivity', 'Search') {
+            $types = @(Get-LogTypeName -Mode $mode)
+            $types.Count | Should -BeGreaterThan 0
+            foreach ($type in ($types | Where-Object { $_ -notin 'Custom...', 'Pipeline Tracing' })) {
                 Get-LogTypePath -Paths $script:Paths -LogType $type | Should -Not -BeNullOrEmpty -Because $type
             }
         }

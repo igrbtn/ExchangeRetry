@@ -4,13 +4,6 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
     $script:ExchangeSnapin = $null
-    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
-    $script:Assigned = {
-        param([string]$Name)
-        $a = $script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq "`$$Name" -and
-            $n.Right -is [System.Management.Automation.Language.CommandExpressionAst] -and $n.Right.Expression -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true)
-        [scriptblock]::Create($a.Right.Expression.ScriptBlock.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
-    }
     $script:Read = { param($Value, $Slot = 'Queues') @{ Name = "read $Value"; Slot = $Slot; ScriptBlock = { param($V) $V }; Parameters = @{ V = $Value } } }
     $script:Finish = {
         $until = (Get-Date).AddSeconds(60)
@@ -181,46 +174,13 @@ Describe 'Connect' {
     }
 
     It 'a failure keeps the earlier connection, and says Connection failed without one' {
-        function script:Update-StatusBar { param($Text) }
-        $btnConnect = [PSCustomObject]@{ Enabled = $false }
-        $btnDisconnect = [PSCustomObject]@{ Visible = $true }
-        $txtServer = [PSCustomObject]@{ Text = 'bad' }
-        $lblConnStatus = [PSCustomObject]@{ Text = ''; ForeColor = $null }
-        # Colours exist on Windows only
-        $code = (& $script:Assigned 'showConnection').ToString() -replace '\[System\.Drawing\.Color\]::(FromArgb\([^)]*\)|\w+)', "''"
-        $show = [scriptblock]::Create($code)
         . (Join-Path $script:RepoRoot 'lib/Connection.ps1')
-        $fail = { param($Server, $Reason) & $show (Get-ConnectionView -Step Failed -Server $Server -Reason $Reason) }
-        & $fail 'bad' 'no answer'
-        $lblConnStatus.Text | Should -Be 'Connection failed'
-        $btnConnect.Enabled | Should -BeTrue
+        $v = Get-ConnectionView -Step Failed -Server 'bad' -Reason 'no answer'
+        "$($v.Text)|$($v.CanConnect)" | Should -Be 'Connection failed|True'
         Set-AppConnected -Server 'EX1'
         $generation = $script:AppState.Generation
-        & $fail 'bad' 'no answer'
-        $lblConnStatus.Text | Should -Match 'Connected: EX1'
-        $txtServer.Text | Should -Be 'EX1'
+        $v = Get-ConnectionView -Step Failed -Server 'bad' -Reason 'no answer'
+        "$($v.Text)|$($v.Server)" | Should -Be 'Connected: EX1 (connect to bad failed)|EX1'
         $script:AppState.Generation | Should -Be $generation
-    }
-}
-
-Describe 'The window' {
-    It 'takes the stamp of an action before the question and checks it after' {
-        foreach ($n in 'runQueueAction', 'runMessageAction') {
-            $c = (& $script:Assigned $n).ToString()
-            $c.IndexOf('New-RequestStamp') | Should -BeGreaterThan 0 -Because $n
-            $c.IndexOf('New-RequestStamp') | Should -BeLessThan $c.IndexOf("'YesNo'") -Because $n
-            $c.IndexOf("'YesNo'") | Should -BeLessThan $c.IndexOf('$testSameConnection $stamp') -Because $n
-            $c.IndexOf('$testSameConnection $stamp') | Should -BeLessThan $c.IndexOf('Start-Request') -Because $n
-            $c | Should -Match 'Start-Request .*-Stamp \$stamp' -Because $n
-        }
-    }
-
-    It 'every control and variable emptied on a connection change exists' {
-        $text = $script:Ast.Extent.Text
-        $clear = & $script:Assigned 'clearServerTabs'
-        $names = @($clear.Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and "$n" -cmatch '^\$(dgv|lbl|txt|bar)[A-Z]' }, $true) | ForEach-Object { "$_" } | Select-Object -Unique)
-        $names.Count | Should -BeGreaterThan 30
-        foreach ($n in $names) { $text | Should -Match "$([regex]::Escape($n))\s*=" -Because $n }
-        foreach ($m in [regex]::Matches($clear.ToString(), "'((Last|ConnLog)\w+)'")) { $text | Should -Match "\`$script:$($m.Groups[1].Value)\s*=" }
     }
 }

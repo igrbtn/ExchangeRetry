@@ -69,8 +69,14 @@ Describe 'Tables' {
     }
 }
 
-Describe 'The filter finds what the filter of the old window finds' {
-    It '<Text>' -TestCases @(@{ Text = 'RETRY' }, @{ Text = '100%' }, @{ Text = '*' }, @{ Text = '[10' }, @{ Text = ']' }, @{ Text = "o'k" }, @{ Text = 'dns query' }, @{ Text = 'LED=' }, @{ Text = '12/22' }, @{ Text = 'nothing' }, @{ Text = '' }) {
+Describe 'The filter finds a part of any value, literally and without regard to case' {
+    It "'<Text>': <Want>" -TestCases @(
+        @{ Text = 'RETRY'; Want = 'EX1\3' }, @{ Text = '100%'; Want = 'EX1\5' }, @{ Text = '*'; Want = 'EX1\5' }, @{ Text = '[10'; Want = 'EX1\4' }
+        @{ Text = ']'; Want = 'EX1\3', 'EX1\4' }, @{ Text = "o'k"; Want = 'EX1\5' }, @{ Text = 'dns query'; Want = 'EX1\3' }, @{ Text = 'LED='; Want = 'EX1\3' }
+        @{ Text = 'nothing'; Want = @() }, @{ Text = ''; Want = 'EX1\3', 'EX1\4', 'EX1\5' }
+        # B12: a name of a column is no value
+        @{ Text = 'Status'; Want = @() }, @{ Text = 'Identity'; Want = @() }
+    ) {
         $queues = @(
             New-TestQueue
             New-TestQueue -Identity 'EX1\4' -Hop '[10.66.66.1]' -Err '' -Status 'Ready' -Next $null
@@ -78,7 +84,7 @@ Describe 'The filter finds what the filter of the old window finds' {
         )
         $view = New-Object System.Data.DataView (ConvertTo-QueueTable $queues)
         $view.RowFilter = ConvertTo-RowFilter -Text $Text
-        @($view | ForEach-Object { $_['Identity'] }) | Should -Be @(Select-RowByText -Data $queues -Text $Text | ForEach-Object Identity)
+        @($view | ForEach-Object { $_['Identity'] }) | Should -Be @($Want)
     }
 }
 

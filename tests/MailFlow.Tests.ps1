@@ -160,7 +160,7 @@ Describe 'Alerts (N6, N7, N8, N14)' {
         @($alerts | Where-Object { $_.Message -match "'EX01\\6' is Suspended" }).Count | Should -Be 1
     }
 
-    It 'puts each alert on its own line for a WinForms TextBox' {
+    It 'puts each alert on its own line, as a text box needs it' {
         $a = @(
             @{ Level = 'Warning'; Message = 'one'; Timestamp = Get-Date }
             @{ Level = 'Critical'; Message = 'two'; Timestamp = Get-Date }

@@ -595,6 +595,19 @@ Describe 'Handlers of the Queues tab' {
             $script:Ui.LblStatus.Text | Should -Match "SuspendQueue 'EX1\\3': done"
         }
 
+        It 'after a reconnect to the same server the outcome is shown and the tab is read again' {
+            & $script:Open
+            & $script:Click 'BtnSuspendQueue'
+            $act = (& $script:Acts)[0]
+            $script:Ui.CmbServer.Text = 'EX1'
+            & $script:Connect
+            $script:Started = @()
+            & $script:Finish $act @([PSCustomObject]@{ Success = $true })
+            $script:OpLog[-1] | Should -Be 'SuspendQueue|EX1\3|OK'
+            $script:Tab.LblAction.Text | Should -Match "SuspendQueue 'EX1\\3': done"
+            @($script:Started | ForEach-Object { $_.Request.Slot }) | Should -Contain 'Queues'
+        }
+
         It 'an outcome for the earlier server that is not good is said in a box' {
             & $script:Open
             & $script:Click 'BtnSuspendQueue'
@@ -684,11 +697,10 @@ Describe 'Queues.xaml' {
         }
     }
 
-    It 'messages are resumed, the word Retry stands only on the queue; the old window keeps its label' {
+    It 'messages are resumed, the word Retry stands only on the queue' {
         $said = { param($n, $a) $script:Xml.SelectSingleNode("//*[@*[local-name()='Name']='$n']").GetAttribute($a) }
         "$(& $said 'BtnRetryMsg' 'Content')|$(& $said 'MnuRetryMsg' 'Header')" | Should -Be 'Resume Selected|Resume'
         @($script:Xml.SelectNodes('//@Content | //@Header') | Where-Object { $_.Value -cmatch 'Retry' -and $_.Value -ne 'Retry Queue' }).Count | Should -Be 0
-        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1')) | Should -Match "New-Btn -Text 'Retry Selected'"
     }
 
     It 'Remove looks different and stands apart, no table is in a page without a height' {

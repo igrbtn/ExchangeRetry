@@ -1,9 +1,5 @@
 # Findings of the v0.7.7 and v0.7.8 review (T-33). Event sequences of R2, R6 and R8
 # are the ones Exchange logged in the lab, with other addresses.
-BeforeDiscovery {
-    $script:HasWinForms = $PSVersionTable.PSEdition -eq 'Desktop'
-}
-
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
@@ -32,17 +28,6 @@ BeforeAll {
     function script:Get-SendConnector { [CmdletBinding()] param() [PSCustomObject]@{ Name = 'Out'; Enabled = $true; ProtocolLoggingLevel = 'None'; TlsCertificateName = $null } }
     function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) [PSCustomObject]@{ Name = 'In'; Enabled = $true; ProtocolLoggingLevel = 'None' } }
     function script:Get-MessageTrackingLog { [CmdletBinding()] param($Server, $Start, $End, $ResultSize, $EventId, $MessageId, $Sender, $Recipients, $MessageSubject) }
-
-    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
-    $script:Job = {
-        param([string]$Name)
-        @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and
-            $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match "New-${Name}Request" }, $true))
-    }
-    $script:Assigned = {
-        param([string]$Variable)
-        $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($a.Left)" -eq "`$$Variable" }, $true).Extent.Text
-    }
 }
 
 Describe 'R1: Statistics fold the events once' {
@@ -203,16 +188,6 @@ Describe 'R3: a server that did not answer is named' {
     It 'the Queues report names EX02' {
         Get-TransportReportData -ReportType Queues -Server 'EX01', 'EX02' | Out-String | Should -Match 'INCOMPLETE, servers not read: EX02'
     }
-
-    It 'the GUI passes it on: Dashboard to the alerts, Queues tab to its label' {
-        $dash = (& $script:Job 'Dashboard')[0].Extent.Text
-        $dash | Should -Match '-QueueIncomplete \$qPart'
-        $q = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'New-QueuesRequest' }, $true))
-        $q.Count | Should -Be 1
-        # The text with INCOMPLETE itself is checked in Views.Tests.ps1
-        $q[0].Extent.Text | Should -Match 'Get-QueueStateView -Errors \$read\.Errors'
-        $q[0].Extent.Text | Should -Match 'lblQueueState\.Text = \$view\.Text'
-    }
 }
 
 Describe 'R4, R5: the CLI session' {
@@ -339,13 +314,8 @@ Describe 'R9, R10: tracking search' {
         @((Get-MessageTrackingRead -Server 'EX01' -ResultSize Unlimited).LimitedServers).Count | Should -Be 0
     }
 
-    It 'the CLI and the Message Tracking tab show the note' {
+    It 'the CLI shows the note' {
         Get-Content -Raw (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') | Should -Match 'Format-TrackingLimitNote'
-        $jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'Get-TrackingResultView' }, $true))
-        $jobs.Count | Should -Be 1
-        # The view adds the note, checked in Views.Tests.ps1
-        $jobs[0].Extent.Text | Should -Match 'Get-TrackingResultView -Read \$read'
-        $jobs[0].Extent.Text | Should -Match 'lblTrackCount\.Text = \$view\.Text'
     }
 }
 
@@ -408,16 +378,6 @@ Describe 'B6: protocol logging toggle' {
         $t | Should -Match 'EX01\\In'
         Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType SendProtocol) -Server 'EX01' | Should -Match 'whole organization'
     }
-
-    It 'the GUI reads the state again before asking, and logs the change' {
-        $click = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Expression)" -eq '$btnToggleLogging' -and "$($a.Member)" -eq 'Add_Click' }, $true).Extent.Text
-        $click | Should -Match 'New-LoggingStatusRequest'
-        $click | Should -Not -Match 'New-LoggingChangeRequest'
-        $change = & $script:Assigned 'confirmLoggingChange'
-        $change | Should -Match 'Format-ProtocolLoggingPrompt'
-        @([regex]::Matches($change, 'Write-OperatorLog')).Count | Should -Be 2
-        $change.IndexOf('Format-ProtocolLoggingPrompt') | Should -BeLessThan $change.IndexOf('New-LoggingChangeRequest')
-    }
 }
 
 Describe 'B7, B8, B11, B12' {
@@ -451,52 +411,5 @@ Describe 'B7, B8, B11, B12' {
         @(Select-RowByText -Data $rows -Text '01\').Count | Should -Be 2
         @(Select-RowByText -Data $rows -Text '').Count | Should -Be 2
         @(Select-RowByText -Data @() -Text 'x').Count | Should -Be 0
-    }
-}
-
-Describe 'R11, R12, R13: GUI' {
-    It 'R11: Search stands before the End text, which changes its length' {
-        $row = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($a.Member)" -eq 'AddRange' -and $a.Extent.Text -match 'btnTrackSearch' }, $true))
-        $row.Count | Should -Be 1
-        $row[0].Extent.Text.IndexOf('btnTrackSearch') | Should -BeLessThan $row[0].Extent.Text.IndexOf('lblTrkEndMode')
-    }
-
-    It 'R13: a failed Statistics load clears the grids and says so' {
-        $f = & $script:Assigned 'showStatsFailure'
-        $f | Should -Match 'STATISTICS UNAVAILABLE'
-        foreach ($g in 'dgvStatSender', 'dgvStatRecip', 'dgvStatDomain', 'dgvStatHourly', 'dgvStatConnector') { $f | Should -Match "\`$$g\b" }
-        $job = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' -and $a.Extent.Text -match 'Format-StatisticsStatus' }, $true))[0].Extent.Text
-        $job.Substring($job.IndexOf('-OnError')) | Should -Match '\$showStatsFailure'
-    }
-
-    It 'R12: a refresh keeps the selected queue, and selects nothing when it is gone' -Skip:(-not $HasWinForms) {
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        foreach ($n in 'ConvertTo-DataTable', 'Set-DGVData') {
-            $fn = $script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $n }, $true)
-            if ($fn) { . ([scriptblock]::Create($fn.Extent.Text)) }
-        }
-        function Update-StatusBar { param($m) throw $m }
-        $rows = { param([string[]]$ids) @($ids | ForEach-Object { [PSCustomObject]@{ Identity = $_; Status = 'Retry' } }) }
-        $form = New-Object System.Windows.Forms.Form
-        $grid = New-Object System.Windows.Forms.DataGridView
-        try {
-            $grid.SelectionMode = 'FullRowSelect'
-            $grid.AllowUserToAddRows = $false
-            $form.Controls.Add($grid)
-            $null = $form.Handle; $null = $grid.Handle
-            Set-DGVData -DGV $grid -Data (& $rows 'q1', 'q2', 'q3') -KeyColumns 'Identity'
-            $grid.Rows.Count | Should -Be 3
-            $grid.SelectedRows.Count | Should -Be 0
-            $grid.CurrentCell = $grid.Rows[1].Cells[0]
-            Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1', 'q2', 'q3') -KeyColumns 'Identity'
-            @($grid.SelectedRows | ForEach-Object { $_.Cells['Identity'].Value }) | Should -Be @('q2')
-            $grid.CurrentRow.Cells['Identity'].Value | Should -Be 'q2'
-            Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1', 'q3') -KeyColumns 'Identity'
-            $grid.SelectedRows.Count | Should -Be 0
-            # A failed read empties the grid: the next good one must not pick a queue
-            Set-DGVData -DGV $grid -Data @() -KeyColumns 'Identity'
-            Set-DGVData -DGV $grid -Data (& $rows 'q0', 'q1') -KeyColumns 'Identity'
-            $grid.SelectedRows.Count | Should -Be 0
-        } finally { $form.Dispose() }
     }
 }

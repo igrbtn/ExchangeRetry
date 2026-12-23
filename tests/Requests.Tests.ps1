@@ -40,7 +40,8 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
     $script:RequestsAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/Requests.ps1'), [ref]$null, [ref]$null)
-    $script:GuiText = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
+    $script:ExchangeSnapin = $null
+    $script:GuiText = @(Get-ChildItem (Join-Path $script:RepoRoot 'gui') -Recurse -Filter '*.ps1' | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n"
     $script:ConnectionText = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'lib/Connection.ps1'))
     $script:RequestNames = @($script:RequestsAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -like 'New-*Request' }, $true) | ForEach-Object { $_.Name })
 
@@ -99,7 +100,7 @@ $null -ne $got | Should -BeTrue -Because "$Calls must be called"
 
     It 'the window starts jobs only through Start-Request' {
         ($script:GuiText + $script:ConnectionText) | Should -Not -Match 'Start-AsyncJob'
-        $script:GuiText | Should -Match "'Requests\.ps1'"
+        $script:GuiText | Should -Match 'Start-Request'
     }
 }
 
@@ -125,38 +126,64 @@ Describe 'Values of a request' {
     }
 }
 
-Describe 'R5: a message action whose job failed is in the operator log' {
-    BeforeAll {
-        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:GuiText, [ref]$null, [ref]$null)
-        $script:Block = {
-            param([string]$Name)
-            $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq "`$$Name" }, $true)
-            [scriptblock]::Create($a.Right.Expression.ScriptBlock.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
-        }
-        $call = [scriptblock]::Create((& $script:Block 'runMessageAction')).Ast.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Start-Request' }, $true)
-        $els = $call.CommandElements
-        for ($i = 0; $i -lt $els.Count; $i++) {
-            if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -in 'OnError', 'OnComplete') {
-                Set-Variable -Scope Script -Name $els[$i].ParameterName -Value ([scriptblock]::Create($els[$i + 1].ScriptBlock.Extent.Text.Trim().TrimStart('{').TrimEnd('}')))
-            }
-        }
-        function script:Update-StatusBar { param($Text) $script:Status = $Text }
-    }
-    BeforeEach {
-        $script:Log = @()
-        Mock Write-OperatorLog { $script:Log += "$Action|$Target|$Details" }
+Describe 'Running jobs' {
+    BeforeEach { Reset-AppState }
+
+    It 'an action cut off by closing the window is logged as unknown, reads are not' {
+        $act = New-RequestStamp
+        $jobs = @(
+            @{ Status = 'Running'; State = @{ Stamp = $act; Action = 'RemoveMessage(NDR=False)'; Ids = @('Q\1', 'Q\2') } }
+            @{ Status = 'Running'; State = @{ Stamp = $act; Action = 'RetryQueue'; Identity = 'Q' } }
+            @{ Status = 'Running'; State = @{ Stamp = $act; Action = 'EnableSendLogging'; Target = 'organization' } }
+            @{ Status = 'Completed'; State = @{ Stamp = $act; Action = 'RetryQueue'; Identity = 'done' } }
+            @{ Status = 'Running'; State = @{ Stamp = (New-RequestStamp -Slot 'Queues'); Identity = 'read' } }
+        )
+        $e = @(Get-UnfinishedActionEntry -Jobs $jobs)
+        @($e | ForEach-Object { "$($_.Action) $($_.Target)" }) | Should -Be @('RemoveMessage(NDR=False) Q\1', 'RemoveMessage(NDR=False) Q\2', 'RetryQueue Q', 'EnableSendLogging organization')
+        $e[0].Details | Should -Match '^UNKNOWN'
     }
 
-    It 'one entry per selected message, with the reason' {
-        & $script:OnError 'Resume-Message is not recognized' @{ Action = 'RetryMessage'; Ids = @('EX1\3\1', 'EX1\3\2') }
-        $script:Log | Should -Be @('RetryMessage|EX1\3\1|UNKNOWN, the job failed: Resume-Message is not recognized', 'RetryMessage|EX1\3\2|UNKNOWN, the job failed: Resume-Message is not recognized')
-        $script:Status | Should -Be 'RetryMessage: job failed, outcome unknown for 2 message(s), refresh the queue - Resume-Message is not recognized'
+    It 'a dropped answer does not hold up the auto-refresh' {
+        $wait = @{ Name = 'slow'; Slot = 'Queues'; ScriptBlock = { Start-Sleep -Milliseconds 700 }; Parameters = @{} }
+        $null = Start-Request -Request $wait
+        Get-AwaitedJobCount | Should -Be 1
+        Set-AppConnected -Server 'EX1'
+        Get-AwaitedJobCount | Should -Be 0
+        Get-RunningJobCount | Should -Be 1
+        $until = (Get-Date).AddSeconds(30)
+        while ((Get-RunningJobCount) -gt 0 -and (Get-Date) -lt $until) { Update-AsyncJobs; Start-Sleep -Milliseconds 50 }
     }
 
-    It 'a finished job is logged by message as before' {
-        $r = @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true; Error = $null }, [PSCustomObject]@{ Identity = 'EX1\3\2'; Success = $false; Error = 'gone' })
-        & $script:OnComplete $r @{ Action = 'RemoveMessage(NDR=True)'; Ids = @('EX1\3\1', 'EX1\3\2') }
-        $script:Log | Should -Be @('RemoveMessage(NDR=True)|EX1\3\1|OK', 'RemoveMessage(NDR=True)|EX1\3\2|FAILED: gone')
-        $script:Status | Should -Match '1 ok, 1 failed - gone'
+    It 'a job that could not start leaves the earlier request current' {
+        $first = New-RequestStamp -Slot 'Queues'
+        Mock Start-AsyncJob { throw 'no runspace' }
+        { Start-Request -Request @{ Name = 'q'; Slot = 'Queues'; ScriptBlock = {}; Parameters = @{} } } | Should -Throw '*no runspace*'
+        Get-StaleReason -Stamp $first | Should -BeNullOrEmpty
+    }
+
+    It 'a job runspace has every function the requests call' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/Requests.ps1'), [ref]$null, [ref]$null)
+        $names = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true) | ForEach-Object {
+            foreach ($pair in $_.KeyValuePairs) { if ("$($pair.Item1)" -eq 'ScriptBlock') { $pair.Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } } }
+        } | Where-Object { $_ } | Select-Object -Unique)
+        $names.Count | Should -BeGreaterThan 20
+        $ps = [powershell]::Create()
+        try {
+            Invoke-AsyncInitScript -PowerShell $ps -Init (New-AsyncInitScript -ScriptRoot (Join-Path $script:RepoRoot 'lib') -WorkingDirectory $script:RepoRoot) | Should -BeNullOrEmpty
+            $null = $ps.AddScript({ param($Names) $Names | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) } }).AddParameter('Names', $names)
+            @($ps.Invoke()) | Should -BeNullOrEmpty
+        } finally { $ps.Dispose() }
+    }
+}
+
+Describe 'Operator log that cannot be written' {
+    It 'is reported' {
+        $keep = $script:AppDataPath
+        $script:AppDataPath = Join-Path $TestDrive 'log'
+        # A folder in place of the file: no program can write to it
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:AppDataPath 'operator-log.csv') -Force
+        Mock Write-AsyncLog {}
+        try { Write-OperatorLog -Action 'RetryQueue' -Target 'Q' -Details 'OK' } finally { $script:AppDataPath = $keep }
+        Should -Invoke Write-AsyncLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'ERROR' -and $Text -match 'not written .RetryQueue Q OK' }
     }
 }

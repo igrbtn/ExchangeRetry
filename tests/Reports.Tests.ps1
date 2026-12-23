@@ -72,7 +72,7 @@ Describe 'Handlers of the Reports tab' {
     }
 
     Context 'The list' {
-        It 'has the five slices and every report of the old window' {
+        It 'has the five slices and every report' {
             $items = @($script:Tab.LstReports.Items | Where-Object { $_.Tag })
             $valid = (Get-Command Get-TransportReportData).Parameters['ReportType'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
             @($items | Select-Object -Skip 5 | ForEach-Object { $_.Tag }) | Should -Be $valid.ValidValues
