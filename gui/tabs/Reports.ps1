@@ -6,7 +6,7 @@
     keeps its own last result: another choice never shows or saves a text under the name
     of the wrong report. The head says what a result was asked for and when it came.
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 function Initialize-ReportsTab {
@@ -49,6 +49,9 @@ function Initialize-ReportsTab {
     })
     $ui.BtnRun.Add_Click({ Start-ShownReport })
     $ui.BtnSave.Add_Click({ Save-ShownReport })
+
+    # Of the open line, as the head: the five tables of the statistics are one read
+    Add-ProblemMark -Button $ui.MarkReport -Tab 'Reports' -Table { $s = Get-ShownReport; if ($s.IsSlice) { 'Statistics' } else { "Report $($s.Name)" } }
 
     Clear-ReportsTab -Text 'Not connected'
     Add-ShellTab -Title 'Reports' -Root $root -Actions @{
@@ -105,6 +108,7 @@ function Show-ReportPage {
     $title = if ($shown.IsSlice) { $shown.Title } else { "Report: $($shown.Title)" }
     $state = if ($result) { $result.State } else { [PSCustomObject]@{ Text = $r.Idle; Level = '' } }
     $ui.HeadReport.DataContext = Get-TablePanelView -Title $title -Total $total -State $state -Info $result.Info
+    Show-ShellProblems
     if ($shown.IsSlice) { return }
     $text = "$($result.Text)"
     if ($ui.TxtReport.Text -cne $text) {

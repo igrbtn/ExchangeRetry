@@ -168,7 +168,21 @@ Describe 'Handlers of the Queues tab' {
             & $script:Reply1 'RecentErrors' (& $script:NewErrors -Errors @('EX2: silent'))
             & $script:Head 'Queues' | Should -Match '^Queues \(3\)\|As of \S+\|\|Incomplete EX2: silent$'
             & $script:Head 'Errors' | Should -Match '^Recent errors \(2\)\|FAIL: 2 \| DEFER: 0 \| DSN: 0 \| As of \S+\|\|Incomplete EX2: silent$'
-            $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, INCOMPLETE, not read: EX2: silent'
+            $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, 1 problem'
+        }
+
+        It 'the status line counts the problems of the table that was read, not of the tab' {
+            & $script:Connect
+            & $script:Reply1 'Queues' (& $script:NewQueues -Errors @('EX1: slow', 'EX2: silent'))
+            $script:Ui.LblStatus.Text | Should -Be 'Queues: 3 loaded, 2 problems'
+            & $script:Reply1 'RecentErrors' (& $script:NewErrors -Errors @('EX2: denied'))
+            $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, 1 problem'
+            & $script:Click 'BtnRefresh'
+            & $script:Reply1 'Queues' (& $script:NewQueues)
+            $script:Ui.LblStatus.Text | Should -Be 'Queues: 3 loaded'
+            & $script:Click 'BtnRefresh'
+            & $script:Refuse 'Queues' 'lost'
+            $script:Ui.LblStatus.Text | Should -Match '^Queues not read at .*, 1 problem$'
         }
 
         It '<Way> reads <Slots> again' -TestCases @(

@@ -141,6 +141,7 @@
           <Border Style="{DynamicResource PanelBar}">
             <DockPanel>
               <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+              <Button x:Name="MarkResults" Style="{DynamicResource ProblemMark}"/>
               <Button x:Name="BtnPath" Content="Show Message Path" IsEnabled="False" Style="{DynamicResource Btn}"/>
               <Button x:Name="BtnTrace" Content="Cross-Server Trace" IsEnabled="False" Style="{DynamicResource Btn}"/>
               <ToggleButton x:Name="BtnColumns" Content="Columns..." IsChecked="{Binding IsOpen, ElementName=PopColumns}" Style="{DynamicResource BtnPopup}"/>

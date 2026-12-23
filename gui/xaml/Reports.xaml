@@ -80,6 +80,7 @@
           <Border Style="{DynamicResource PanelBar}" MinHeight="32">
             <DockPanel>
               <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+              <Button x:Name="MarkReport" Style="{DynamicResource ProblemMark}"/>
               <TextBlock x:Name="LblBusy" DockPanel.Dock="Right" Text="Running..." Visibility="Collapsed" Style="{DynamicResource RunningText}"/>
               <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>

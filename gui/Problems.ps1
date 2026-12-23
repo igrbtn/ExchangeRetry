@@ -2,14 +2,14 @@
 .SYNOPSIS
     The window with the problems of the open tab.
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 function Show-ProblemsWindow {
     <#
     .SYNOPSIS
-        Open the window and wait until it is closed. Only from the click on the badge: from
-        there jobs are polled and tabs refreshed on (docs/gui-wpf.md, 4.3), and the entries
+        Open the window and wait until it is closed. Only from a click, on the badge or on the
+        icon of a table: from there jobs are polled and tabs refreshed on (docs/gui-wpf.md, 4.3), and the entries
         follow what the tab reports meanwhile.
     #>
     [CmdletBinding()]

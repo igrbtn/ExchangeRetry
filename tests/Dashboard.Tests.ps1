@@ -10,7 +10,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
-    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Shell', 'Follow', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
+    foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'Shell', 'Problems', 'Follow', 'tabs/Dashboard') { . (Join-Path $script:GuiRoot "$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
     . (Join-Path $PSScriptRoot 'WpfStandIns.ps1')
@@ -47,7 +47,9 @@ Describe 'Handlers of the Dashboard tab' {
         # The tab as Initialize-DashboardTab builds it, without the WPF types
         Mock Import-Xaml { 'root' }
         Mock Get-XamlElement {
-            @{
+            $marks = @{}
+            foreach ($n in 'MarkAlerts', 'MarkDelivery', 'MarkQueues', 'MarkConnectors') { $marks[$n] = & $script:NewControl $n @{ Tag = ''; Visibility = 'Hidden' } 'Click' }
+            $marks + @{
                 Body       = [PSCustomObject]@{ DataContext = $null }
                 BtnRefresh = & $script:NewControl 'BtnRefresh' @{} 'Click'
                 LblBusy    = [PSCustomObject]@{ Visibility = 'Collapsed' }
@@ -66,7 +68,8 @@ Describe 'Handlers of the Dashboard tab' {
         $script:Reply1 = { param($Data, [int]$At = -1) $r = (& $script:Reads)[$At]; & $r.OnComplete $Data $r.State }
         $script:Refuse = { param($Text) $r = (& $script:Reads)[-1]; & $r.OnError $Text $r.State }
         # What is on the tab, in one line
-        $script:OnTab = { $v = & $script:View; "$($v.Note)|$($v.Alerts.Label)|$($v.HasData)|$($script:Tab.LblBusy.Visibility)" }
+        $script:Icons = { (@('Alerts', 'Delivery', 'Queues', 'Connectors' | Where-Object { $script:Tab."Mark$_".Visibility -eq 'Visible' }) -join ' ') }
+        $script:OnTab = { & $script:WrongMarks | Should -BeNullOrEmpty; $v = & $script:View; "$($v.Note -replace '\d\d:\d\d:\d\d', 'T')|$($v.Alerts.Label)|$($v.HasData)|$($script:Tab.LblBusy.Visibility)" }
     }
 
     It 'before Connect: a text, no panels; Refresh, F5 and auto-refresh ask nobody' {
@@ -89,7 +92,7 @@ Describe 'Handlers of the Dashboard tab' {
         & $script:Reply1 (& $script:NewData)
         & $script:OnTab | Should -Be '|ALERTS: CRITICAL|True|Collapsed'
         (& $script:View).Delivery.Rows[0].Day | Should -Be '7'
-        $script:Ui.LblStatus.Text | Should -Be 'Dashboard refreshed'
+        $script:Ui.LblStatus.Text | Should -Be 'Dashboard updated at 10:20:30'
     }
 
     It 'the scope error of an unread server list goes with the request' {
@@ -127,14 +130,32 @@ Describe 'Handlers of the Dashboard tab' {
         & $script:OnTab | Should -Be '|ALERTS: All clear|True|Collapsed'
         & $script:Click 'BtnRefresh'
         & $script:Refuse 'no answer'
-        & $script:OnTab | Should -Be 'No data: the refresh failed|ALERTS: UNAVAILABLE|False|Collapsed'
-        (& $script:View).Alerts.Rows[0].Message | Should -Be 'No alert was evaluated: no answer'
-        $script:Ui.LblStatus.Text | Should -Be 'Dashboard error: no answer'
-        # The texts stay on the page, and the badge counts it too
+        & $script:OnTab | Should -Be 'No data: not read at T, see Problems|ALERTS: UNAVAILABLE|False|Collapsed'
+        $script:Ui.LblStatus.Text | Should -Match '^Dashboard not read at \d\d:\d\d:\d\d, 1 problem$'
+        & $script:Icons | Should -Be 'Alerts Delivery Queues Connectors'
+        # The reason is one line of the Problems window
         @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Server) $($_.Reason)" }) | Should -Be 'EX1 no answer'
         & $script:Click 'BtnRefresh'
         & $script:Reply1 $calm
         @(Get-AppProblem -Tab 'Dashboard').Count | Should -Be 0
+        "$(& $script:Icons)|$($script:Ui.LblStatus.Text)" | Should -Be '|Dashboard updated at 10:20:30'
+    }
+
+    It 'a click on an icon opens the Problems window' {
+        & $script:Connect
+        Mock Show-ProblemsWindow { }
+        foreach ($n in 'Alerts', 'Delivery', 'Queues', 'Connectors') { & $script:Handlers["Mark$n.Click"] }
+        Should -Invoke Show-ProblemsWindow -Times 4 -Exactly
+    }
+
+    It 'a real alert and a read in part: the alert keeps its label, the icon stands beside it' {
+        & $script:Connect
+        $data = & $script:NewData
+        $data.QueueIncomplete = 'EX2: silent'
+        & $script:Reply1 $data
+        & $script:OnTab | Should -Be '|ALERTS: CRITICAL|True|Collapsed'
+        (& $script:View).Alerts.Rows.Message -join '|' | Should -Not -Match 'silent|not read'
+        "$(& $script:Icons)|$($script:Tab.MarkAlerts.Tag)|$($script:Ui.LblStatus.Text)" | Should -Be 'Alerts Queues|Alerts: 1 problem, open the list|Dashboard updated at 10:20:30, 1 problem'
     }
 
     It 'the badge counts what was read in part, and alerts that could not be evaluated' {
@@ -144,29 +165,53 @@ Describe 'Handlers of the Dashboard tab' {
         $data.DeliveryStats.Incomplete = 'EX1: slow'
         $data.SendConnectors.Error = 'denied'
         & $script:Reply1 $data
-        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Reason)|$($_.Tables -join '+')" -replace ' at \S+$' }) | Should -Be 'silent|Dashboard, queues: incomplete', 'slow|Dashboard, last 24 hours: incomplete', 'denied|Dashboard, send connectors: not read'
+        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Reason)|$($_.Tables -join '+')" -replace ' at [\d:]+' }) | Should -Be 'silent|Alerts: incomplete+Queues: incomplete', 'slow|Alerts: incomplete+Delivery, last 24 hours: incomplete', 'denied|Alerts: incomplete+Connectors, send: not read'
+        "$(& $script:Icons)|$($script:Ui.LblStatus.Text)" | Should -Be 'Alerts Delivery Queues Connectors|Dashboard updated at 10:20:30, 3 problems'
         Mock Get-AlertThreshold { throw 'bad limit' }
         & $script:Click 'BtnRefresh'
         & $script:Reply1 (& $script:NewData)
-        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Server) $($_.Reason) $($_.Tables)" -replace ' at \S+$' }) | Should -Be 'This computer bad limit Dashboard, alerts: not read'
+        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Server) $($_.Reason) $($_.Tables)" -replace ' at \S+$' }) | Should -Be 'This computer bad limit Alerts: not read'
+        & $script:Icons | Should -Be 'Alerts'
+    }
+
+    It 'warnings about the list of servers are no problem of the refresh' {
+        & $script:Connect
+        Set-AppProblem -Tab 'Dashboard' -Table 'Exchange servers' -At (Get-Date) -Problem @(New-Problem -Kind Warning -Server 'EX3' -Text 'corrupted')
+        & $script:Reply1 (& $script:NewData)
+        "$($script:Ui.LblStatus.Text)|$(@(Get-AppProblem -Tab 'Dashboard').Count)" | Should -Be 'Dashboard updated at 10:20:30|1'
+        $data = & $script:NewData
+        $data.QueueIncomplete = 'EX3: silent'
+        & $script:Click 'BtnRefresh'
+        & $script:Reply1 $data
+        "$($script:Ui.LblStatus.Text)|$(@(Get-AppProblem -Tab 'Dashboard').Count)" | Should -Be 'Dashboard updated at 10:20:30, 1 problem|2'
+    }
+
+    It 'queues that came with a failed read raise no alert' {
+        $data = & $script:NewData
+        $data.QueueData[0].MessageCount = 100000
+        @(Get-DashboardAlert -Data $data).Message -join '|' | Should -Match '100000'
+        $data.QueueError = 'denied'
+        @(Get-DashboardAlert -Data $data).Message -join '|' | Should -Not -Match '100000'
     }
 
     It 'an answer without data, one that cannot be shown and a job that cannot start are failures too' {
         & $script:Connect
         & $script:Reply1 $null
-        & $script:OnTab | Should -Be 'No data: the refresh failed|ALERTS: UNAVAILABLE|False|Collapsed'
-        $script:Ui.LblStatus.Text | Should -Be 'Dashboard error: the refresh returned no data'
+        & $script:OnTab | Should -Be 'No data: not read at T, see Problems|ALERTS: UNAVAILABLE|False|Collapsed'
+        $script:Ui.LblStatus.Text | Should -Match '^Dashboard not read at \S+, 1 problem$'
+        (Get-AppProblem -Tab 'Dashboard').Reason | Should -Be 'the refresh returned no data'
 
         & $script:Reply1 (& $script:NewData)
         & $script:Click 'BtnRefresh'
         & $script:Reply1 ([PSCustomObject]@{ Generated = $null })
-        & $script:OnTab | Should -Be 'No data: the refresh failed|ALERTS: UNAVAILABLE|False|Collapsed'
+        & $script:OnTab | Should -Be 'No data: not read at T, see Problems|ALERTS: UNAVAILABLE|False|Collapsed'
 
         & $script:Reply1 (& $script:NewData)
         $script:StartFails = 'no runspace'
         & $script:Click 'BtnRefresh'
-        & $script:OnTab | Should -Be 'No data: the refresh failed|ALERTS: UNAVAILABLE|False|Collapsed'
-        $script:Ui.LblStatus.Text | Should -Be 'Dashboard error: no runspace'
+        & $script:OnTab | Should -Be 'No data: not read at T, see Problems|ALERTS: UNAVAILABLE|False|Collapsed'
+        $script:Ui.LblStatus.Text | Should -Match '^Dashboard not read at \S+, 1 problem$'
+        (Get-AppProblem -Tab 'Dashboard').Reason | Should -Be 'no runspace'
     }
 
     It 'a refresh that cannot start leaves the mark of the one that still runs' {
@@ -174,7 +219,7 @@ Describe 'Handlers of the Dashboard tab' {
         & $script:Click 'BtnRefresh'
         $script:StartFails = 'no runspace'
         & $script:Click 'BtnRefresh'
-        & $script:OnTab | Should -Be 'No data: the refresh failed|ALERTS: UNAVAILABLE|False|Visible'
+        & $script:OnTab | Should -Be 'No data: not read at T, see Problems|ALERTS: UNAVAILABLE|False|Visible'
         & $script:Reply1 (& $script:NewData)
         $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
     }
@@ -222,7 +267,7 @@ Describe 'Bindings of Dashboard.xaml' {
         $data = & $script:NewData
         $data.QueueIncomplete = 'EX2: silent'
         $data.DeliveryStats.Incomplete = 'EX2: silent'
-        $view = Get-DashboardView -Data $data
+        $view = Get-DashboardView -Data $data | Select-Object * -ExcludeProperty States
         $script:Members = @{}
         # Path below the view -> members there; for a list those of its rows
         $collect = {
@@ -262,8 +307,8 @@ Describe 'Bindings of Dashboard.xaml' {
             if ($script:Members.ContainsKey($keys)) { $script:Members[$keys]++ } else { "$($a.Value) wants $keys" }
         }
         $bad | Should -BeNullOrEmpty
-        # Status goes to the status line of the window, At and Problems to the badge
-        @($script:Members.Keys | Where-Object { $script:Members[$_] -eq 0 -and $_ -notmatch '^(Status$|At$|Problems/)' }) | Should -BeNullOrEmpty -Because 'the tab must show it'
+        # Status goes to the status line of the window, States to the icons and the badge
+        @($script:Members.Keys | Where-Object { $script:Members[$_] -eq 0 -and $_ -notmatch '^Status$' }) | Should -BeNullOrEmpty -Because 'the tab must show it'
         $script:Members.Count | Should -BeGreaterThan 30
     }
 }
@@ -336,7 +381,8 @@ Describe 'The real Dashboard tab' -Skip:(-not $script:OnWindows) {
         $data | Should -Contain 'Warning<#FFA65300>'
         @($data | Where-Object { $_ -eq '80.0%<#FFC00000>' }).Count | Should -Be 2
         $plain = $script:Seen.Failed -replace '<.*'
-        foreach ($text in 'ALERTS: UNAVAILABLE', 'No alert was evaluated: no answer', 'No data: the refresh failed') { $plain | Should -Contain $text }
+        $plain | Should -Contain 'ALERTS: UNAVAILABLE'
+        $plain -match '^No data: not read at \d\d:\d\d:\d\d, see Problems$' | Should -HaveCount 1
         $plain | Should -Not -Contain 'Delivery'
     }
 }

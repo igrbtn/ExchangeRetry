@@ -8,7 +8,7 @@
     again after the answer: rows, selection and connection may be others by then.
     The table of messages belongs to the selected queue or is empty.
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 function Initialize-QueuesTab {
@@ -85,6 +85,9 @@ function Initialize-QueuesTab {
     $ui.BtnExportErrors.Add_Click({ Export-ShownData -Data $script:App.Queues.Events -DefaultName 'errors' })
     foreach ($part in $ui.Page, $ui.HeadQueues, $ui.HeadMessages, $ui.HeadErrors) { $part.Add_SizeChanged({ Set-QueuesHeight }) }
 
+    Add-ProblemMark -Button $ui.MarkQueues -Tab 'Queues' -Table 'Queues'
+    Add-ProblemMark -Button $ui.MarkMessages -Tab 'Queues' -Table 'Messages'
+    Add-ProblemMark -Button $ui.MarkErrors -Tab 'Queues' -Table 'Recent errors'
     Clear-QueuesTab -Text 'Not connected'
     Add-ShellTab -Title 'Queues' -Root $root -Actions @{
         Clear     = { param($text) Clear-QueuesTab -Text $text }
@@ -170,7 +173,7 @@ function Update-Queues {
                 $script:App.Queues.LastRead = Get-Date
                 $state = Get-QueueStateView -Errors $read.Errors -Count $rows.Count -At $script:App.Queues.LastRead
                 Set-Queues -Rows $rows -Table $read.Table -Total $rows.Count -State $state
-                Set-ShellStatus $state.Status
+                Set-ShellReadStatus -Text $state.Status -Tab 'Queues' -Table 'Queues'
             } catch { Show-QueuesFailure -Reason "$_" }
         } -OnError {
             param($err)
@@ -189,7 +192,7 @@ function Show-QueuesFailure {
     $script:App.Ui.Queues.LblQueuesBusy.Visibility = 'Collapsed'
     $state = Get-QueuesUnavailableView -Reason $Reason -LastRead $script:App.Queues.LastRead
     Set-Queues -State $state
-    Set-ShellStatus $state.Status
+    Set-ShellReadStatus -Text $state.Status -Tab 'Queues' -Table 'Queues'
 }
 
 function Set-QueuesButtons {
@@ -413,7 +416,7 @@ function Update-RecentErrors {
                 $view = Get-ErrorSummaryView -Read $read
                 $state = [PSCustomObject]@{ Text = "$($view.Missing)"; Level = $(if ($view.Warn) { 'Error' } else { '' }); At = Get-Date; Problems = @(Get-ReadProblem -Errors $read.Errors -LimitedServers $read.LimitedServers -ResultSize $read.ResultSize) }
                 Set-RecentErrors -Events $events -Table $read.Table -Total $events.Count -State $state -Info "$($view.Counts) | As of $(Get-Date -Format 'HH:mm:ss')"
-                Set-ShellStatus "Errors: $($events.Count) loaded$(if ($view.Missing) { ", $($view.Missing)" })"
+                Set-ShellReadStatus -Text "Errors: $($events.Count) loaded" -Tab 'Queues' -Table 'Recent errors'
             } catch { Show-RecentErrorsFailure -Reason "$_" }
         } -OnError {
             param($err)
@@ -430,8 +433,9 @@ function Show-RecentErrorsFailure {
     [CmdletBinding()]
     param([string]$Reason)
     $script:App.Ui.Queues.LblErrorsBusy.Visibility = 'Collapsed'
-    Set-RecentErrors -State (Get-ReadFailureView -Label 'ERRORS UNAVAILABLE' -Reason $Reason)
-    Set-ShellStatus "Error refresh: $Reason"
+    $state = Get-ReadFailureView -Label 'ERRORS UNAVAILABLE' -Reason $Reason
+    Set-RecentErrors -State $state
+    Set-ShellReadStatus -Text "Recent errors not read at $($state.At.ToString('HH:mm:ss'))" -Tab 'Queues' -Table 'Recent errors'
 }
 
 # --- Heights -----------------------------------------------------------------

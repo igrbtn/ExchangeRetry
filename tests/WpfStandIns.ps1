@@ -166,8 +166,19 @@ $script:Told = {
     if (-not $script:AppState.Problems[$Tab] -or -not $script:AppState.Problems[$Tab][$Table]) { return $Empty }
     "$(if ($Empty) { '!' })$(@(foreach ($r in $script:AppState.Problems[$Tab][$Table].Rows) { "$($r.Kind) $($r.Server): $($r.Reason)$(if ($r.Part) { " [$($r.Part)]" })$(if ($r.Detail) { " ($($r.Detail))" })" }) -join '; ')"
 }
-# A head as 'Title|Info|Level|Told', the clock times replaced
-$script:HeadText = { param($Element, [string]$Tab, [string]$Table) $v = $Element.DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$(& $script:Told $Tab $Table $v.Empty)" -replace '\d\d:\d\d:\d\d', 'HH:mm:ss' }
+# The icons in the heads that do not say what is stored of their table. Read from the store
+# and not with the functions that draw them
+$script:WrongMarks = {
+    foreach ($m in $script:App.ProblemMarks) {
+        $table = if ($m.Table -is [scriptblock]) { & $m.Table } else { $m.Table }
+        $has = $script:AppState.Problems[$m.Tab] -and $script:AppState.Problems[$m.Tab][$table]
+        $shown = "$($m.Button.Visibility)" -eq 'Visible'
+        if ($shown -ne [bool]$has -or $shown -ne ("$($m.Button.Tag)" -match "^$([regex]::Escape($table)): [1-9]\d* problems?, open the list$")) { "$($m.Tab), ${table}: $($m.Button.Visibility) '$($m.Button.Tag)'" }
+    }
+}
+# A head as 'Title|Info|Level|Told', the clock times replaced. Every test that looks at a head
+# looks at the icons too
+$script:HeadText = { param($Element, [string]$Tab, [string]$Table) $w = @(& $script:WrongMarks); if ($w) { throw "icon: $($w -join '; ')" }; $v = $Element.DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$(& $script:Told $Tab $Table $v.Empty)" -replace '\d\d:\d\d:\d\d', 'HH:mm:ss' }
 $script:LastJob = { param([string]$Slot) @($script:Started | Where-Object { $_.Request.Slot -eq $Slot })[-1] }
 $script:Bring = { param([string]$Slot, $Result) $j = & $script:LastJob $Slot; & $j.OnComplete $Result $j.State }
 $script:Fail = { param([string]$Slot, [string]$Text) $j = & $script:LastJob $Slot; & $j.OnError $Text $j.State }

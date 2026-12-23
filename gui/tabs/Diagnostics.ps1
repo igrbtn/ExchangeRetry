@@ -7,7 +7,7 @@
     its result and the domain stay over Connect and Disconnect. Rules and certificates
     are those of the connected server.
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 function Initialize-DiagnosticsTab {
@@ -45,6 +45,9 @@ function Initialize-DiagnosticsTab {
         # Not yet: the click goes on to focus the cell, and the main window would cover the card
         Invoke-ShellLater -Argument $card -Code { param($card) Show-RuleCard -Rule $card.Rule -Info $card.Info }
     })
+
+    foreach ($m in @{ Button = $ui.MarkDomains; Table = 'Accepted domains' }, @{ Button = $ui.MarkDns; Table = 'DNS' }, @{ Button = $ui.MarkRules; Table = 'Transport rules' },
+        @{ Button = $ui.MarkCerts; Table = 'Certificates' }, @{ Button = $ui.MarkBindings; Table = 'Connector bindings' }) { Add-ProblemMark -Tab 'Diagnostics' @m }
 
     Set-DnsResult -Title 'Result' -State ([PSCustomObject]@{ Text = 'Enter a domain, then Check. Needs no connection'; Level = '' })
     Clear-DiagnosticsTab -Text 'Not connected'
@@ -213,8 +216,11 @@ function Set-Certificates {
     $ui.LblCertsBusy.Visibility = 'Collapsed'
     Set-GridTable -Grid $ui.GridCerts -Table $Table
     $ui.TxtBindings.Text = $Bindings
-    $ui.HeadCerts.DataContext = Get-TablePanelView -Title 'Certificates' -Total $Total -State $State -Info $Info
-    Set-ShellProblem -Tab 'Diagnostics' -Table 'Certificates' -State $State
+    # Bindings that are missing leave the table of the certificates whole
+    $own = [PSCustomObject]@{ At = $State.At; Text = $State.Text; Level = ''; Problems = @($State.Problems | Where-Object { $_.Kind -eq 'Failed' }) }
+    $ui.HeadCerts.DataContext = Get-TablePanelView -Title 'Certificates' -Total $Total -State $own -Info $Info
+    Set-ShellProblem -Tab 'Diagnostics' -Table 'Certificates' -State $own
+    Set-ShellProblem -Tab 'Diagnostics' -Table 'Connector bindings' -State $State
 }
 
 function Update-Certificates {
@@ -233,7 +239,7 @@ function Update-Certificates {
                 if (-not $read) { throw 'the read returned no data' }
                 $count = @($read.Certs | Where-Object { $_ }).Count
                 $failed = @($read.Failures | Where-Object { $_ })
-                $view = Get-ServerReadView -Server $state.Server -Missing $(if ($failed) { "connector bindings not read: $(Format-MissingPart -Errors $failed)" }) -Failures $failed -Part 'connector bindings'
+                $view = Get-ServerReadView -Server $state.Server -Missing $(if ($failed) { "connector bindings not read: $(Format-MissingPart -Errors $failed)" }) -Failures $failed
                 $bindings = Format-CertificateBindings -Bindings $read.Bindings -Failures $read.Failures
                 Set-Certificates -Table $read.Table -Total $count -Bindings $bindings -Info $view.Info -State $view
                 Set-ShellStatus "Certificates: $count loaded$(if ($failed) { ', connector bindings INCOMPLETE' })"

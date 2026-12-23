@@ -55,6 +55,7 @@
       <Border Style="{DynamicResource PanelBar}">
         <DockPanel>
           <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
+          <Button x:Name="MarkResult" Style="{DynamicResource ProblemMark}"/>
           <Button x:Name="BtnAnalyze" Content="Analyze" Style="{DynamicResource BtnPrimary}"/>
           <Button x:Name="BtnLoad" Content="Load File..." Style="{DynamicResource Btn}"/>
           <Button x:Name="BtnExport" Content="Export..." Style="{DynamicResource Btn}" ToolTip="The hops, with their whole Received lines"/>

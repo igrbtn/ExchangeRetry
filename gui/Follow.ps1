@@ -9,7 +9,7 @@
     The table of a normal load is replaced as a whole. This one grows: rows are added to
     the DataTable the grid shows, so selection, sorting and widths stay by themselves.
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 function Add-Follow {

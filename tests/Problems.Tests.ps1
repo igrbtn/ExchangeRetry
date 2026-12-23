@@ -169,9 +169,51 @@ Describe 'Every tab reports the same way' {
         $xml.SelectNodes("//*[@*[local-name()='Name']='$Head']").Count | Should -Be 1
     }
 
-    It 'only the Dashboard has red lines of its own, and every red state carries its problems' {
+    It 'every table a tab reports has its icon, and every icon its table' {
+        $code = @{}
+        foreach ($f in Get-ChildItem (Join-Path $script:GuiRoot 'tabs') -Filter '*.ps1') { $code[$f.BaseName] = [System.IO.File]::ReadAllText($f.FullName) }
+        # Reported as a literal name, or as the title of a log mode or the type of a report
+        $told = foreach ($text in $code.Values) { foreach ($m in [regex]::Matches($text, "Set-ShellProblem -Tab '([^']+)' -Table (?:'([^']+)'|`"(Report) \`$Type`"|\`$m\.(Title))")) { "$($m.Groups[1].Value)/$(@($m.Groups[2, 3, 4].Value | Where-Object { $_ })[0])" } }
+        $all = @($code.Values | ForEach-Object { [regex]::Matches($_, 'Set-ShellProblem ').Count } | Measure-Object -Sum).Sum
+        @($told).Count | Should -Be $all -Because 'every call must be understood here'
+        $code.Keys | ForEach-Object { [regex]::Matches($code[$_], "Problems\[|Set-AppProblem|\bMark\w+\.(Visibility|Tag)").Count | Should -Be 0 -Because "$_ must leave the icons to the shell" }
+        $script:Marked = @{}
         foreach ($f in Get-ChildItem (Join-Path $script:GuiRoot 'xaml') -Filter '*.xaml') {
-            if ($f.Name -in 'Dashboard.xaml', 'Theme.xaml') { continue }
+            $xml = [xml][System.IO.File]::ReadAllText($f.FullName)
+            foreach ($b in $xml.SelectNodes("//*[local-name()='Button' and @Style='{DynamicResource ProblemMark}']")) {
+                $name = $b.GetAttribute('Name', 'http://schemas.microsoft.com/winfx/2006/xaml')
+                # Its style decides about these
+                $b.Attributes.Count | Should -Be 2 -Because $name
+                $code[$f.BaseName] | Should -Match "Button (= )?\`$ui\.$name\b" -Because "$name must be tied to a table"
+                # Right after the title, so before every button of the head
+                if ($name -notin 'MarkPaths', 'MarkDomains') { "$($b.PreviousSibling.PreviousSibling.LocalName) $($b.PreviousSibling.PreviousSibling.Style) $($b.PreviousSibling.Style)" | Should -Match 'BarTitle|TitleText|HeadLevelText' -Because $name }
+                $script:Marked["$($f.BaseName)/$name"] = $true
+            }
+        }
+        $ties = @($code.Values | ForEach-Object { [regex]::Matches($_, 'Button (= )?\$ui\.Mark\w+') }).Count
+        $ties | Should -Be $script:Marked.Count
+        foreach ($t in $told | Sort-Object -Unique) {
+            $tab, $table = $t -split '/'
+            $of = @($code.Values | Where-Object { $_ -match "Add-ProblemMark [^\n]*-Tab '$tab'" })
+            $of.Count | Should -Be 1 -Because $t
+            if ($table -eq 'Title') { $of[0] | Should -Match 'Add-ProblemMark [^\n]*Modes\[\$script:App\.Logs\.Mode\]\.Title' }
+            else { $of[0] | Should -Match "(Add-ProblemMark [^\n]*|Table = )['`"{][^\n]*\b$table" -Because $t }
+        }
+    }
+
+    It 'the icon keeps its place while it is hidden, and its tooltip is its name for a screen reader' {
+        $xml = [xml][System.IO.File]::ReadAllText((Join-Path $script:GuiRoot 'xaml/Theme.xaml'))
+        $style = $xml.SelectSingleNode("//*[local-name()='Style' and @*[local-name()='Key']='ProblemMark']")
+        $set = @{}
+        foreach ($s in $style.ChildNodes | Where-Object { $_.LocalName -eq 'Setter' }) { $set[$s.GetAttribute('Property')] = $s.GetAttribute('Value') }
+        # Collapsed would move the buttons behind it
+        $set['Visibility'] | Should -Be 'Hidden'
+        [int]$set['Width'] | Should -BeGreaterThan 0
+        foreach ($p in 'ToolTip', 'AutomationProperties.Name') { $set[$p] | Should -Be '{Binding Tag, RelativeSource={RelativeSource Self}}' -Because $p }
+    }
+
+    It 'no tab has a red line of its own, and every red state carries its problems' {
+        foreach ($f in Get-ChildItem (Join-Path $script:GuiRoot 'xaml') -Filter '*.xaml') {
             [System.IO.File]::ReadAllText($f.FullName) | Should -Not -Match 'PanelNote|Binding (Has)?Note[,}].*PanelNote|HasNote' -Because $f.Name
         }
         $read = [PSCustomObject]@{ Errors = @('EX1: a'); LimitedServers = @('EX1 (FAIL)', 'local'); ResultSize = 5 }
@@ -207,7 +249,10 @@ Describe 'Badge and window' {
         Set-ShellProblem -Tab 'Logs' -Table 'Matches' -State (& $script:State 'Limit' 'more rows')
         & $script:Badge | Should -Match '^Visible\|_Problems: 2\|'
         $script:Ui.Tabs.SelectedIndex = 1
-        & $script:Handlers['Tabs.SelectionChanged']
+        # A row picked in a table of the tab is no change of the tab
+        & $script:Handlers['Tabs.SelectionChanged'] $script:Ui.Tabs ([PSCustomObject]@{ OriginalSource = 'a table' })
+        & $script:Badge | Should -Match '^Visible\|_Problems: 2\|'
+        & $script:Handlers['Tabs.SelectionChanged'] $script:Ui.Tabs ([PSCustomObject]@{ OriginalSource = $script:Ui.Tabs })
         & $script:Badge | Should -Be 'Visible|_Problems: 1|1 problem on the Logs tab'
         Set-ShellProblem -Tab 'Logs' -Table 'Matches' -State $script:Good
         & $script:Badge | Should -Match '^Collapsed'
@@ -229,6 +274,54 @@ Describe 'Badge and window' {
         $script:App.Tabs[0].Clear = { throw 'broken' }
         { & $script:Click 'BtnDisconnect' } | Should -Throw '*broken*'
         & $script:Badge | Should -Match '^Collapsed'
+    }
+
+    Context 'Icon in the head of a table' {
+        BeforeEach {
+            $script:Mark = { param([string]$Name) & $script:NewControl $Name @{ Tag = ''; Visibility = 'Hidden' } 'Click' }
+            $script:One = & $script:Mark 'One'
+            $script:Shared = & $script:Mark 'Shared'
+            $script:Open = 'Protocol'
+            Add-ProblemMark -Button $script:One -Tab 'Queues' -Table 'Queues'
+            Add-ProblemMark -Button $script:Shared -Tab 'Logs' -Table { $script:Open }
+            $script:Look = { "$($script:One.Visibility) '$($script:One.Tag)' $($script:Shared.Visibility) '$($script:Shared.Tag)'" }
+        }
+
+        It 'follows the reads of its own table, on every tab, and a good read takes it away' {
+            Set-ShellProblem -Tab 'Queues' -Table 'Recent errors' -State (& $script:State 'Failed' 'a')
+            & $script:Look | Should -Be "Hidden '' Hidden ''"
+            Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State (& $script:State 'Incomplete' 'EX1: a; EX2: b')
+            # Its tab is not the open one
+            Set-ShellProblem -Tab 'Logs' -Table 'Protocol' -State (& $script:State 'Limit' 'more')
+            & $script:Look | Should -Be "Visible 'Queues: 2 problems, open the list' Visible 'Protocol: 1 problem, open the list'"
+            & $script:WrongMarks | Should -BeNullOrEmpty
+            Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State $script:Good
+            & $script:Look | Should -Be "Hidden '' Visible 'Protocol: 1 problem, open the list'"
+            # The badge still counts the other table
+            & $script:Badge | Should -Match '^Visible\|_Problems: 1\|'
+        }
+
+        It 'a head that several tables share has the icon of the table it shows' {
+            Set-ShellProblem -Tab 'Logs' -Table 'Search' -State (& $script:State 'Failed' 'a')
+            & $script:Look | Should -Be "Hidden '' Hidden ''"
+            $script:Open = 'Search'
+            Show-ShellProblems
+            & $script:Look | Should -Be "Hidden '' Visible 'Search: 1 problem, open the list'"
+        }
+
+        It 'Disconnect takes it away, but not that of a table that asked no server' {
+            Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State (& $script:State 'Failed' 'a')
+            Set-ShellProblem -Tab 'Logs' -Table 'Protocol' -State (& $script:State 'Failed' 'b') -AnyConnection
+            & $script:Click 'BtnDisconnect'
+            & $script:Look | Should -Be "Hidden '' Visible 'Protocol: 1 problem, open the list'"
+        }
+
+        It 'a click opens the same window as the badge' {
+            Mock Show-ProblemsWindow { $script:Windows++ }
+            $script:Windows = 0
+            & $script:Click 'One'; & $script:Click 'Shared'; & $script:Click 'BtnProblems'
+            $script:Windows | Should -Be 3
+        }
     }
 
     Context 'Window' {

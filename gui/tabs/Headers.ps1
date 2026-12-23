@@ -6,7 +6,7 @@
     Disconnect. What is shown always belongs to the text in the field: another text
     empties it (B10).
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 function Initialize-HeadersTab {
@@ -25,6 +25,8 @@ function Initialize-HeadersTab {
     $ui.BtnLoad.Add_Click({ Open-HeaderFile })
     $ui.BtnExport.Add_Click({ Export-HeaderHops })
     $ui.TxtInput.Add_TextChanged({ if ($script:App.Headers.Shown) { Clear-HeaderResult } })
+
+    Add-ProblemMark -Button $ui.MarkResult -Tab 'Header Analyzer' -Table 'Header Analyzer'
 
     Clear-HeaderResult
     Add-ShellTab -Title 'Header Analyzer' -Root $root -Actions @{

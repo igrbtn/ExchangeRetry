@@ -13,7 +13,7 @@
     A change of the logging reads the state first, asks with the names of the connectors,
     and changes those and no others.
 .NOTES
-    Version: 0.11.0
+    Version: 0.11.1
 #>
 
 function Initialize-LogsTab {
@@ -90,6 +90,10 @@ function Initialize-LogsTab {
     $ui.BtnEnableLogging.Add_Click({ Start-LoggingChange -Action 'Enable' })
     $ui.BtnDisableLogging.Add_Click({ Start-LoggingChange -Action 'Disable' })
 
+    Add-ProblemMark -Button $ui.MarkPaths -Tab 'Logs' -Table 'Log paths'
+    Add-ProblemMark -Button $ui.MarkLogging -Tab 'Logs' -Table 'Protocol logging'
+    # Of the open mode: what another one is missing is not said about this table
+    Add-ProblemMark -Button $ui.MarkLogs -Tab 'Logs' -Table { $script:App.Logs.Modes[$script:App.Logs.Mode].Title }
     Clear-LogsTab -Text 'Not connected. A path entered by hand can be read all the same'
     Show-LogMode
     Add-ShellTab -Title 'Logs' -Root $root -Actions @{
@@ -212,6 +216,7 @@ function Show-LogMode {
     $ui.ChkFollow.Visibility = if ($m.Follow) { 'Visible' } else { 'Collapsed' }
     if ($m.Follow) { Show-FollowControl -Follow $m.Follow } else { $ui.BtnNew.Visibility = 'Collapsed' }
     $ui.BoxLogging.Visibility = if ($l.Mode -eq 'Protocol') { 'Visible' } else { 'Collapsed' }
+    Show-ShellProblems
     Show-LogHead
     Show-LogDetail
 }

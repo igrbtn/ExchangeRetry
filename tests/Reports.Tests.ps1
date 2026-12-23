@@ -252,6 +252,24 @@ Describe 'Handlers of the Reports tab' {
             $script:Ui.LblStatus.Text | Should -Be 'Full report generated, INCOMPLETE'
         }
 
+        It 'the icon is that of the open line, at once when another one is chosen' {
+            & $script:Connected
+            & $script:Choose 'Queues'
+            & $script:Click 'BtnRun'
+            & $script:Bring 'Report' (& $script:NewReport 'q' @('QUEUES: denied'))
+            $mark = { "$($script:Tab.MarkReport.Visibility) $($script:Tab.MarkReport.Tag)" }
+            & $mark | Should -Be 'Visible Report Queues: 1 problem, open the list'
+            foreach ($line in 'Summary', 'By Sender') { & $script:Choose $line; & $mark | Should -Be 'Hidden ' }
+            & $script:Click 'BtnRun'
+            & $script:Fail 'Statistics' 'EX1: a; EX2: b'
+            foreach ($line in 'By Sender', 'By Hour') { & $script:Choose $line; & $mark | Should -Be 'Visible Statistics: 2 problems, open the list' }
+            & $script:Choose 'Queues'
+            & $mark | Should -Be 'Visible Report Queues: 1 problem, open the list'
+            & $script:Click 'BtnRun'
+            & $script:Bring 'Report' (& $script:NewReport 'q')
+            & $mark | Should -Be 'Hidden '
+        }
+
         It 'a failure removes the text: <Way>' -TestCases @(@{ Way = 'job' }, @{ Way = 'empty' }, @{ Way = 'no data' }, @{ Way = 'start' }) {
             & $script:Connected
             & $script:Choose 'Queues'; & $script:Click 'BtnRun'; & $script:Bring 'Report' (& $script:NewReport)

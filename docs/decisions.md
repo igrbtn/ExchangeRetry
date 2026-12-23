@@ -2,6 +2,18 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.11.1 (T-52)
+
+- Owner decision: a red icon in the head of every table and panel with problems. This replaces two entries of v0.10.0: "only the badge beside Jobs, no marks in the headings" and "the Dashboard keeps its texts on the page". The badge with the number stays.
+- One place draws the icons, `Show-ShellProblems`, from the same store as the badge and the list. A tab only ties its icon to a table once; it cannot show or hide it.
+- The place of a hidden icon stays reserved, so the buttons of the head do not move when it comes or goes.
+- Where one head serves several tables (the modes of Logs, the lines of Reports, the three results of Header Analyzer) there is one icon. It speaks of the open table; the problems of a hidden mode are counted by the badge.
+- The certificates and the connector bindings are read together but have heads of their own, so they report apart. A certificate that was not read concerns both.
+- Alerts of the Dashboard: that a server was not read is no alert but an entry in Problems. The rules (`Test-TransportAlerts`) are unchanged and could still make alerts of it, but the Dashboard, their only caller, asks them only about what was read.
+- The head of Alerts with incomplete data and no alert is `none in what was read`, in the colour of a warning. A real alert keeps its own label; the icon beside it says that more may be missing.
+- The Alerts panel has entries for everything the alerts are built on. They have the same server and reason as those of the other panels and merge with them, so the number does not grow.
+- The status lines of the Dashboard, the queues and Recent errors give the number of problems and no reasons (the last two agreed with the plan). Other status lines are as before.
+
 ## 2026-12-23, v0.11.0 (T-50)
 
 - Follow holds no session. Every read is a job of its own that gets the position and returns the new rows together with the next position; the window takes both or neither. A failed or late read therefore leaves neither a gap nor a double.
@@ -27,7 +39,7 @@ Small reversible decisions made during development. Owner decisions are marked.
 
 ## 2026-12-23, v0.10.0 (T-51)
 
-- Owner decision: only the badge beside Jobs, no marks in the headings of the tables. The number is that of the open tab, after merging: what the list shows.
+- Owner decision (replaced in v0.11.1): only the badge beside Jobs, no marks in the headings of the tables. The number is that of the open tab, after merging: what the list shows.
 - Owner decision: an invalid regex answers what was typed, so it stands beside the Pattern field and not in the list. An unknown DNS name is a result: it stays in the text of the result and in the line of the head.
 - Owner decision: the entries of DNS and Header Analyzer stay after Disconnect as long as their result is there. All others go with Disconnect and with a new connection.
 - One way for all tabs: a view gives `Problems` and `At`, the tab hands it to `Set-ShellProblem` after every read, a good one too. A good read has no problems, so it clears those of its table; no tab clears anything by itself.
@@ -35,7 +47,7 @@ Small reversible decisions made during development. Owner decisions are marked.
 - One server has one name in the list: connected by its full name and listed by the short one, it is told by the name of the list, when exactly one server there has that first label.
 - The list is a modal window, opened by a click. Jobs and auto-refresh go on behind it, and it follows them.
 - A table that was not read says `Not read at <time>, see Problems` in its own area. When a part answered and gave no rows, the text is that nothing was found but not everything was read.
-- The Dashboard keeps its texts on the page; its problems count for the badge.
+- (Replaced in v0.11.1) The Dashboard keeps its texts on the page; its problems count for the badge.
 - Warnings at the start: the cmdlets of the Exchange Management Shell are proxies of a remote session whose warnings go to the console past `3>&1`, `*>&1`, `-WarningVariable` and a PowerShell object of our own (tried in the lab). Only `-WarningAction SilentlyContinue` keeps the console clean, and with it the text does not come at all. So the call at the start is silent, and the Connect job, which uses the snap-in, reads the list of servers and gets the warnings as objects.
 - The warnings are one entry per object: a line belongs to the server name in it, lines without a name to the object before, repeated lines are left out. The name is looked up in the list, not in English words. They are shown on the Dashboard tab until the next connection.
 - Only inside the Exchange Management Shell with the snap-in. On a workstation these warnings never reached the console and are not read; a damaged server shows itself there by the reads that fail for it.

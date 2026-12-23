@@ -226,7 +226,10 @@ Describe 'Handlers of the Diagnostics tab' {
             & $script:Connected
             & $script:Click 'BtnCerts'
             & $script:Bring 'Certificates' (& $script:NewCerts @(400) @('Send connectors: denied', 'Receive connectors: silent'))
-            & $script:CertsHead | Should -Be 'Certificates (1)|from EX1, as of HH:mm:ss||Incomplete EX1: Send connectors: denied [connector bindings]; Incomplete EX1: Receive connectors: silent [connector bindings]'
+            & $script:CertsHead | Should -Be 'Certificates (1)|from EX1, as of HH:mm:ss||'
+            & $script:Told 'Diagnostics' 'Connector bindings' | Should -Be 'Incomplete EX1: Send connectors: denied; Incomplete EX1: Receive connectors: silent'
+            # The table of the certificates is whole: the icon is that of the bindings
+            "$($script:Tab.MarkCerts.Visibility) $($script:Tab.MarkBindings.Visibility) $($script:Tab.MarkBindings.Tag)" | Should -Be 'Hidden Visible Connector bindings: 2 problems, open the list'
             $script:Tab.GridCerts.Items.Count | Should -Be 1
             $script:Tab.TxtBindings.Text | Should -Match 'ERROR: Send connectors: denied'
         }
@@ -239,6 +242,8 @@ Describe 'Handlers of the Diagnostics tab' {
             & $script:Click 'BtnCerts'
             if ($Way -eq 'job') { & $script:Fail 'Certificates' 'boom' } elseif ($Way -eq 'no data') { & $script:Bring 'Certificates' $null }
             & $script:CertsHead | Should -Match '^Certificates\|\|\|!Failed EX1: (boom|the read returned no data)$'
+            & $script:Told 'Diagnostics' 'Connector bindings' | Should -Match '^Failed EX1: '
+            "$($script:Tab.MarkCerts.Visibility) $($script:Tab.MarkBindings.Visibility)" | Should -Be 'Visible Visible'
             "$($script:Tab.GridCerts.Items.Count)$($script:Tab.TxtBindings.Text)$($script:Tab.LblCertsBusy.Visibility)" | Should -Be '0Collapsed'
         }
     }
