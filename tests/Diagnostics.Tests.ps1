@@ -58,9 +58,9 @@ Describe 'Handlers of the Diagnostics tab' {
         Mock Invoke-ShellLater { $script:Later += , @($Code, $Argument) }
         Initialize-DiagnosticsTab -XamlRoot 'x'
         $script:Tab = $script:App.Ui.Diagnostics
-        $script:Dns = { & $script:HeadText $script:Tab.HeadDns }
-        $script:RulesHead = { & $script:HeadText $script:Tab.HeadRules }
-        $script:CertsHead = { & $script:HeadText $script:Tab.HeadCerts }
+        $script:Dns = { & $script:HeadText $script:Tab.HeadDns 'Diagnostics' 'DNS' }
+        $script:RulesHead = { & $script:HeadText $script:Tab.HeadRules 'Diagnostics' 'Transport rules' }
+        $script:CertsHead = { & $script:HeadText $script:Tab.HeadCerts 'Diagnostics' 'Certificates' }
         $script:Key = { param($Field, [string]$Key = 'Return', [bool]$Repeat) $e = [PSCustomObject]@{ Key = $Key; IsRepeat = $Repeat; Handled = $false }; & $script:Handlers["$Field.KeyDown"] $null $e; $e.Handled }
     }
 
@@ -90,15 +90,25 @@ Describe 'Handlers of the Diagnostics tab' {
             & $script:JobCount 'Dns' | Should -Be 0
         }
 
-        It 'a silent <Side> resolver is red on the page beside the other view' -TestCases @(@{ Side = 'internal' }, @{ Side = 'external' }) {
+        It 'a silent <Side> resolver is told beside the other view' -TestCases @(@{ Side = 'internal' }, @{ Side = 'external' }) {
             $script:Tab.CmbDomain.Text = 'x.test'
             & $script:Click 'BtnCheck'
             $ok = & $script:NewHealth
             & $script:Bring 'Dns' $(if ($Side -eq 'internal') { & $script:NewDns $null $ok -InternalError 'timed out' } else { & $script:NewDns $ok $null -ExternalError 'timed out' })
             $where = if ($Side -eq 'internal') { 'internal (system DNS)' } else { 'external (8.8.8.8)' }
-            & $script:Dns | Should -Match "\|Error\|INCOMPLETE, not read: $([regex]::Escape($where)): timed out$"
+            & $script:Dns | Should -Match "\|\|Incomplete $([regex]::Escape($where)): timed out$"
             $script:Tab.TxtDns.Text | Should -Match 'Query failed: timed out'
             $script:Tab.TxtDns.Text | Should -Match 'mx\.x\.test'
+        }
+
+        It 'its problem stays with the result over Disconnect, those of the server go' {
+            Set-AppConnected -Server 'EX1'
+            Set-AppProblem -Tab 'Diagnostics' -Table 'Transport rules' -Problem @(New-Problem -Kind Failed -Text 'boom')
+            $script:Tab.CmbDomain.Text = 'x.test'
+            & $script:Click 'BtnCheck'
+            & $script:Bring 'Dns' (& $script:NewDns (& $script:NewHealth) $null -ExternalError 'timed out')
+            Set-AppDisconnected
+            @(Get-AppProblem -Tab 'Diagnostics' | ForEach-Object { "$($_.Server) $($_.Reason)" }) | Should -Be 'external (8.8.8.8) timed out'
         }
 
         It 'a failure (<Way>) removes the result before it' -TestCases @(@{ Way = 'job' }, @{ Way = 'both silent' }, @{ Way = 'no data' }, @{ Way = 'start' }) {
@@ -109,12 +119,12 @@ Describe 'Handlers of the Diagnostics tab' {
             if ($Way -eq 'start') { $script:StartFails = 'no runspace' }
             & $script:Click 'BtnCheck'
             $reason = switch ($Way) {
-                'job'         { & $script:Fail 'Dns' 'boom'; 'boom' }
-                'both silent' { & $script:Bring 'Dns' (& $script:NewDns $null $null -InternalError 'a' -ExternalError 'b'); 'internal \(system DNS\): a; external \(8\.8\.8\.8\): b' }
-                'no data'     { & $script:Bring 'Dns' $null; 'the check returned no data' }
-                'start'       { 'no runspace' }
+                'job'         { & $script:Fail 'Dns' 'boom'; 'DNS check: boom' }
+                'both silent' { & $script:Bring 'Dns' (& $script:NewDns $null $null -InternalError 'a' -ExternalError 'b'); 'internal \(system DNS\): a; Failed external \(8\.8\.8\.8\): b' }
+                'no data'     { & $script:Bring 'Dns' $null; 'DNS check: the check returned no data' }
+                'start'       { 'DNS check: no runspace' }
             }
-            & $script:Dns | Should -Match "^DNS of y\.test\|\|Error\|DNS CHECK FAILED at HH:mm:ss: $reason$"
+            & $script:Dns | Should -Match "^DNS of y\.test\|\|\|!Failed $reason$"
             "$($script:Tab.TxtDns.Text)$($script:Tab.LblDnsBusy.Visibility)" | Should -Be 'Collapsed'
         }
 
@@ -137,9 +147,9 @@ Describe 'Handlers of the Diagnostics tab' {
         It 'accepted domains that were not read are named on the page until the next server' {
             & $script:Connected
             & $script:Fail 'AcceptedDomains' "denied`r`nhere"
-            "$($script:Tab.LblDomains.Text)|$($script:Tab.LblDomains.Tag)" | Should -Be 'Accepted domains not read: denied here|Error'
+            "$($script:Tab.LblDomains.Text)|$(& $script:Told 'Diagnostics' 'Accepted domains')" | Should -Be 'Accepted domains not read, see Problems|Failed EX1: denied here'
             & $script:Click 'BtnDisconnect'
-            $script:Tab.LblDomains.Text | Should -Be ''
+            "$($script:Tab.LblDomains.Text)$(& $script:Told 'Diagnostics' 'Accepted domains')" | Should -Be ''
         }
     }
 
@@ -171,7 +181,7 @@ Describe 'Handlers of the Diagnostics tab' {
             if ($Way -eq 'start') { $script:StartFails = 'boom' }
             & $script:Click 'BtnRules'
             if ($Way -eq 'job') { & $script:Fail 'TransportRules' 'boom' } elseif ($Way -eq 'no data') { & $script:Bring 'TransportRules' $null }
-            & $script:RulesHead | Should -Match '^Transport rules\|\|Error\|RULES UNAVAILABLE at HH:mm:ss: (boom|the read returned no data)$'
+            & $script:RulesHead | Should -Match '^Transport rules\|\|\|!Failed EX1: (boom|the read returned no data)$'
             "$($script:Tab.GridRules.Items.Count)$($script:App.Diagnostics.Rules.Count)$($script:Tab.LblRulesBusy.Visibility)" | Should -Be '00Collapsed'
         }
 
@@ -212,11 +222,11 @@ Describe 'Handlers of the Diagnostics tab' {
             "$($script:Ui.LblStatus.Text)|$($script:Tab.LblCertsBusy.Visibility)" | Should -Be 'Certificates: 2 loaded|Collapsed'
         }
 
-        It 'bindings that were not read are red in the head, the certificates stay' {
+        It 'bindings that were not read are told, the certificates stay' {
             & $script:Connected
             & $script:Click 'BtnCerts'
             & $script:Bring 'Certificates' (& $script:NewCerts @(400) @('Send connectors: denied', 'Receive connectors: silent'))
-            & $script:CertsHead | Should -Be 'Certificates (1)|from EX1, as of HH:mm:ss|Error|INCOMPLETE, connector bindings not read: Send connectors, Receive connectors - Send connectors: denied; Receive connectors: silent'
+            & $script:CertsHead | Should -Be 'Certificates (1)|from EX1, as of HH:mm:ss||Incomplete EX1: Send connectors: denied [connector bindings]; Incomplete EX1: Receive connectors: silent [connector bindings]'
             $script:Tab.GridCerts.Items.Count | Should -Be 1
             $script:Tab.TxtBindings.Text | Should -Match 'ERROR: Send connectors: denied'
         }
@@ -228,7 +238,7 @@ Describe 'Handlers of the Diagnostics tab' {
             if ($Way -eq 'start') { $script:StartFails = 'boom' }
             & $script:Click 'BtnCerts'
             if ($Way -eq 'job') { & $script:Fail 'Certificates' 'boom' } elseif ($Way -eq 'no data') { & $script:Bring 'Certificates' $null }
-            & $script:CertsHead | Should -Match '^Certificates\|\|Error\|CERTIFICATES UNAVAILABLE at HH:mm:ss: (boom|the read returned no data)$'
+            & $script:CertsHead | Should -Match '^Certificates\|\|\|!Failed EX1: (boom|the read returned no data)$'
             "$($script:Tab.GridCerts.Items.Count)$($script:Tab.TxtBindings.Text)$($script:Tab.LblCertsBusy.Visibility)" | Should -Be '0Collapsed'
         }
     }
@@ -337,6 +347,7 @@ Describe 'Functions behind the Diagnostics tab' {
         $view = Get-DnsPageView -Domain 'x.test' -Data $data
         "$($data.Internal.Health) $($view.State.Level)" | Should -Be 'Incomplete Error'
         $view.State.Text | Should -Match "^INCOMPLETE, not read: internal $([regex]::Escape($Part)): .*SERVER_FAILURE$"
+        "$($view.State.Problems[0].Kind) $($view.State.Problems[0].Server) $($view.State.Problems[0].Part)" | Should -Be "Incomplete internal (system DNS) $Part"
         $view.Status | Should -Match 'internal=INCOMPLETE'
         if ($Part -notlike 'address*') {
             "$($data.Internal.Issues)" | Should -Match "$Part not read"
@@ -416,12 +427,15 @@ Describe 'Functions behind the Diagnostics tab' {
         "$($data.Internal.Health)|$($view.State.Level)|$($data.Internal.Issues -join ', ')" | Should -Be 'Warning||No DKIM record found, No Autodiscover record (A/CNAME or SRV)'
     }
 
-    It 'DNS: a name the resolver does not know is said in the head, beside a silent resolver too' {
+    It 'DNS: a name the resolver does not know is a result, no problem: it stands in the text, beside a silent resolver too' {
         $no = & $script:NewHealth 'x.test' 'No such name'
         $view = Get-DnsPageView -Domain 'x.test' -Data (& $script:NewDns $no (& $script:NewHealth))
-        "$($view.State.Level)|$($view.State.Text)" | Should -Be 'Error|NO SUCH NAME: x.test is unknown to the internal DNS'
+        "$($view.State.Level)|$($view.State.Text)" | Should -Be '|NO SUCH NAME: x.test is unknown to the internal DNS'
+        "$($view.State.Problems.Count) $(($view.Text -split "`r?`n")[0])" | Should -Be '0 NO SUCH NAME: x.test is unknown to the internal DNS'
+        $view.Info | Should -Match '^internal=NO SUCH NAME'
         (Get-DnsPageView -Domain 'x.test' -Data (& $script:NewDns $no $no)).State.Text | Should -Be 'NO SUCH NAME: x.test is unknown to the internal and the external DNS'
         (Get-DnsPageView -Domain 'x.test' -Data (& $script:NewDns $no $null -ExternalError 'timed out')).State.Text | Should -Be 'INCOMPLETE, not read: external (8.8.8.8): timed out. NO SUCH NAME: x.test is unknown to the internal DNS'
+        (Get-DnsPageView -Domain 'x.test' -Data (& $script:NewDns $no $null -ExternalError 'timed out')).Text | Should -Match '^NO SUCH NAME: x\.test is unknown to the internal DNS\r?\n='
     }
 
     It 'certificates and bindings are asked of the named server; without a name of that of the session' {

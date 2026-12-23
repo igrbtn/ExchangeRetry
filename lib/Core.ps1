@@ -38,7 +38,9 @@ function Get-LocalExchangeServer {
     try {
         # Try to find the local server by hostname match
         $hostname = $env:COMPUTERNAME
-        $servers = @(Get-ExchangeServer -ErrorAction Stop)
+        # Silent: this runs in the window's own thread, where the warnings of the shell go to
+        # the console and cannot be caught. The Connect job reads them (Get-ExchangeServerWarning)
+        $servers = @(Get-ExchangeServer -ErrorAction Stop -WarningAction SilentlyContinue)
         # First: exact match on short name
         $local = $servers | Where-Object { $_.Name -eq $hostname }
         if ($local) { return $local.Name }
@@ -49,6 +51,47 @@ function Get-LocalExchangeServer {
         if ($servers.Count -gt 0) { return $servers[0].Name }
     } catch {}
     return $null
+}
+
+function ConvertTo-ObjectWarning {
+    <#
+    .SYNOPSIS
+        Warnings of Exchange about damaged objects, one per object: Server and Text.
+    .DESCRIPTION
+        Exchange names the object in one line and then writes a line for every wrong
+        property, mostly the same one again. A line belongs to the known name in it, a
+        line without a name to the object before; repeated lines are left out.
+    .PARAMETER Name
+        Known object names. The language of the text does not matter.
+    #>
+    [CmdletBinding()]
+    param([string[]]$Line = @(), [string[]]$Name = @())
+
+    $found = New-Object System.Collections.Specialized.OrderedDictionary
+    $names = @($Name | Where-Object { $_ } | Sort-Object Length -Descending)
+    $at = ''
+    foreach ($l in $Line) {
+        $text = ("$l" -replace '\s+', ' ').Trim()
+        if (-not $text) { continue }
+        $hit = $names | Where-Object { $text -match "(?<![\w-])$([regex]::Escape($_))(?![\w-])" } | Select-Object -First 1
+        if ($hit) { $at = $hit }
+        if (-not $found.Contains($at)) { $found.Add($at, (New-Object System.Collections.ArrayList)) }
+        if ($found[$at] -notcontains $text) { [void]$found[$at].Add($text) }
+    }
+    foreach ($k in $found.Keys) { [PSCustomObject]@{ Server = $k; Text = $found[$k] -join ' ' } }
+}
+
+function Get-ExchangeServerWarning {
+    <#
+    .SYNOPSIS
+        What Exchange warns about when it lists its servers. For a job with the snap-in:
+        the proxies of the shell write past the streams of the caller.
+    #>
+    [CmdletBinding()]
+    param()
+    $all = @(Get-ExchangeServer -ErrorAction Stop 3>&1)
+    $lines = @($all | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object { $_.Message })
+    ConvertTo-ObjectWarning -Line $lines -Name @($all | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] } | ForEach-Object { "$($_.Name)" })
 }
 
 function Assert-ExchangeServerName {
@@ -170,6 +213,8 @@ function Open-ExchangeRemoteModule {
             ModuleWarning         = if ($module.Path) { $null } else { $module.Error }
             TransportServers      = $list.Servers
             TransportServersError = $list.Error
+            # Remoting proxies do not hand the warnings over (Get-ExchangeServerWarning)
+            ServerWarnings        = @()
         }
     }
     finally {
@@ -189,14 +234,16 @@ function Open-ExchangeShellConnection {
     param([Parameter(Mandatory)][string]$Server)
 
     Assert-ExchangeServerName -Server $Server
-    try { $null = Get-ExchangeServer -Identity $Server -ErrorAction Stop }
+    try { $null = Get-ExchangeServer -Identity $Server -ErrorAction Stop -WarningAction SilentlyContinue }
     catch { throw "Failed to connect to Exchange server '$Server': $_" }
+    $warnings = try { @(Get-ExchangeServerWarning) } catch { [PSCustomObject]@{ Server = ''; Text = "The list of Exchange servers was not read: $_" } }
     $list = Get-TransportServerList
     [PSCustomObject]@{
         ModulePath            = $null
         ModuleWarning         = $null
         TransportServers      = $list.Servers
         TransportServersError = $list.Error
+        ServerWarnings        = @($warnings)
     }
 }
 

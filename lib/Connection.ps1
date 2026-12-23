@@ -8,7 +8,7 @@
     colours. Callbacks run after the function that started the job has returned, so
     everything they need travels in the state of the job.
 .NOTES
-    Version: 0.9.3
+    Version: 0.10.0
 #>
 
 function Get-ConnectionView {
@@ -153,6 +153,9 @@ function Complete-Connect {
         $oldModule = Get-AsyncExchangeModule
         Set-AsyncExchangeModule -Path $Answer.ModulePath
         Set-AppConnected -Server $State.Server -TransportServers $Answer.TransportServers -TransportServersError $Answer.TransportServersError
+        # Set-AppConnected has emptied the list; OnConnected draws it
+        Set-AppProblem -Tab 'Dashboard' -Table 'Exchange servers' -At (Get-Date) -Problem @(
+            foreach ($w in $Answer.ServerWarnings) { if ($w) { New-Problem -Kind Warning -Server $w.Server -Text $w.Text } })
         $switched = $true
         if ($oldModule -and $oldModule -ne $Answer.ModulePath) { Remove-RemoteModuleFolder -Path $oldModule }
         if ($Answer.TransportServersError) {

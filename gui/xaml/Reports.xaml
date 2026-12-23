@@ -3,8 +3,6 @@
 <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <UserControl.Resources>
-    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
-
     <!-- Columns take no DynamicResource, so their styles are here (see Queues.xaml) -->
     <Style x:Key="CellText" TargetType="TextBlock">
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -86,8 +84,6 @@
               <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>
           </Border>
-          <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
         </StackPanel>
         <Grid>
           <TextBox x:Name="TxtReport" Visibility="Collapsed" Style="{DynamicResource LogBox}" BorderThickness="0,1,0,0" Padding="8" AutomationProperties.Name="Report text"/>
@@ -148,6 +144,7 @@
               <DataGridTextColumn Header="UniqueMessages" Binding="{Binding UniqueMessages}" Width="150" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
             </DataGrid.Columns>
           </DataGrid>
+          <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadReport}" Style="{DynamicResource EmptyNote}"/>
         </Grid>
       </DockPanel>
     </Border>

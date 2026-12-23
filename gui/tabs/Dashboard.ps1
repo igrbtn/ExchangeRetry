@@ -6,7 +6,7 @@
     from lib/Views.ps1 (Get-DashboardView, Get-DashboardEmptyView); Dashboard.xaml
     binds to its members, so drawing is one assignment.
 .NOTES
-    Version: 0.9.3
+    Version: 0.10.0
 #>
 
 function Initialize-DashboardTab {
@@ -34,6 +34,7 @@ function Show-DashboardView {
     $ui = $script:App.Ui.Dashboard
     $ui.LblBusy.Visibility = 'Collapsed'
     $ui.Body.DataContext = $View
+    Set-ShellProblem -Tab 'Dashboard' -Table 'Dashboard' -State $View
     if ($View.Status) { Set-ShellStatus $View.Status }
 }
 

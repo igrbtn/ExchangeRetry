@@ -163,6 +163,36 @@ Describe 'Connect' {
         foreach ($p in $r.PSObject.Properties.Name) { $remote | Should -Match "\b$p\b" -Because $p }
     }
 
+    It 'warnings about damaged servers come as one text per object, and nothing goes to the console' {
+        $script:Damaged = 'The object {0} has been corrupted. The following validation errors happened:'
+        function script:Get-ExchangeServer {
+            [CmdletBinding()] param($Identity)
+            foreach ($n in 'EX1', 'EX10', 'BAD-1') { if (-not $Identity -or $Identity -eq $n) { [PSCustomObject]@{ Name = $n } } }
+            Write-Warning ($script:Damaged -f 'BAD-1')
+            foreach ($i in 1..17) { Write-Warning 'You must provide a value for this property.' }
+            Write-Warning ($script:Damaged -f 'EX10')
+            Write-Warning 'You must provide a value for this property.'
+        }
+        Mock Get-TransportServerList { [PSCustomObject]@{ Servers = @('EX1'); Error = $null } }
+        $all = @(Open-ExchangeShellConnection -Server 'EX1' 3>&1)
+        $all.Count | Should -Be 1 -Because 'a warning that is left would go to the console'
+        @($all[0].ServerWarnings | ForEach-Object { "$($_.Server)=$($_.Text)" }) | Should -Be @(
+            'BAD-1=The object BAD-1 has been corrupted. The following validation errors happened: You must provide a value for this property.'
+            'EX10=The object EX10 has been corrupted. The following validation errors happened: You must provide a value for this property.')
+
+        $env:COMPUTERNAME, $saved = 'EX1', $env:COMPUTERNAME
+        try { $start = @(Get-LocalExchangeServer 3>&1) } finally { $env:COMPUTERNAME = $saved }
+        "$($start.Count) $start" | Should -Be '1 EX1'
+    }
+
+    It 'a warning without a known name is kept, and a list that cannot be read does not stop the connection' {
+        "$(ConvertTo-ObjectWarning -Line 'a', 'a', '', 'b' -Name 'EX1' | ForEach-Object { "$($_.Server)|$($_.Text)" })" | Should -Be '|a b'
+        @(ConvertTo-ObjectWarning -Line @() -Name 'EX1').Count | Should -Be 0
+        function script:Get-ExchangeServer { [CmdletBinding()] param($Identity) if (-not $Identity) { throw 'no list' } }
+        Mock Get-TransportServerList { [PSCustomObject]@{ Servers = @('EX1'); Error = $null } }
+        (Open-ExchangeShellConnection -Server 'EX1').ServerWarnings.Text | Should -Be 'The list of Exchange servers was not read: no list'
+    }
+
     It 'the job takes the way it is told' {
         Mock Open-ExchangeShellConnection { 'shell' }
         Mock Open-ExchangeRemoteModule { 'remote' }

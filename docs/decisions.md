@@ -2,6 +2,21 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.10.0 (T-51)
+
+- Owner decision: only the badge beside Jobs, no marks in the headings of the tables. The number is that of the open tab, after merging: what the list shows.
+- Owner decision: an invalid regex answers what was typed, so it stands beside the Pattern field and not in the list. An unknown DNS name is a result: it stays in the text of the result and in the line of the head.
+- Owner decision: the entries of DNS and Header Analyzer stay after Disconnect as long as their result is there. All others go with Disconnect and with a new connection.
+- One way for all tabs: a view gives `Problems` and `At`, the tab hands it to `Set-ShellProblem` after every read, a good one too. A good read has no problems, so it clears those of its table; no tab clears anything by itself.
+- An entry is a server and a reason. The names of the servers are taken out of the texts of the reads (`EX1: down; EX2: down`), because these texts still serve the reports, the CLI and the status line. A text that names no known server belongs to the connected one, a text about local files to this computer or to the host of the UNC path.
+- One server has one name in the list: connected by its full name and listed by the short one, it is told by the name of the list, when exactly one server there has that first label.
+- The list is a modal window, opened by a click. Jobs and auto-refresh go on behind it, and it follows them.
+- A table that was not read says `Not read at <time>, see Problems` in its own area. When a part answered and gave no rows, the text is that nothing was found but not everything was read.
+- The Dashboard keeps its texts on the page; its problems count for the badge.
+- Warnings at the start: the cmdlets of the Exchange Management Shell are proxies of a remote session whose warnings go to the console past `3>&1`, `*>&1`, `-WarningVariable` and a PowerShell object of our own (tried in the lab). Only `-WarningAction SilentlyContinue` keeps the console clean, and with it the text does not come at all. So the call at the start is silent, and the Connect job, which uses the snap-in, reads the list of servers and gets the warnings as objects.
+- The warnings are one entry per object: a line belongs to the server name in it, lines without a name to the object before, repeated lines are left out. The name is looked up in the list, not in English words. They are shown on the Dashboard tab until the next connection.
+- Only inside the Exchange Management Shell with the snap-in. On a workstation these warnings never reached the console and are not read; a damaged server shows itself there by the reads that fail for it.
+
 ## 2026-12-23, v0.9.3 (T-48)
 
 - Owner decision: the logs of the Frontend connectors get a log type of their own. The source of the folders is `Get-FrontendTransportService` (`ReceiveProtocolLogPath`, `SendProtocolLogPath`, `ConnectivityLogPath`; Microsoft Learn, "Set-FrontendTransportService" and "Configure protocol logging"), confirmed in the lab. This replaces the entry of v0.8.5 that such a path is entered by hand.

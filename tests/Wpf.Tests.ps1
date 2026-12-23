@@ -41,7 +41,7 @@ Describe 'XAML files' {
 
     It 'have every element the code uses, and the code uses every named one' {
         # The shell with MainWindow.xaml, each tab with the file of its name
-        $pairs = @(@{ Area = 'Shell'; Xaml = 'MainWindow.xaml'; Code = 'Shell.ps1' }, @{ Area = 'Result'; Xaml = 'ResultWindow.xaml'; Code = 'ResultWindow.ps1' }) + @(
+        $pairs = @(@{ Area = 'Shell'; Xaml = 'MainWindow.xaml'; Code = 'Shell.ps1' }, @{ Area = 'Result'; Xaml = 'ResultWindow.xaml'; Code = 'ResultWindow.ps1' }, @{ Area = 'Problems'; Xaml = 'Problems.xaml'; Code = 'Problems.ps1' }) + @(
             Get-ChildItem (Join-Path $script:GuiRoot 'tabs') -Filter '*.ps1' | ForEach-Object { @{ Area = $_.BaseName; Xaml = "$($_.BaseName).xaml"; Code = $_.Name } })
         $pairs.Count | Should -Be ($script:XamlFiles.Count - 1) -Because 'only Theme.xaml has no code'
         foreach ($p in $pairs) {
@@ -206,6 +206,20 @@ Describe 'Connect and Disconnect' {
         $script:Cleared | Should -Be 'No data from EX1 yet'
         $script:Order | Should -Be @('Connect EX1', 'clear', 'log Connect EX1', 'LogPaths', 'AcceptedDomains', 'tabs')
         $script:Boxes.Count | Should -Be 0
+    }
+
+    It 'a damaged server object is one entry on the Dashboard, gone with the next connection' {
+        $script:Reply | Add-Member ServerWarnings @([PSCustomObject]@{ Server = 'BAD-1'; Text = 'The object BAD-1 has been corrupted' }) -Force
+        $null = $script:App.Ui.Shell.Tabs.Items.Add([PSCustomObject]@{ Header = 'Dashboard' })
+        $script:App.Ui.Shell.Tabs.SelectedIndex = 0
+        & $script:Click 'BtnConnect'; & $script:Answer
+        $e = @(Get-AppProblem -Tab 'Dashboard')
+        "$($e.Count) $($e[0].Server)|$($e[0].Reason)" | Should -Be '1 BAD-1|The object BAD-1 has been corrupted'
+        "$((Get-ProblemsView -Tab 'Dashboard' -Entry $e).Text)" | Should -Match 'Exchange servers: warning at'
+        $script:App.Ui.Shell.BtnProblems.Visibility | Should -Be 'Visible'
+        $script:Reply.ServerWarnings = @(); $script:Started = @()
+        & $script:Click 'BtnConnect'; & $script:Answer
+        $script:App.Ui.Shell.BtnProblems.Visibility | Should -Be 'Collapsed'
     }
 
     It 'an unread server list is said on the label and in Jobs, the scope keeps the reason' {

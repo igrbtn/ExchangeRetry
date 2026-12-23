@@ -4,8 +4,6 @@
 <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <UserControl.Resources>
-    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
-
     <!-- Columns take no DynamicResource, so their styles are here (see Queues.xaml) -->
     <Style x:Key="CellText" TargetType="TextBlock">
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -164,43 +162,44 @@
               <TextBlock Text="{Binding Info}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>
           </Border>
-          <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
         </StackPanel>
-        <DataGrid x:Name="GridTracking" BorderThickness="0,1,0,0" RowStyle="{StaticResource EventRow}"
-                  Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Events">
-          <DataGrid.ContextMenu>
-            <ContextMenu Style="{DynamicResource Menu}">
-              <MenuItem x:Name="MnuPath" Header="Show Message Path" IsEnabled="False"/>
-              <Separator/>
-              <MenuItem x:Name="MnuCopyId" Header="Copy MessageId" IsEnabled="False"/>
-              <MenuItem x:Name="MnuCopySender" Header="Copy Sender" IsEnabled="False"/>
-              <Separator/>
-              <MenuItem x:Name="MnuExport" Header="Export Selected" IsEnabled="False"/>
-            </ContextMenu>
-          </DataGrid.ContextMenu>
-          <DataGrid.Columns>
-            <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="140" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="105" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="165" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="165" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="140" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="RecipientStatus" Binding="{Binding RecipientStatus}" Width="1.2*" MinWidth="180" ElementStyle="{StaticResource CellError}"/>
-            <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="165" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="MessageId" Binding="{Binding MessageId}" Width="320" MinWidth="120" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="ConnectorId" Binding="{Binding ConnectorId}" Width="220" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="ClientIp" Binding="{Binding ClientIp}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="ClientHostname" Binding="{Binding ClientHostname}" Width="150" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="ServerIp" Binding="{Binding ServerIp}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="InternalMessageId" Binding="{Binding InternalMessageId}" Width="150" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
-            <DataGridTextColumn Header="ReturnPath" Binding="{Binding ReturnPath}" Width="200" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Directionality" Binding="{Binding Directionality}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="TotalBytes" Binding="{Binding TotalBytes}" Width="100" MinWidth="70" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
-            <DataGridTextColumn Header="RecipientCount" Binding="{Binding RecipientCount}" Width="120" MinWidth="70" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
-            <DataGridTextColumn Header="RelatedRecipientAddress" Binding="{Binding RelatedRecipientAddress}" Width="200" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
-          </DataGrid.Columns>
-        </DataGrid>
+        <Grid>
+          <DataGrid x:Name="GridTracking" BorderThickness="0,1,0,0" RowStyle="{StaticResource EventRow}"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Events">
+            <DataGrid.ContextMenu>
+              <ContextMenu Style="{DynamicResource Menu}">
+                <MenuItem x:Name="MnuPath" Header="Show Message Path" IsEnabled="False"/>
+                <Separator/>
+                <MenuItem x:Name="MnuCopyId" Header="Copy MessageId" IsEnabled="False"/>
+                <MenuItem x:Name="MnuCopySender" Header="Copy Sender" IsEnabled="False"/>
+                <Separator/>
+                <MenuItem x:Name="MnuExport" Header="Export Selected" IsEnabled="False"/>
+              </ContextMenu>
+            </DataGrid.ContextMenu>
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="140" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="105" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="165" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="165" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="140" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="RecipientStatus" Binding="{Binding RecipientStatus}" Width="1.2*" MinWidth="180" ElementStyle="{StaticResource CellError}"/>
+              <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="165" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="MessageId" Binding="{Binding MessageId}" Width="320" MinWidth="120" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="ConnectorId" Binding="{Binding ConnectorId}" Width="220" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="ClientIp" Binding="{Binding ClientIp}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="ClientHostname" Binding="{Binding ClientHostname}" Width="150" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="ServerIp" Binding="{Binding ServerIp}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="InternalMessageId" Binding="{Binding InternalMessageId}" Width="150" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="ReturnPath" Binding="{Binding ReturnPath}" Width="200" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Directionality" Binding="{Binding Directionality}" Width="120" MinWidth="80" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="TotalBytes" Binding="{Binding TotalBytes}" Width="100" MinWidth="70" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="RecipientCount" Binding="{Binding RecipientCount}" Width="120" MinWidth="70" Visibility="Collapsed" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="RelatedRecipientAddress" Binding="{Binding RelatedRecipientAddress}" Width="200" MinWidth="100" Visibility="Collapsed" ElementStyle="{StaticResource CellText}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadResults}" Style="{DynamicResource EmptyNote}"/>
+        </Grid>
       </DockPanel>
     </Border>
   </DockPanel>

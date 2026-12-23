@@ -103,7 +103,7 @@ BeforeAll {
     $script:Grid = { $script:App.Logs.Modes[$script:App.Logs.Mode].Grid }
     $script:Cells = { param([string]$Column) @((& $script:Grid).Items | ForEach-Object { "$($_[$Column])" }) -join ' ' }
     $script:Pick = { param([int]$Index) $g = & $script:Grid; $g.SelectedItem = $g.Items[$Index]; $g.SelectedItems = @($g.Items[$Index]); & $script:Handlers["$($g.Name).SelectionChanged"] }
-    $script:HeadNow = { & $script:HeadText $script:Tab.HeadLogs }
+    $script:HeadNow = { & $script:HeadText $script:Tab.HeadLogs 'Logs' $script:App.Logs.Modes[$script:App.Logs.Mode].Title }
     $script:TickLate = { if ($script:App.Logs.FilterDue -ne [datetime]::MaxValue) { $script:App.Logs.FilterDue = [datetime]::MinValue }; Invoke-ShellTab -Action Tick }
 
     # Everything a test of the handlers needs, for BeforeEach
@@ -173,7 +173,7 @@ Describe 'Handlers of the Logs tab' {
             & $script:Mode 1
             "$($script:Tab.CmbType.SelectedItem)|$($script:Tab.TxtPath.Text)|$($script:Tab.TxtFilter.Text)|$($script:Tab.BtnLoad.Content)" | Should -Be 'Connectivity|EX1-conn||Load'
             & $script:LoadAll (Join-Path $TestDrive 'gone')
-            & $script:HeadNow | Should -Match '\|Error\|LOAD FAILED at HH:mm:ss: .*Log path not found: .*gone'
+            & $script:HeadNow | Should -Match '\|\|!Failed [^:]+: .*Log path not found: .*gone'
 
             & $script:Mode 2
             & $script:HeadNow | Should -Be 'Matches|No data from EX1 yet||'
@@ -186,7 +186,7 @@ Describe 'Handlers of the Logs tab' {
             "$($script:Tab.TxtFilter.Text)|$($script:Tab.TxtPath.Text)|$($script:Tab.BtnLoad.Content)" | Should -Be "EHLO B|$($script:SmtpDir)|Load & Parse"
             "$($script:Tab.GridProtocol.Visibility) $($script:Tab.GridConnectivity.Visibility) $($script:Tab.GridSearch.Visibility)" | Should -Be 'Visible Collapsed Collapsed'
             & $script:Mode 1
-            & $script:HeadNow | Should -Match 'LOAD FAILED'
+            & $script:HeadNow | Should -Match '!Failed This computer: '
         }
 
         It 'an answer goes to its own mode, also when another one is open by then' {
@@ -278,7 +278,7 @@ Describe 'Handlers of the Logs tab' {
             & $script:LoadAll 'not-there'
             $script:Tab.TxtFilter.Text = 'x'
             & $script:TickLate
-            & $script:HeadNow | Should -Match '^Connectivity log entries\|.*\|Error\|LOAD FAILED'
+            & $script:HeadNow | Should -Match '^Connectivity log entries\|.*\|\|!Failed This computer: '
         }
 
         It 'a filter typed just before another mode is opened still counts, for its own mode' {
@@ -338,7 +338,7 @@ Describe 'Handlers of the Logs tab' {
             if ($Path -eq 'EMPTY') { $Path = & $script:NewFolder 'empty' @{} }
             & $script:LoadAll $Path
             $script:Tab.GridProtocol.Items.Count | Should -Be 0
-            & $script:HeadNow | Should -Match "^Protocol log entries\|.*$([regex]::Escape($Path))\|Error\|LOAD FAILED at HH:mm:ss: .*$Reason"
+            & $script:HeadNow | Should -Match "^Protocol log entries\|.*$([regex]::Escape($Path))\|\|!Failed This computer: .*$Reason"
             $script:SaveTo = Join-Path $TestDrive 'none.csv'
             & $script:Click 'BtnExport'
             $script:Boxes[-1] | Should -Match 'No data to export'
@@ -352,7 +352,7 @@ Describe 'Handlers of the Logs tab' {
             if ($How -eq 'fail') { $null = & $script:Tell (& $script:JobOf 'ProtocolLogs') $null 'lost' }
             if ($How -eq 'nothing') { $null = & $script:Tell (& $script:JobOf 'ProtocolLogs') @() }
             $script:Tab.GridProtocol.Items.Count | Should -Be 0
-            & $script:HeadNow | Should -Match "\|Error\|LOAD FAILED at HH:mm:ss: $(@{ fail = 'lost'; nothing = 'the read returned no data'; start = 'no runspace' }[$How])"
+            & $script:HeadNow | Should -Match "\|\|!Failed This computer: $(@{ fail = 'lost'; nothing = 'the read returned no data'; start = 'no runspace' }[$How])"
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
         }
 
@@ -360,7 +360,7 @@ Describe 'Handlers of the Logs tab' {
             & $script:Load (& $script:NewFolder 'twice' @{ 'a.log' = & $script:Smtp 'A' 1 })
             $script:StartFails = 'no runspace'
             & $script:Load
-            & $script:HeadNow | Should -Match 'LOAD FAILED.*no runspace'
+            & $script:HeadNow | Should -Match '!Failed This computer: no runspace'
             $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
             & $script:Mode 1
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
@@ -374,7 +374,7 @@ Describe 'Handlers of the Logs tab' {
             $dir = & $script:NewFolder 'locked' ([ordered]@{ 'a.log' = & $script:Smtp 'A' 1; 'sub/b.log' = & $script:Smtp 'B' 2 })
             Mock Read-LogLines { throw 'in use' } -ParameterFilter { $Path -like '*b.log' }
             & $script:LoadAll $dir
-            & $script:HeadNow | Should -Match '^Protocol log entries \(1\)\|.*1 file\(s\) read.*\|Error\|INCOMPLETE, 1 log file\(s\) not read: sub.b\.log\. First reason: in use$'
+            & $script:HeadNow | Should -Match '^Protocol log entries \(1\)\|.*1 file\(s\) read.*\|\|Incomplete This computer: in use \(1 file\(s\): sub.b\.log\)$'
             $script:Ui.LblStatus.Text | Should -Match '1 loaded \| INCOMPLETE'
         }
 
@@ -382,7 +382,7 @@ Describe 'Handlers of the Logs tab' {
             $dir = & $script:NewFolder 'locked' ([ordered]@{ 'a.log' = & $script:Smtp 'A' 1 })
             Mock Read-LogLines { throw 'in use' }
             & $script:LoadAll $dir
-            & $script:HeadNow | Should -Match 'LOAD FAILED at HH:mm:ss: .*none of the'
+            & $script:HeadNow | Should -Match '!Failed This computer: .*none of the'
         }
 
         It 'the limit of files is said in every mode: only the newest are read' -TestCases @(@{ Index = 0 }, @{ Index = 1 }, @{ Index = 2 }) {
@@ -391,7 +391,7 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.TxtMaxFiles.Text = ' 2 '
             if ($Index -eq 2) { $script:Tab.TxtFilter.Text = 'EHLO' }
             & $script:LoadAll $dir
-            & $script:HeadNow | Should -Match '\(2\)\|.*2 file\(s\) read.*\|Error\|FILE LIMIT, only the newest 2 of 3 files$'
+            & $script:HeadNow | Should -Match '\(2\)\|.*2 file\(s\) read.*\|\|Limit This computer: Only the newest 2 of 3 files were read$'
             $script:Tab.TxtMaxFiles.Text = '3'
             & $script:LoadAll $dir
             & $script:HeadNow | Should -Match '\(3\)\|.*3 file\(s\) read.*\|\|$'
@@ -406,7 +406,7 @@ Describe 'Handlers of the Logs tab' {
             $job.Parameters.MaxRows | Should -Be 50000
             $job.Parameters.MaxRows = 2
             $null = & $script:RunJob $job.Name
-            & $script:HeadNow | Should -Match '\(2\)\|.*\|Error\|ROW LIMIT, only the first 2 rows: stopped in a\.log, 1 more file\(s\) not opened$'
+            & $script:HeadNow | Should -Match '\(2\)\|.*\|\|Limit This computer: Only the first 2 rows were read: stopped in a\.log, 1 more file\(s\) not opened$'
             & $script:Load $dir
             (& $script:JobOf $job.Name).Parameters.MaxRows = 4
             $null = & $script:RunJob $job.Name
@@ -416,15 +416,24 @@ Describe 'Handlers of the Logs tab' {
         It 'rows without a #Fields line are not left out silently' {
             $dir = & $script:NewFolder 'bare' ([ordered]@{ 'a.log' = & $script:Smtp 'A' 1; 'b.log' = 'x,y', 'z,w'; 'c.log' = 'q' })
             & $script:LoadAll $dir
-            & $script:HeadNow | Should -Match '\|Error\|INCOMPLETE, rows without a #Fields line left out in 2 file\(s\): b\.log, c\.log$'
+            & $script:HeadNow | Should -Match '\|\|Incomplete This computer: Rows without a #Fields line were left out \(2 file\(s\): b\.log, c\.log\)$'
         }
 
-        It 'an invalid regex is searched as text, and the head says so' {
+        It 'an invalid regex is searched as text; that stands beside the field and is no problem' {
             $dir = & $script:NewFolder 'regex' @{ 'a.log' = 'one (two', 'three' }
             & $script:Mode 2
             $script:Tab.TxtFilter.Text = '(two'
             & $script:LoadAll $dir
-            & $script:HeadNow | Should -Match "^Matches \(1\)\|.*pattern '\(two'.*\|Error\|INVALID REGEX, searched as plain text\. Regex: .+"
+            & $script:HeadNow | Should -Match "^Matches \(1\)\|.*pattern '\(two'.*\|\|$"
+            $script:Tab.LblPattern.Text | Should -Match '^INVALID REGEX, searched as plain text: .+'
+            $script:Ui.LblStatus.Text | Should -Match 'INVALID REGEX'
+            & $script:Mode 0
+            $script:Tab.LblPattern.Text | Should -Be ''
+            & $script:Mode 2
+            $script:Tab.LblPattern.Text | Should -Match 'INVALID REGEX'
+            $script:Tab.TxtFilter.Text = 'two'
+            & $script:LoadAll $dir
+            $script:Tab.LblPattern.Text | Should -Be ''
         }
 
         It 'more than one thing: all names stand before all reasons' {
@@ -432,6 +441,18 @@ Describe 'Handlers of the Logs tab' {
             $info.Found = 9; $info.Files = 5; $info.Read = 2; $info.StoppedIn = 'c.log'; $info.PatternError = 'bad'
             $read = [PSCustomObject]@{ Info = $info; MaxRows = 10; Unread = @([PSCustomObject]@{ File = 'x.log'; Reason = 'busy' }) }
             (Get-LogTableState -Read $read).Text | Should -Be 'INCOMPLETE, 1 log file(s) not read: x.log. ROW LIMIT, only the first 10 rows: stopped in c.log, 2 more file(s) not opened. FILE LIMIT, only the newest 5 of 9 files. INVALID REGEX, searched as plain text. First reason: busy. Regex: bad'
+            @((Get-LogTableState -Read $read -Path '\\EX2\c$\logs').Problems | ForEach-Object { "$($_.Kind) $($_.Server) $($_.Text) $($_.Detail)".Trim() }) | Should -Be @(
+                'Incomplete EX2 busy 1 file(s): x.log'
+                'Limit EX2 Only the first 10 rows were read: stopped in c.log, 2 more file(s) not opened'
+                'Limit EX2 Only the newest 5 of 9 files were read')
+        }
+
+        It 'files with the same reason are one entry, whatever the path in it; not more than 20 names' {
+            $info = New-LogReadInfo
+            $unread = @(1..30 | ForEach-Object { [PSCustomObject]@{ File = "f$_.log"; Reason = "Access to the path 'D:\logs\f$_.log' is denied." } }) + [PSCustomObject]@{ File = 'g.log'; Reason = 'busy' }
+            $p = @((Get-LogTableState -Read ([PSCustomObject]@{ Info = $info; MaxRows = 10; Unread = $unread }) -Path 'D:\logs').Problems)
+            "$($p.Count) $($p[0].Text)|$($p[1].Text) $($p[1].Detail)" | Should -Be "2 Access to the path '...' is denied.|busy 1 file(s): g.log"
+            $p[0].Detail | Should -Match '^30 file\(s\): f1\.log, .*f20\.log and more$'
         }
 
         It 'Max files <Text>: not read, the field says why, the rows stay' -TestCases @(@{ Text = '0' }, @{ Text = '501' }, @{ Text = 'all' }, @{ Text = '' }, @{ Text = '1.5' }) {
@@ -495,15 +516,15 @@ Describe 'Handlers of the Logs tab' {
             "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)" | Should -Be 'EX1-send|'
             foreach ($t in 'Frontend Send Protocol', 'Frontend Receive Protocol') {
                 & $script:Type $t
-                "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)|$($script:Tab.LblPath.Tag)" | Should -Be '|FRONTEND LOG PATHS UNAVAILABLE: no access|Error'
+                "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)|$(& $script:Told 'Logs' 'Log paths')" | Should -Be '|Log paths not read, see Problems|Failed EX1: no access [Front End service]'
             }
             & $script:Mode 1
             "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)" | Should -Be 'EX1-conn|'
             & $script:Type 'Frontend Connectivity'
-            $script:Tab.LblPath.Text | Should -Be 'FRONTEND LOG PATHS UNAVAILABLE: no access'
+            & $script:Told 'Logs' 'Log paths' | Should -Be 'Failed EX1: no access [Front End service]'
             & $script:Mode 2
             & $script:Type 'Routing Table'
-            $script:Tab.LblPath.Text | Should -Be 'EX1 has no path for Routing Table'
+            "$($script:Tab.LblPath.Text)|$(& $script:Told 'Logs' 'Log paths')" | Should -Be 'No path for Routing Table, see Problems|Incomplete EX1: The server has no path for Routing Table'
         }
 
         It 'a server whose Front End service has no path (set to nothing) says so' {
@@ -512,14 +533,14 @@ Describe 'Handlers of the Logs tab' {
             $paths.FrontendReceiveProtocolLog = ''
             $null = & $script:Tell (& $script:JobOf 'LogPaths') @($paths)
             & $script:Type 'Frontend Receive Protocol'
-            $script:Tab.LblPath.Text | Should -Be 'EX1 has no path for Frontend Receive Protocol'
+            & $script:Told 'Logs' 'Log paths' | Should -Be 'Incomplete EX1: The server has no path for Frontend Receive Protocol'
         }
 
         It 'Custom... keeps the path, over a connect too; a type without a path says so' {
             & $script:Connect
             & $script:Mode 2
             & $script:Type 'Routing Table'
-            "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)|$($script:Tab.LblPath.Tag)" | Should -Be '|EX1 has no path for Routing Table|Error'
+            "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)|$(& $script:Told 'Logs' 'Log paths')" | Should -Be '|No path for Routing Table, see Problems|Incomplete EX1: The server has no path for Routing Table'
             & $script:Type 'Connectivity'
             & $script:Type 'Custom...'
             "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)" | Should -Be 'EX1-conn|'
@@ -532,7 +553,7 @@ Describe 'Handlers of the Logs tab' {
             $null = & $script:Tell (& $script:JobOf 'LogPaths') @(& $script:NewPaths 'MBX1')
             & $script:Mode 2
             & $script:Type 'Routing Table'
-            $script:Tab.LblPath.Text | Should -Be 'MBX1 has no path for Routing Table'
+            & $script:Told 'Logs' 'Log paths' | Should -Be 'Incomplete MBX1: The server has no path for Routing Table'
         }
 
         It 'a path typed before the late answer stays, in its mode only' {
@@ -574,12 +595,12 @@ Describe 'Handlers of the Logs tab' {
         It 'paths that could not be read are said on the tab until they are there: <Fail>' -TestCases @(@{ Fail = 'no access' }, @{ Fail = '' }) {
             & $script:Connect -NoPaths
             $null = & $script:Tell (& $script:JobOf 'LogPaths') @([PSCustomObject]@{ ServerName = '' }) $Fail
-            $script:Tab.LblPath.Text | Should -Match "^LOG PATHS UNAVAILABLE at .*: $(if ($Fail) { $Fail } else { 'the server returned no transport service' })"
-            $script:Tab.LblPath.Tag | Should -Be 'Error'
+            $told = "Log paths not read, see Problems|Failed EX1: $(if ($Fail) { $Fail } else { 'the server returned no transport service' })"
+            "$($script:Tab.LblPath.Text)|$(& $script:Told 'Logs' 'Log paths')" | Should -Be $told
             & $script:Mode 1
-            $script:Tab.LblPath.Text | Should -Match 'LOG PATHS UNAVAILABLE'
+            "$($script:Tab.LblPath.Text)|$(& $script:Told 'Logs' 'Log paths')" | Should -Be $told
             & $script:Connect
-            "$($script:Tab.LblPath.Text)$($script:Tab.LblPath.Tag)" | Should -Be ''
+            "$($script:Tab.LblPath.Text)$(& $script:Told 'Logs' 'Log paths')" | Should -Be ''
         }
 
         It 'Browse sets the path, Cancel leaves it' {
@@ -610,7 +631,7 @@ Describe 'Handlers of the Logs tab' {
         It 'the head marks a path that is not the one of the server' {
             & $script:Connect
             & $script:LoadAll
-            & $script:HeadNow | Should -Match '^Protocol log entries\|Send Protocol \| up to 50 file\(s\) \| EX1-send\|Error\|LOAD FAILED'
+            & $script:HeadNow | Should -Match '^Protocol log entries\|Send Protocol \| up to 50 file\(s\) \| EX1-send\|\|!Failed This computer: '
         }
     }
 
@@ -789,7 +810,7 @@ Describe 'Handlers of the Logs tab' {
             $script:SendFails = 'access denied'
             & $script:Click 'BtnCheckLogging'
             $null = & $script:RunJob 'CheckLogging'
-            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)" | Should -Match '^Error Send connectors NOT READ: .*access denied'
+            "$($script:Tab.LblLoggingOn.Text)|$(& $script:Told 'Logs' 'Protocol logging')" | Should -Match '^Send connectors: not read, see Problems\|Failed EX1: .*access denied.* \[send connectors\]$'
             $script:Tab.LblLoggingOff.Visibility | Should -Be 'Collapsed'
         }
 
@@ -798,7 +819,7 @@ Describe 'Handlers of the Logs tab' {
             $null = & $script:RunJob 'CheckLogging'
             & $script:Click 'BtnCheckLogging'
             $null = & $script:Tell (& $script:JobOf 'CheckLogging') $null 'timed out'
-            "$($script:Tab.LblLogging.Tag) $($script:Tab.LblLogging.Text)$($script:Tab.LblLoggingOn.Text)" | Should -Match '^Error LOGGING STATE UNAVAILABLE at .*: timed out$'
+            "$($script:Tab.LblLogging.Text)$($script:Tab.LblLoggingOn.Text)|$(& $script:Told 'Logs' 'Protocol logging')" | Should -Match '^Not read at \S+, see Problems\|Failed EX1: timed out$'
             $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Collapsed'
         }
 
@@ -884,7 +905,7 @@ Describe 'Handlers of the Logs tab' {
             & $script:Type 'Frontend Send Protocol'
             & $script:Click 'BtnCheckLogging'
             $null = & $script:RunJob 'CheckLogging'
-            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)$($script:Tab.LblLoggingOff.Text)" | Should -Be 'Error Front End service NOT READ: front denied'
+            "$($script:Tab.LblLoggingOn.Text)$($script:Tab.LblLoggingOff.Text)|$(& $script:Told 'Logs' 'Protocol logging')" | Should -Be 'Front End service: not read, see Problems|Failed EX1: front denied [Front End service]'
             & $script:Type 'Send Protocol'
             $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 send): Internet'
         }
@@ -898,7 +919,7 @@ Describe 'Handlers of the Logs tab' {
             $script:Receive = @((& $script:NewConnector 'Front=None=FrontendTransport'), (& $script:NewConnector 'Hub=None'), (& $script:NewConnector "Odd=None=$Role"))
             & $script:Type $Type
             & $script:Act
-            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)" | Should -Be "Error $Kind connectors NOT READ: the transport role was not read for Odd"
+            "$($script:Tab.LblLoggingOn.Text)|$(& $script:Told 'Logs' 'Protocol logging')" | Should -Be "$Kind connectors: not read, see Problems|Failed EX1: the transport role was not read for Odd [$($Kind.ToLowerInvariant()) connectors]"
             $script:Asked.Count | Should -Be 0
             $script:Tab.LblAction.Text | Should -Match 'nothing was changed, the transport role was not read for Odd'
         }
@@ -908,7 +929,7 @@ Describe 'Handlers of the Logs tab' {
             & $script:Type 'Frontend Receive Protocol'
             & $script:Click 'BtnCheckLogging'
             $null = & $script:RunJob 'CheckLogging'
-            $script:Tab.LblLoggingOn.Text | Should -Be 'Frontend receive connectors NOT READ: the transport role was not read for A, B'
+            & $script:Told 'Logs' 'Protocol logging' | Should -Be 'Failed EX1: the transport role was not read for A, B [frontend receive connectors]'
         }
 
         It '<Type>, a connector whose role becomes "<Then>" under the open question: none is changed' -TestCases @(
@@ -1098,12 +1119,12 @@ Describe 'Handlers of the Logs tab' {
             & $script:Click 'BtnCheckLogging'
             $script:StartFails = 'no runspace'
             & $script:Click $Button
-            $script:Tab.LblLogging.Text | Should -Match 'LOGGING STATE UNAVAILABLE.*no runspace'
+            & $script:Told 'Logs' 'Protocol logging' | Should -Match 'no runspace'
             $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Visible'
             $script:StartFails = $null
             $null = & $script:RunJob 'CheckLogging'
             $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Collapsed'
-            $script:Tab.LblLogging.Text | Should -Not -Match 'UNAVAILABLE'
+            "$($script:Tab.LblLogging.Text)$(& $script:Told 'Logs' 'Protocol logging')" | Should -Not -Match 'not read|no runspace'
         }
 
         It 'a job that cannot start is logged and said, and the buttons come back' {
@@ -1220,9 +1241,14 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblLoggingOn.Text | Should -Be ''
             $status = $script:Ui.LblStatus.Text
             $null = & $script:Tell $second $null 'timed out'
-            "$($script:Tab.LblLogging.Tag) $($script:Tab.LblLogging.Text)" | Should -Match '^Error LOGGING STATE UNAVAILABLE at .*: timed out$'
+            "$($script:Tab.LblLogging.Text)|$(& $script:Told 'Logs' 'Protocol logging')" | Should -Match '^Not read at \S+, see Problems\|Failed EX2: timed out$'
+            # Another type asks nobody: the failure is still that of the last read
+            & $script:Type 'Receive Protocol'
+            & $script:Told 'Logs' 'Protocol logging' | Should -Be 'Failed EX2: timed out'
+            & $script:Type 'Send Protocol'
             "$($script:Boxes.Count) $($script:Ui.LblStatus.Text)" | Should -Be "0 $status"
             & $script:Connect 'EX3'
+            & $script:Told 'Logs' 'Protocol logging' | Should -BeNullOrEmpty -Because 'that was the server before'
             $null = & $script:RunJob 'CheckLogging'
             $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 send): Internet'
         }

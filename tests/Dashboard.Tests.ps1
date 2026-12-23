@@ -130,6 +130,25 @@ Describe 'Handlers of the Dashboard tab' {
         & $script:OnTab | Should -Be 'No data: the refresh failed|ALERTS: UNAVAILABLE|False|Collapsed'
         (& $script:View).Alerts.Rows[0].Message | Should -Be 'No alert was evaluated: no answer'
         $script:Ui.LblStatus.Text | Should -Be 'Dashboard error: no answer'
+        # The texts stay on the page, and the badge counts it too
+        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Server) $($_.Reason)" }) | Should -Be 'EX1 no answer'
+        & $script:Click 'BtnRefresh'
+        & $script:Reply1 $calm
+        @(Get-AppProblem -Tab 'Dashboard').Count | Should -Be 0
+    }
+
+    It 'the badge counts what was read in part, and alerts that could not be evaluated' {
+        & $script:Connect
+        $data = & $script:NewData
+        $data.QueueIncomplete = 'EX1: silent'
+        $data.DeliveryStats.Incomplete = 'EX1: slow'
+        $data.SendConnectors.Error = 'denied'
+        & $script:Reply1 $data
+        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Reason)|$($_.Tables -join '+')" -replace ' at \S+$' }) | Should -Be 'silent|Dashboard, queues: incomplete', 'slow|Dashboard, last 24 hours: incomplete', 'denied|Dashboard, send connectors: not read'
+        Mock Get-AlertThreshold { throw 'bad limit' }
+        & $script:Click 'BtnRefresh'
+        & $script:Reply1 (& $script:NewData)
+        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Server) $($_.Reason) $($_.Tables)" -replace ' at \S+$' }) | Should -Be 'This computer bad limit Dashboard, alerts: not read'
     }
 
     It 'an answer without data, one that cannot be shown and a job that cannot start are failures too' {
@@ -243,8 +262,8 @@ Describe 'Bindings of Dashboard.xaml' {
             if ($script:Members.ContainsKey($keys)) { $script:Members[$keys]++ } else { "$($a.Value) wants $keys" }
         }
         $bad | Should -BeNullOrEmpty
-        # Status goes to the status line of the window
-        @($script:Members.Keys | Where-Object { $script:Members[$_] -eq 0 -and $_ -ne 'Status' }) | Should -BeNullOrEmpty -Because 'the tab must show it'
+        # Status goes to the status line of the window, At and Problems to the badge
+        @($script:Members.Keys | Where-Object { $script:Members[$_] -eq 0 -and $_ -notmatch '^(Status$|At$|Problems/)' }) | Should -BeNullOrEmpty -Because 'the tab must show it'
         $script:Members.Count | Should -BeGreaterThan 30
     }
 }

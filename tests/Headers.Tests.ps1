@@ -35,7 +35,7 @@ Describe 'Handlers of the Header Analyzer tab' {
         Mock Set-GridTable { & $script:FillGrid $Grid $Table }
         Initialize-HeadersTab -XamlRoot 'x'
         $script:Tab = $script:App.Ui.Headers
-        $script:Head = { & $script:HeadText $script:Tab.HeadResult }
+        $script:Head = { & $script:HeadText $script:Tab.HeadResult 'Header Analyzer' 'Header Analyzer' }
         $script:Rows = { "$($script:Tab.GridHops.Items.Count) $($script:Tab.GridHeaders.Items.Count) $($script:App.Headers.Hops.Count) $([bool]$script:Tab.TxtSummary.Text)" }
         $script:Start = 'Header Analyzer|Paste the headers of a message or load a file, then Analyze||'
     }
@@ -103,7 +103,9 @@ Describe 'Handlers of the Header Analyzer tab' {
         Mock Parse-EmailHeaders { throw 'broken' }
         & $script:Click 'BtnAnalyze'
         & $script:Rows | Should -Be '0 0 0 False'
-        & $script:Head | Should -Be 'Header Analyzer||Error|ANALYSIS FAILED at HH:mm:ss: broken'
+        & $script:Head | Should -Be 'Header Analyzer|||!Failed This computer: broken'
+        Set-AppDisconnected
+        & $script:Head | Should -Be 'Header Analyzer|||!Failed This computer: broken' -Because 'the text needs no connection'
         $script:Tab.TxtInput.Text = 'x'
         & $script:Head | Should -Be $script:Start
     }
@@ -118,7 +120,7 @@ Describe 'Handlers of the Header Analyzer tab' {
         & $script:Rows | Should -Match '^3 '
         $script:OpenFrom = Join-Path $TestDrive 'none.txt'
         & $script:Click 'BtnLoad'
-        & $script:Head | Should -Match '^Header Analyzer\|\|Error\|FILE NOT LOADED at HH:mm:ss: .*none\.txt'
+        & $script:Head | Should -Match '^Header Analyzer\|\|\|!Failed This computer: .*none\.txt'
         & $script:Rows | Should -Be '0 0 0 False'
     }
 

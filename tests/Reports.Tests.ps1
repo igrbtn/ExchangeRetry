@@ -58,7 +58,7 @@ Describe 'Handlers of the Reports tab' {
         Mock Set-GridTable { & $script:FillGrid $Grid $Table }
         Initialize-ReportsTab -XamlRoot 'x'
         $script:Tab = $script:App.Ui.Reports
-        $script:Head = { (& $script:HeadText $script:Tab.HeadReport) -replace '\d{4}-\d\d-\d\d \d\d:\d\d', 'TIME' }
+        $script:Head = { (& $script:HeadText $script:Tab.HeadReport 'Reports' $(if ($script:Tab.HeadReport.DataContext.Title -match '^Report: (\w+)') { "Report $($Matches[1])" } else { 'Statistics' })) -replace '\d{4}-\d\d-\d\d \d\d:\d\d', 'TIME' }
         # The operator chooses a line on the left
         $script:Choose = {
             param([string]$Title)
@@ -163,7 +163,7 @@ Describe 'Handlers of the Reports tab' {
             @($saved[0].PSObject.Properties.Name) | Should -Be @($rows[0].PSObject.Properties.Name)
         }
 
-        It 'servers not read are red on every slice, their names before the reasons' {
+        It 'servers not read are told once for all slices' {
             & $script:Connected
             & $script:Click 'BtnRun'
             $part = $script:Real.Data.PSObject.Copy()
@@ -171,7 +171,7 @@ Describe 'Handlers of the Reports tab' {
             & $script:Bring 'Statistics' ([PSCustomObject]@{ Data = $part; Tables = $script:Real.Tables })
             foreach ($title in 'By Sender', 'By Connector') {
                 & $script:Choose $title
-                & $script:Head | Should -Match "^$title \(\d\)\|.*\|Error\|INCOMPLETE, not read: EX2, EX3 - EX2: RPC down; EX3: denied$"
+                & $script:Head | Should -Match "^$title \(\d\)\|.*\|\|Incomplete EX2: RPC down; Incomplete EX1: EX3: denied$"
             }
             $script:Ui.LblStatus.Text | Should -Match 'INCOMPLETE'
         }
@@ -189,7 +189,7 @@ Describe 'Handlers of the Reports tab' {
             if ($Way -eq 'job') { & $script:Fail 'Statistics' 'boom' } elseif ($Way -eq 'no data') { & $script:Bring 'Statistics' $null }
             foreach ($title in 'By Sender', 'By Hour') {
                 & $script:Choose $title
-                & $script:Head | Should -Match "^$title\|$([regex]::Escape($script:Asked))\|Error\|STATISTICS UNAVAILABLE at HH:mm:ss: (boom|the read returned no data)$"
+                & $script:Head | Should -Match "^$title\|$([regex]::Escape($script:Asked))\|\|!Failed EX1: (boom|the read returned no data)$"
             }
             foreach ($g in $script:Grids) { $script:Tab[$g].Items.Count | Should -Be 0 }
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
@@ -243,11 +243,11 @@ Describe 'Handlers of the Reports tab' {
             $script:Tab.TxtReport.Text | Should -Be 'queues text'
         }
 
-        It 'parts not read are red over the text, sections before the reasons' {
+        It 'parts not read are told with their sections' {
             & $script:Connected
             & $script:Choose 'Full'; & $script:Click 'BtnRun'
             & $script:Bring 'Report' (& $script:NewReport 'half a report' @('QUEUE STATUS: ERROR: denied', 'BACK PRESSURE: ERROR: silent'))
-            & $script:Head | Should -Be 'Report: Full|servers: EX1, EX2; agents and agent log: only the server of the session (EX1), as of HH:mm:ss|Error|INCOMPLETE, 2 part(s) not read: QUEUE STATUS, BACK PRESSURE - QUEUE STATUS: ERROR: denied; BACK PRESSURE: ERROR: silent'
+            & $script:Head | Should -Be 'Report: Full|servers: EX1, EX2; agents and agent log: only the server of the session (EX1), as of HH:mm:ss||Incomplete EX1: denied [QUEUE STATUS]; Incomplete EX1: silent [BACK PRESSURE]'
             $script:Tab.TxtReport.Text | Should -Be 'half a report'
             $script:Ui.LblStatus.Text | Should -Be 'Full report generated, INCOMPLETE'
         }
@@ -258,7 +258,7 @@ Describe 'Handlers of the Reports tab' {
             if ($Way -eq 'start') { $script:StartFails = 'boom' }
             & $script:Click 'BtnRun'
             switch ($Way) { 'job' { & $script:Fail 'Report' 'boom' } 'empty' { & $script:Bring 'Report' (& $script:NewReport ' ') } 'no data' { & $script:Bring 'Report' $null } }
-            & $script:Head | Should -Match '^Report: Queues\|servers: EX1, EX2\|Error\|REPORT FAILED at HH:mm:ss: (boom|the report is empty)$'
+            & $script:Head | Should -Match '^Report: Queues\|servers: EX1, EX2\|\|!Failed EX1: (boom|the report is empty)$'
             "$($script:Tab.TxtReport.Text)$($script:Tab.LblBusy.Visibility)" | Should -Be 'Collapsed'
             @($script:OpLog | Where-Object { $_ -like 'RunReport*' }).Count | Should -Be 1
         }
@@ -268,7 +268,7 @@ Describe 'Handlers of the Reports tab' {
             & $script:Choose 'Full'; & $script:Click 'BtnRun'
             $script:StartFails = 'boom'
             & $script:Choose 'DSN'; & $script:Click 'BtnRun'
-            "$(& $script:Head) $($script:Tab.LblBusy.Visibility)" | Should -Match 'REPORT FAILED at HH:mm:ss: boom Collapsed$'
+            "$(& $script:Head) $($script:Tab.LblBusy.Visibility)" | Should -Match '!Failed EX1: boom Collapsed$'
             & $script:Choose 'Full'
             $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
         }
@@ -278,7 +278,7 @@ Describe 'Handlers of the Reports tab' {
             & $script:Choose $Line; & $script:Click 'BtnRun'
             $script:StartFails = 'boom'
             & $script:Click 'BtnRun'
-            "$(& $script:Head) $($script:Tab.LblBusy.Visibility)" | Should -Match '(FAILED|UNAVAILABLE) at HH:mm:ss: boom Visible$'
+            "$(& $script:Head) $($script:Tab.LblBusy.Visibility)" | Should -Match '!Failed EX1: boom Visible$'
             if ($Line -eq 'Full') { & $script:Bring 'Report' (& $script:NewReport) } else { & $script:Bring 'Statistics' $script:Real }
             & $script:Head | Should -Match 'as of HH:mm:ss\|\|$'
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'

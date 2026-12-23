@@ -36,7 +36,8 @@ $script:NewShell = {
         LblStatusTime = [PSCustomObject]@{ Text = '' }
         LblRunning    = [PSCustomObject]@{ Text = '' }
         LblNoTabs     = [PSCustomObject]@{ Visibility = 'Visible' }
-        Tabs          = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' }
+        BtnProblems   = & $script:NewControl 'BtnProblems' @{ Content = ''; Tag = ''; Visibility = 'Collapsed' } 'Click'
+        Tabs          = & $script:NewControl 'Tabs' @{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' } 'SelectionChanged'
     }
     $script:App.Window = & $script:NewControl 'Window' @{ IsActive = $true; WindowState = 'Normal'; WindowStartupLocation = ''; Left = 10.5; Top = 20; Width = 1500; Height = 900; MinWidth = 0; MinHeight = 0; RestoreBounds = $null } 'PreviewKeyDown', 'ContentRendered', 'Closing'
     Set-ShellScope
@@ -128,8 +129,15 @@ $script:AddTab = {
     [void]$script:Ui.Tabs.Items.Add([PSCustomObject]@{ Header = $Title })
     $script:Ui.Tabs.SelectedIndex = 0
 }
-# A head as 'Title|Info|Level|Note', the clock times replaced
-$script:HeadText = { param($Element) $v = $Element.DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$($v.Note)" -replace '\d\d:\d\d:\d\d', 'HH:mm:ss' }
+# What a tab has told about one table: 'Kind Server: Reason [Part] (Detail)', and with an empty
+# area that says so a '!' before it
+$script:Told = {
+    param([string]$Tab, [string]$Table, $Empty)
+    if (-not $script:AppState.Problems[$Tab] -or -not $script:AppState.Problems[$Tab][$Table]) { return $Empty }
+    "$(if ($Empty) { '!' })$(@(foreach ($r in $script:AppState.Problems[$Tab][$Table].Rows) { "$($r.Kind) $($r.Server): $($r.Reason)$(if ($r.Part) { " [$($r.Part)]" })$(if ($r.Detail) { " ($($r.Detail))" })" }) -join '; ')"
+}
+# A head as 'Title|Info|Level|Told', the clock times replaced
+$script:HeadText = { param($Element, [string]$Tab, [string]$Table) $v = $Element.DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$(& $script:Told $Tab $Table $v.Empty)" -replace '\d\d:\d\d:\d\d', 'HH:mm:ss' }
 $script:LastJob = { param([string]$Slot) @($script:Started | Where-Object { $_.Request.Slot -eq $Slot })[-1] }
 $script:Bring = { param([string]$Slot, $Result) $j = & $script:LastJob $Slot; & $j.OnComplete $Result $j.State }
 $script:Fail = { param([string]$Slot, [string]$Text) $j = & $script:LastJob $Slot; & $j.OnError $Text $j.State }

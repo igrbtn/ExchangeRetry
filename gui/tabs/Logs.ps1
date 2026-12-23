@@ -11,7 +11,7 @@
     A change of the logging reads the state first, asks with the names of the connectors,
     and changes those and no others.
 .NOTES
-    Version: 0.9.3
+    Version: 0.10.0
 #>
 
 function Initialize-LogsTab {
@@ -38,10 +38,12 @@ function Initialize-LogsTab {
         Setting   = $false
         # When the rows of Connectivity follow the filter: not at every key
         FilterDue = [datetime]::MaxValue
-        # Why the server gave no paths
+        # Why the server gave no paths, and when it was asked
         PathError = ''
-        # Of the last read of the logging, and when
+        PathsAt   = $null
+        # Of the last read of the logging or why it failed, and when
         Status    = $null
+        StatusError = ''
         StatusAt  = $null
         # The change of the logging that runs: Stamp of its click, Text, At. Only its own end
         # takes it away, whatever server the window shows by then
@@ -104,6 +106,7 @@ function Clear-LogsTab {
     Save-LogFields
     $l.PathError = ''
     $l.Status = $null
+    $l.StatusError = ''
     foreach ($m in $l.Modes.Values) {
         if ($m.Path -ceq $m.Filled) { $m.Path = '' }
         $m.Filled = ''
@@ -159,12 +162,9 @@ function Show-LogPathNote {
     $l = $script:App.Logs
     $ui = $script:App.Ui.Logs
     $type = $l.Modes[$l.Mode].Type
-    $problem = Get-LogPathProblem -Paths $script:App.LogPaths -LogType $type
-    $wrong = $true
-    $ui.LblPath.Text = if ($l.PathError) { $l.PathError }
-        elseif ($problem) { ConvertTo-ShellLine $problem }
-        else { $wrong = $false; if ($script:AppState.Connected -and -not $script:App.LogPaths) { 'Reading the log paths of the server...' } else { '' } }
-    $ui.LblPath.Tag = if ($wrong) { 'Error' } else { '' }
+    $view = Get-LogPathView -Paths $script:App.LogPaths -LogType $type -Reason $l.PathError -At $(if ($l.PathsAt) { $l.PathsAt } else { Get-Date })
+    $ui.LblPath.Text = if ($view.Text) { $view.Text } elseif ($script:AppState.Connected -and -not $script:App.LogPaths) { 'Reading the log paths of the server...' } else { '' }
+    Set-ShellProblem -Tab 'Logs' -Table 'Log paths' -State $view
 }
 
 function Switch-LogMode {
@@ -225,7 +225,8 @@ function Set-LogPaths {
     [CmdletBinding()]
     param([string]$Reason)
     $l = $script:App.Logs
-    $l.PathError = if ($Reason) { (Get-ReadFailureView -Label 'LOG PATHS UNAVAILABLE' -Reason (ConvertTo-ShellLine $Reason)).Text } else { '' }
+    $l.PathError = $Reason
+    $l.PathsAt = Get-Date
     Save-LogFields
     if ($script:App.LogPaths) {
         foreach ($m in $l.Modes.Values) {
@@ -294,7 +295,7 @@ function Start-LogRead {
             try {
                 $read = @($result) | Select-Object -First 1
                 if (-not $read -or -not $read.Info) { throw 'the read returned no data' }
-                $view = Get-LogTableState -Read $read
+                $view = Get-LogTableState -Read $read -Path $state.Asked.Path
                 Set-LogResult -Mode $state.Mode -Asked $state.Asked -Read $read -State $view
                 Set-ShellStatus "$($script:App.Logs.Modes[$state.Mode].Title): $(@($read.Rows).Count) loaded$(if ($view.Text) { " | $($view.Text)" })"
             } catch { Show-LogFailure -Mode $state.Mode -Asked $state.Asked -Reason "$_" }
@@ -321,6 +322,7 @@ function Set-LogResult {
     $m.State = $State
     $m.At = Get-Date
     $m.Busy = $false
+    Set-ShellProblem -Tab 'Logs' -Table $m.Title -State $State
     Show-LogRows -Mode $Mode
 }
 
@@ -329,7 +331,7 @@ function Show-LogFailure {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Mode, [hashtable]$Asked, [string]$Reason)
     $label = if ($Mode -eq 'Search') { 'SEARCH FAILED' } else { 'LOAD FAILED' }
-    Set-LogResult -Mode $Mode -Asked $Asked -State (Get-ReadFailureView -Label $label -Reason $Reason)
+    Set-LogResult -Mode $Mode -Asked $Asked -State (Get-ReadFailureView -Label $label -Reason $Reason -Server (Get-LogServer -Path $Asked.Path))
     Set-ShellStatus "$($script:App.Logs.Modes[$Mode].Title), error: $Reason"
 }
 
@@ -399,6 +401,9 @@ function Show-LogHead {
     $shown = if ($m.Read -and $m.RowFilter) { $m.Grid.Items.Count }
     $info = if ($m.Asked) { Format-LogRequest -Asked $m.Asked -Read $m.Read -RowFilter $m.RowFilter -At $(if ($m.Read) { $m.At }) }
     $ui.HeadLogs.DataContext = Get-TablePanelView -Title $m.Title -Total $total -Shown $shown -State $m.State -Info $info
+    # An answer to what was typed, so it stands beside the field
+    $wrong = if ($l.Mode -eq 'Search') { "$($m.Read.Info.PatternError)" }
+    $ui.LblPattern.Text = if ($wrong) { ConvertTo-ShellLine "INVALID REGEX, searched as plain text: $wrong" } else { '' }
     $ui.LblBusy.Visibility = if ($m.Busy) { 'Visible' } else { 'Collapsed' }
 }
 
@@ -462,15 +467,12 @@ function Get-ShownLogType {
 function Show-LoggingState {
     # Both lists of connectors of the chosen type, or why they are not known
     [CmdletBinding()]
-    param([string]$Reason)
+    param()
     $l = $script:App.Logs
     $ui = $script:App.Ui.Logs
     $at = if ($l.StatusAt) { $l.StatusAt } else { Get-Date }
-    $view = Get-LoggingPanelView -Status $l.Status -LogType (Get-ShownLogType) -At $at
-    if ($Reason) {
-        $view.Summary = (Get-ReadFailureView -Label 'LOGGING STATE UNAVAILABLE' -Reason (ConvertTo-ShellLine $Reason)).Text
-        $view.SummaryLevel = 'Error'
-    }
+    $view = Get-LoggingPanelView -Status $l.Status -Reason $l.StatusError -LogType (Get-ShownLogType) -At $at
+    Set-ShellProblem -Tab 'Logs' -Table 'Protocol logging' -State $view
     foreach ($part in @(@{ Label = $ui.LblLogging; Name = 'Summary' }, @{ Label = $ui.LblLoggingOn; Name = 'On' }, @{ Label = $ui.LblLoggingOff; Name = 'Off' })) {
         $part.Label.Text = ConvertTo-ShellLine $view.($part.Name)
         $part.Label.Tag = $view."$($part.Name)Level"
@@ -488,9 +490,10 @@ function Set-LoggingState {
     param($Status, [string]$Reason)
     $l = $script:App.Logs
     $l.Status = $Status
+    $l.StatusError = $Reason
     $l.StatusAt = Get-Date
     $script:App.Ui.Logs.LblLoggingBusy.Visibility = 'Collapsed'
-    Show-LoggingState -Reason $Reason
+    Show-LoggingState
 }
 
 function Update-LoggingState {

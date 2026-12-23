@@ -1,10 +1,8 @@
 <!-- Diagnostics tab: DNS (works without a connection), Transport Rules, Certificates.
-     Each page has its own head, so a failure stands beside its table. -->
+     Each page has its own head, and says in its empty area when it was not read. -->
 <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <UserControl.Resources>
-    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
-
     <!-- Columns take no DynamicResource, so their styles are here (see Queues.xaml) -->
     <Style x:Key="CellText" TargetType="TextBlock">
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -73,10 +71,11 @@
               <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>
           </Border>
-          <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
         </StackPanel>
-        <TextBox x:Name="TxtDns" Style="{DynamicResource LogBox}" BorderThickness="0,1,0,0" Padding="8" AutomationProperties.Name="DNS result"/>
+        <Grid>
+          <TextBox x:Name="TxtDns" Style="{DynamicResource LogBox}" BorderThickness="0,1,0,0" Padding="8" AutomationProperties.Name="DNS result"/>
+          <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadDns}" Style="{DynamicResource EmptyNote}"/>
+        </Grid>
       </DockPanel>
     </TabItem>
     <TabItem Header="Transport Rules">
@@ -90,20 +89,21 @@
               <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>
           </Border>
-          <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
         </StackPanel>
-        <DataGrid x:Name="GridRules" BorderThickness="0,1,0,0"
-                  Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Transport rules">
-          <DataGrid.Columns>
-            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="1.2*" MinWidth="160" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="State" Binding="{Binding State}" Width="90" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Priority" Binding="{Binding Priority}" Width="80" MinWidth="60" ElementStyle="{StaticResource CellNumber}"/>
-            <DataGridTextColumn Header="Mode" Binding="{Binding Mode}" Width="110" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Conditions" Binding="{Binding Conditions}" Width="2*" MinWidth="180" ElementStyle="{StaticResource CellText}"/>
-            <DataGridTextColumn Header="Actions" Binding="{Binding Actions}" Width="2*" MinWidth="180" ElementStyle="{StaticResource CellText}"/>
-          </DataGrid.Columns>
-        </DataGrid>
+        <Grid>
+          <DataGrid x:Name="GridRules" BorderThickness="0,1,0,0"
+                    Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Transport rules">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="1.2*" MinWidth="160" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="State" Binding="{Binding State}" Width="90" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Priority" Binding="{Binding Priority}" Width="80" MinWidth="60" ElementStyle="{StaticResource CellNumber}"/>
+              <DataGridTextColumn Header="Mode" Binding="{Binding Mode}" Width="110" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Conditions" Binding="{Binding Conditions}" Width="2*" MinWidth="180" ElementStyle="{StaticResource CellText}"/>
+              <DataGridTextColumn Header="Actions" Binding="{Binding Actions}" Width="2*" MinWidth="180" ElementStyle="{StaticResource CellText}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadRules}" Style="{DynamicResource EmptyNote}"/>
+        </Grid>
       </DockPanel>
     </TabItem>
     <TabItem Header="Certificates">
@@ -117,8 +117,6 @@
               <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>
           </Border>
-          <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
         </StackPanel>
         <Grid>
           <Grid.RowDefinitions><RowDefinition Height="1.5*" MinHeight="90"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="90"/></Grid.RowDefinitions>
@@ -133,11 +131,15 @@
               <DataGridTextColumn Header="Services" Binding="{Binding Services}" Width="*" MinWidth="120" ElementStyle="{StaticResource CellText}"/>
             </DataGrid.Columns>
           </DataGrid>
+          <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadCerts}" Style="{DynamicResource EmptyNote}"/>
           <GridSplitter Grid.Row="1" Style="{DynamicResource SplitterRows}"/>
           <Border Grid.Row="2" Style="{DynamicResource Panel}">
             <DockPanel>
               <Border DockPanel.Dock="Top" Style="{DynamicResource PanelHead}"><TextBlock Text="Connector bindings" Style="{DynamicResource TitleText}"/></Border>
-              <TextBox x:Name="TxtBindings" Style="{DynamicResource LogBox}" BorderThickness="0" Padding="8" AutomationProperties.Name="Connector bindings"/>
+              <Grid>
+                <TextBox x:Name="TxtBindings" Style="{DynamicResource LogBox}" BorderThickness="0" Padding="8" AutomationProperties.Name="Connector bindings"/>
+                <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadCerts}" Style="{DynamicResource EmptyNote}"/>
+              </Grid>
             </DockPanel>
           </Border>
         </Grid>

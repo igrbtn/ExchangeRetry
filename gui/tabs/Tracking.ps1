@@ -7,7 +7,7 @@
     search its rows answer. Highlight, path and trace are about the message of the first
     selected row.
 .NOTES
-    Version: 0.9.3
+    Version: 0.10.0
 #>
 
 function Initialize-TrackingTab {
@@ -185,7 +185,7 @@ function Start-TrackingSearch {
                 $read = @($result) | Select-Object -First 1
                 if (-not $read) { throw 'the read returned no data' }
                 $view = Get-TrackingResultView -Read $read
-                Set-TrackingRows -Events @($read.Events) -Table $read.Table -Total @($read.Events).Count -Info (Format-TrackingSearch -Search $state.Search) -State ([PSCustomObject]@{ Text = "$($view.Missing)"; Level = $view.Level })
+                Set-TrackingRows -Events @($read.Events) -Table $read.Table -Total @($read.Events).Count -Info (Format-TrackingSearch -Search $state.Search) -State ([PSCustomObject]@{ Text = "$($view.Missing)"; Level = $view.Level; At = $view.At; Problems = $view.Problems })
                 Set-ShellStatus "Tracking: $(@("$(@($read.Events).Count) results", $view.Missing | Where-Object { $_ }) -join ' | ')"
             } catch { Show-TrackingFailure -Reason "$_" }
         } -OnError {
@@ -213,6 +213,7 @@ function Set-TrackingRows {
     $ui.LblBusy.Visibility = 'Collapsed'
     Set-GridTable -Grid $ui.GridTracking -Table $Table
     $ui.HeadResults.DataContext = Get-TablePanelView -Title 'Results' -Total $Total -State $State -Info $Info
+    Set-ShellProblem -Tab 'Message Tracking' -Table 'Results' -State $State
     Select-ShownEvent
 }
 

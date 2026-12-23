@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.9.3
+    Version: 0.10.0
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -54,10 +54,156 @@ function Get-ReadFailureView {
         Short for a counter, Text with the reason.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Label, [string]$Reason, [datetime]$At = (Get-Date))
+    param([Parameter(Mandatory)][string]$Label, [string]$Reason, [string]$Server, [string]$Detail, [datetime]$At = (Get-Date))
 
     $short = "$Label at $($At.ToString('HH:mm:ss'))"
-    [PSCustomObject]@{ Short = $short; Text = "${short}: $Reason"; Level = 'Error' }
+    [PSCustomObject]@{ Short = $short; Text = "${short}: $Reason"; Level = 'Error'; At = $At; Problems = @(New-Problem -Kind Failed -Text $Reason -Server $Server -Detail $Detail) }
+}
+
+# --- Problems ----------------------------------------------------------------
+# What a read could not bring. The state of a read carries Problems and At; the window
+# hands both to Set-ShellProblem, and nothing about them stands over a table.
+
+function New-Problem {
+    <#
+    .SYNOPSIS
+        One problem of a read, as a state view reports it.
+    .PARAMETER Kind
+        Failed: nothing was read. Incomplete: a part is missing. Limit: there may be more
+        rows. Warning: the server answered and warned.
+    .PARAMETER Text
+        As the read gave it, also 'server: reason; server: reason'. Set-AppProblem takes
+        the names of the servers out of it.
+    .PARAMETER Server
+        Who the text is about when it names nobody; without it the connected server.
+    .PARAMETER Part
+        Part of the table or report, for example a section.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Failed', 'Incomplete', 'Limit', 'Warning')][string]$Kind,
+        [string]$Text, [string]$Server, [string]$Part, [string]$Detail
+    )
+    [PSCustomObject]@{ Kind = $Kind; Server = $Server; Part = $Part; Text = $(if ("$Text".Trim()) { $Text } else { 'no reason was given' }); Detail = $Detail }
+}
+
+function Split-ServerReason {
+    <#
+    .SYNOPSIS
+        Server and Reason of every 'server: reason' in the text of a failure. A text that
+        names no known server comes back whole, with Server empty.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Text, [string[]]$Server = @())
+
+    $t = ($Text -replace '\s+', ' ').Trim()
+    if ($t -match '^\((.*)\)$') { $t = $Matches[1] }
+    $t = $t -replace '^ERROR: ' -replace '^INCOMPLETE, (servers )?not read: '
+    $names = @($Server | Where-Object { $_ } | ForEach-Object { [regex]::Escape($_) })
+    $names += 'local', 'internal \(system DNS\)', 'external \([^)]+\)'
+    $any = $names -join '|'
+    $one = "(?<name>$any)(?: ERROR)?: "
+    $scope = 'all but the connected server \('
+    # The reads put their own name before the servers
+    $lead = '^(?:(?:Failed to get queues|Failed to get recent errors|Message tracking query failed): )?'
+    if ($t -match "$lead(?=$one|$scope)") { $t = $t -replace $lead }
+    elseif ($t -match "^ERROR getting diagnostics \((?<name>$any)\): (?<why>.+)$") { return [PSCustomObject]@{ Server = $Matches.name; Reason = $Matches.why } }
+    # A lost connection is one reason, whatever was being read: the table is named beside it
+    else { return [PSCustomObject]@{ Server = ''; Reason = $t -replace '^(?:Failed to|ERROR getting) [^:]+: (?=no connection to the server)' } }
+
+    # Only where another name follows: a reason may have a semicolon of its own
+    foreach ($part in [regex]::Split($t, "; (?=(?:$any)(?: ERROR)?: |$scope)", 'IgnoreCase')) {
+        if ($part -match "^$one(?<why>.*)$") { [PSCustomObject]@{ Server = $(if ($Matches.name -eq 'local') { '' } else { $Matches.name }); Reason = $Matches.why.Trim() } }
+        elseif ($part -match "^$scope(?<why>.*)\)$") { [PSCustomObject]@{ Server = 'All but the connected server'; Reason = $Matches.why } }
+        else { [PSCustomObject]@{ Server = ''; Reason = $part } }
+    }
+}
+
+function Merge-Problem {
+    <#
+    .SYNOPSIS
+        Entries of the window with the problems: one per server and reason, with a line for
+        every table it was seen in.
+    .PARAMETER Problem
+        Server, Reason, Kind, Table, Part, Detail and At (Set-AppProblem).
+    #>
+    [CmdletBinding()]
+    param([array]$Problem = @())
+
+    $entries = [ordered]@{}
+    foreach ($p in $Problem) {
+        if ($null -eq $p) { continue }
+        $key = "$($p.Server)|$("$($p.Reason)".TrimEnd('. '))".ToLowerInvariant()
+        if (-not $entries.Contains($key)) { $entries[$key] = [PSCustomObject]@{ Server = $p.Server; Reason = $p.Reason; Tables = [System.Collections.ArrayList]@() } }
+        $what = switch ($p.Kind) { 'Failed' { 'not read' } 'Incomplete' { 'incomplete' } 'Limit' { 'limit reached' } default { 'warning' } }
+        $line = "$($p.Table)$(if ($p.Part) { ", $($p.Part)" }): $what at $($p.At.ToString('HH:mm:ss'))$(if ($p.Detail) { ", $($p.Detail)" })"
+        if (-not $entries[$key].Tables.Contains($line)) { [void]$entries[$key].Tables.Add($line) }
+    }
+    # Servers one after the other, their reasons in the order they came
+    $rank = @{}
+    foreach ($e in $entries.Values) { if (-not $rank.ContainsKey($e.Server)) { $rank[$e.Server] = $rank.Count } }
+    foreach ($name in @($rank.Keys | Sort-Object { $rank[$_] })) { $entries.Values | Where-Object { $_.Server -eq $name } }
+}
+
+function Get-ProblemsView {
+    <#
+    .SYNOPSIS
+        The badge and the window for the problems of one tab.
+    .PARAMETER Entry
+        Of Merge-Problem.
+    .OUTPUTS
+        Count, Badge (its text, '_' marks the access key), Name (for a screen reader and
+        the tooltip), Title, Note, Entries, Text (for the clipboard).
+    #>
+    [CmdletBinding()]
+    param([string]$Tab, [array]$Entry = @())
+
+    $Entry = @($Entry | Where-Object { $_ })
+    $name = "$($Entry.Count) problem$(if ($Entry.Count -ne 1) { 's' }) on the $Tab tab"
+    $clears = 'A good read of the same table takes its problems away.'
+    if (@($Entry | ForEach-Object { $_.Tables } | Where-Object { $_ -like '*: warning at *' }).Count -gt 0) { $clears += ' Warnings about Exchange servers stay until the next connection.' }
+    $blocks = foreach ($e in $Entry) { "$($e.Server)`r`n  $($e.Reason)`r`n$(@($e.Tables | ForEach-Object { "  - $_" }) -join "`r`n")" }
+    [PSCustomObject]@{
+        Count   = $Entry.Count
+        Badge   = "_Problems: $($Entry.Count)"
+        Name    = $name
+        Title   = "Problems: $Tab"
+        Note    = if ($Entry.Count -gt 0) { "$name. $clears" } else { "No problems on the $Tab tab any more." }
+        Entries = [object[]]$Entry
+        Text    = (@("ExchangeRetry, $name") + @($blocks)) -join "`r`n`r`n"
+    }
+}
+
+function Get-ReadProblem {
+    <#
+    .SYNOPSIS
+        Problems of a read of several servers that brought something: the servers that
+        failed and those that reached the limit.
+    .PARAMETER LimitedServers
+        Of Get-MessageTrackingRead ('EX1') or Get-RecentErrorRead ('EX1 (FAIL)').
+    #>
+    [CmdletBinding()]
+    param([array]$Errors = @(), [string[]]$LimitedServers = @(), $ResultSize)
+    foreach ($e in $Errors) { if ($e) { New-Problem -Kind Incomplete -Text "$e" } }
+    foreach ($name in $LimitedServers) {
+        if (-not $name) { continue }
+        $what = if ($name -match '^(.+) \((\w+)\)$') { $name = $Matches[1]; "$($Matches[2]) events" } else { 'events' }
+        New-Problem -Kind Limit -Server $(if ($name -ne 'local') { $name }) -Text "Only the first $ResultSize $what were read, more may exist: narrow the period or the filter"
+    }
+}
+
+function Get-ProblemTableText {
+    <#
+    .SYNOPSIS
+        What stands in the empty area of a table, so that a read that failed does not look
+        like one that found nothing. Empty for a table with rows and for a good read.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$State, $Total)
+    $kinds = @($State.Problems | Where-Object { $_ } | ForEach-Object { $_.Kind })
+    if ($kinds -contains 'Failed') { "Not read at $($State.At.ToString('HH:mm:ss')), see Problems" }
+    elseif (($kinds -contains 'Incomplete' -or $kinds -contains 'Limit') -and $null -ne $Total -and [int]$Total -eq 0) { "Nothing found at $($State.At.ToString('HH:mm:ss')), but not everything was read, see Problems" }
+    else { '' }
 }
 
 # --- Dashboard ---------------------------------------------------------------
@@ -92,6 +238,7 @@ function Get-DashboardEmptyView {
     [PSCustomObject]@{
         # Instead of the panels
         Note = $Text; AsOf = ''; Scope = ''; Status = $(if ($Reason) { "Dashboard error: $Reason" } else { '' })
+        At = $At; Problems = @(if ($Reason) { New-Problem -Kind Failed -Text $Reason })
         HasAlerts = [bool]$alerts; Alerts = $alerts
         HasData = $false; Delivery = $null; Queues = $null; Connectors = $null
     }
@@ -118,6 +265,10 @@ function Get-DashboardView {
         @{ Name = 'send connectors'; None = $Data.SendConnectors.Error }
         @{ Name = 'receive connectors'; None = $Data.ReceiveConnectors.Error }
     )
+    $problems = @(foreach ($p in $parts) {
+        if ($p.None) { New-Problem -Kind Failed -Text $p.None -Part $p.Name }
+        elseif ($p.Some) { New-Problem -Kind Incomplete -Text $p.Some -Part $p.Name }
+    })
     $bad = @($parts | Where-Object { $_.None -or $_.Some })
     $status = 'Dashboard refreshed'
     if ($bad) {
@@ -136,10 +287,12 @@ function Get-DashboardView {
         # The figures were read all the same
         $alerts = Get-DashboardAlertPanel -Reason "$_"
         $status += ", $_"
+        $problems += New-Problem -Kind Failed -Text "$_" -Part 'alerts' -Server 'This computer'
     }
 
     [PSCustomObject]@{
         Note = ''; AsOf = "As of $($Data.Generated.ToString('yyyy-MM-dd HH:mm:ss'))"; Scope = "Scope: $($Data.Scope)"; Status = $status
+        At = $Data.Generated; Problems = $problems
         HasAlerts  = $true
         Alerts     = $alerts
         HasData    = $true
@@ -295,17 +448,19 @@ function Get-QueueStateView {
     if ($missing) {
         return [PSCustomObject]@{
             Text   = "INCOMPLETE at $asOf, servers not read: $missing"
+            Info   = "As of $asOf"
             Level  = 'Error'
             Status = "Queues: $Count loaded, INCOMPLETE, servers not read: $missing"
+            At = $At; Problems = @(Get-ReadProblem -Errors $Errors)
         }
     }
-    [PSCustomObject]@{ Text = "As of $asOf"; Level = ''; Status = "Queues: $Count loaded" }
+    [PSCustomObject]@{ Text = "As of $asOf"; Level = ''; Status = "Queues: $Count loaded"; At = $At; Problems = @() }
 }
 
 function Get-QueuesUnavailableView {
     <#
     .SYNOPSIS
-        Label of the Queues tab when the read failed (N7).
+        State of the Queues tab when the read failed (N7).
     .PARAMETER LastRead
         Time of the last good read, or nothing when there was none.
     #>
@@ -317,6 +472,7 @@ function Get-QueuesUnavailableView {
         Text   = "QUEUES UNAVAILABLE at $($At.ToString('HH:mm:ss')) ($last): $Reason"
         Level  = 'Error'
         Status = "Queue error: $Reason"
+        At = $At; Problems = @(New-Problem -Kind Failed -Text $Reason -Detail $last)
     }
 }
 
@@ -522,36 +678,34 @@ function ConvertTo-RowFilter {
 function Get-TablePanelView {
     <#
     .SYNOPSIS
-        Head of a panel with a table: Title and Info in one line with the buttons, Note
-        in a line of its own for what is wrong.
+        Head of a panel with a table: Title and Info in one line with the buttons, and Empty
+        for the area of the table. What was not read is in the window of Problems.
     .PARAMETER State
         Text and Level of a read (Get-QueueStateView, Get-ReadFailureView and others).
     .PARAMETER Total
         Rows that were read, or nothing when there is no answer.
     .PARAMETER Info
-        For the line of the buttons also when something is wrong (counts of the events).
+        Instead of the text of the state (counts of the events, what was asked).
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Title, $Total, $Shown, [Parameter(Mandatory)]$State, [string]$Info)
 
     $count = if ($null -eq $Total) { '' } elseif ($null -ne $Shown -and $Shown -ne $Total) { " ($Shown of $Total)" } else { " ($Total)" }
-    $wrong = $State.Level -eq 'Error'
+    $wrong = @($State.Problems | Where-Object { $_ }).Count -gt 0
     [PSCustomObject]@{
-        Title   = "$Title$count"
-        Info    = if ($Info) { $Info } elseif ($wrong) { '' } else { $State.Text }
-        Level   = $State.Level
-        Note    = if ($wrong) { $State.Text } else { '' }
-        HasNote = $wrong
+        Title = "$Title$count"
+        Info  = if ($Info) { $Info } elseif ($wrong) { "$($State.Info)" } else { $State.Text }
+        Level = if ($wrong) { '' } else { $State.Level }
+        Empty = Get-ProblemTableText -State $State -Total $Total
     }
 }
 
 function Get-MessageLimitView {
     # State of a good read of queue messages: a full page may not be all of them
     [CmdletBinding()]
-    param([int]$Count, [int]$ResultSize, [datetime]$At = (Get-Date))
-    $asOf = "As of $($At.ToString('HH:mm:ss'))"
-    if ($Count -ge $ResultSize) { [PSCustomObject]@{ Text = "First $ResultSize only, limit reached. $asOf"; Level = 'Warning' } }
-    else { [PSCustomObject]@{ Text = $asOf; Level = '' } }
+    param([int]$Count, [int]$ResultSize, [string]$Server, [datetime]$At = (Get-Date))
+    $limit = if ($Count -ge $ResultSize) { New-Problem -Kind Limit -Server $Server -Text "Only the first $ResultSize messages of the queue were read, there may be more" }
+    [PSCustomObject]@{ Text = "As of $($At.ToString('HH:mm:ss'))"; Info = "As of $($At.ToString('HH:mm:ss'))"; Level = ''; At = $At; Problems = @($limit | Where-Object { $_ }) }
 }
 
 # --- Message Tracking --------------------------------------------------------
@@ -564,7 +718,7 @@ function Get-TrackingResultView {
         screen may end before them, but not before the limit and the names.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Read)
+    param([Parameter(Mandatory)]$Read, [datetime]$At = (Get-Date))
 
     $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
     $parts = @()
@@ -573,7 +727,8 @@ function Get-TrackingResultView {
         $names = @(foreach ($reason in $Read.Errors) { ("$reason" -split ':', 2)[0] })
         $parts += "INCOMPLETE, servers not read: $($names -join ', '). $(@($Read.Errors) -join '; ')"
     }
-    [PSCustomObject]@{ Level = $(if ($parts) { 'Error' } else { '' }); Missing = $parts -join ' | ' }
+    [PSCustomObject]@{ Level = $(if ($parts) { 'Error' } else { '' }); Missing = $parts -join ' | '; At = $At
+        Problems = @(Get-ReadProblem -Errors $Read.Errors -LimitedServers $Read.LimitedServers -ResultSize $Read.ResultSize) }
 }
 
 function Get-TrackingEventName {
@@ -746,14 +901,24 @@ function Get-LogTypePath {
     if ($Paths -and $key) { "$($Paths[$key])" } else { '' }
 }
 
-function Get-LogPathProblem {
-    # Why a type has no path although the server gave its paths, or ''
+function Get-LogPathView {
+    <#
+    .SYNOPSIS
+        Why a type has no path: Text for the line of the field, and Problems.
+    .PARAMETER Reason
+        Why the server gave no paths at all.
+    #>
     [CmdletBinding()]
-    param([hashtable]$Paths, [string]$LogType)
+    param([hashtable]$Paths, [string]$LogType, [string]$Reason, [datetime]$At = (Get-Date))
 
-    if (-not $Paths -or $LogType -eq 'Custom...' -or (Get-LogTypePath -Paths $Paths -LogType $LogType)) { return '' }
-    if ($LogType -like 'Frontend *' -and $Paths['FrontendError']) { return "FRONTEND LOG PATHS UNAVAILABLE: $($Paths['FrontendError'])" }
-    "$($Paths['ServerName']) has no path for $LogType"
+    $problem = $null
+    if ($Reason) { $problem = New-Problem -Kind Failed -Text $Reason }
+    elseif ($Paths -and $LogType -ne 'Custom...' -and -not (Get-LogTypePath -Paths $Paths -LogType $LogType)) {
+        $problem = if ($LogType -like 'Frontend *' -and $Paths['FrontendError']) { New-Problem -Kind Failed -Text $Paths['FrontendError'] -Server $Paths['ServerName'] -Part 'Front End service' }
+            else { New-Problem -Kind Incomplete -Text "The server has no path for $LogType" -Server $Paths['ServerName'] }
+    }
+    $text = if (-not $problem) { '' } elseif ($problem.Kind -eq 'Failed') { 'Log paths not read, see Problems' } else { "No path for $LogType, see Problems" }
+    [PSCustomObject]@{ Text = $text; At = $At; Problems = @($problem | Where-Object { $_ }) }
 }
 
 function Format-LoggingState {
@@ -786,17 +951,24 @@ function Get-LoggingPanelView {
         service, Off says what sets it.
     .PARAMETER Status
         Of Get-TransportLoggingStatus, or nothing when it was not read.
+    .PARAMETER Reason
+        Why it could not be read.
     #>
     [CmdletBinding()]
-    param($Status, [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol', 'FrontendSendProtocol', 'FrontendReceiveProtocol')][string]$LogType, [datetime]$At = (Get-Date))
+    param($Status, [string]$Reason, [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol', 'FrontendSendProtocol', 'FrontendReceiveProtocol')][string]$LogType, [datetime]$At = (Get-Date))
 
-    $panel = [PSCustomObject]@{ Summary = ''; SummaryLevel = ''; On = ''; OnLevel = ''; Off = ''; OffLevel = '' }
+    $panel = [PSCustomObject]@{ Summary = ''; SummaryLevel = ''; On = ''; OnLevel = ''; Off = ''; OffLevel = ''; At = $At; Problems = @() }
+    if ($Reason) {
+        $panel.Summary = "Not read at $($At.ToString('HH:mm:ss')), see Problems"
+        $panel.Problems = @(New-Problem -Kind Failed -Text $Reason)
+        return $panel
+    }
     if ($LogType -eq 'FrontendSendProtocol') {
         if (-not $Status) { $panel.Summary = 'State of the Front End service not read yet'; return $panel }
         $panel.Summary = "$(Format-LoggingState -Status $Status) (as of $($At.ToString('HH:mm:ss')))"
         if (-not $Status.FrontendIntraOrgLevel) {
-            $panel.On = "Front End service NOT READ: $($Status.FrontendError)"
-            $panel.OnLevel = 'Error'
+            $panel.On = 'Front End service: not read, see Problems'
+            $panel.Problems = @(New-Problem -Kind Failed -Text $Status.FrontendError -Server $Status.ServerName -Part 'Front End service')
             return $panel
         }
         $panel.On = "Front End service on $($Status.ServerName), to the mailbox servers: $($Status.FrontendIntraOrgLevel) (IntraOrgConnectorProtocolLoggingLevel)"
@@ -809,8 +981,8 @@ function Get-LoggingPanelView {
     if (-not $Status) { $panel.Summary = "State of the $kind connectors not read yet"; return $panel }
     $panel.Summary = "$(Format-LoggingState -Status $Status) (as of $($At.ToString('HH:mm:ss')))"
     if (-not $view.Known) {
-        $panel.On = "$($view.Kind) connectors NOT READ: $($view.Reason)"
-        $panel.OnLevel = 'Error'
+        $panel.On = "$($view.Kind) connectors: not read, see Problems"
+        $panel.Problems = @(New-Problem -Kind Failed -Text $view.Reason -Server $Status.ServerName -Part "$kind connectors")
         return $panel
     }
     if ($view.Total -eq 0) { $panel.On = "There are no $kind connectors"; return $panel }
@@ -979,11 +1151,14 @@ function Get-LogTableRead {
 function Get-LogTableState {
     <#
     .SYNOPSIS
-        State of a log read for the head of its table: what is missing from the rows, the
-        names first and the reasons last, because the line may be cut.
+        State of a log read: what is missing from the rows, as Text for the status line,
+        the names first and the reasons last because it may be cut, and as Problems. An
+        invalid regex is an answer to what was typed: it stands beside the field, no problem.
+    .PARAMETER Path
+        Folder of the logs: a share tells the server.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Read)
+    param([Parameter(Mandatory)]$Read, [string]$Path, [datetime]$At = (Get-Date))
 
     $names = {
         param([string[]]$Name)
@@ -1008,7 +1183,26 @@ function Get-LogTableState {
         $parts += 'INVALID REGEX, searched as plain text'
         $reasons += "Regex: $($info.PatternError)"
     }
-    [PSCustomObject]@{ Text = ($parts + $reasons) -join '. '; Level = $(if ($parts.Count -gt 0) { 'Error' } else { '' }) }
+    $about = @{ Server = Get-LogServer -Path $Path }
+    # More names than anybody reads make the window long
+    $files = { param([string[]]$Name) "$($Name.Count) file(s): $(@($Name | Select-Object -First 20) -join ', ')$(if ($Name.Count -gt 20) { ' and more' })" }
+    $problems = @(
+        # Files with the same reason together: it mostly has the path of its file in it
+        foreach ($g in $unread | Group-Object { "$($_.Reason)" -replace "'[^']*$([regex]::Escape("$($_.File)"))'", "'...'" }) {
+            New-Problem -Kind Incomplete -Text $g.Name -Detail (& $files @($g.Group | ForEach-Object { $_.File })) @about
+        }
+        if ($bare.Count -gt 0) { New-Problem -Kind Incomplete -Text 'Rows without a #Fields line were left out' -Detail (& $files $bare) @about }
+        if ($info.StoppedIn) { New-Problem -Kind Limit -Text "Only the first $($Read.MaxRows) rows were read: stopped in $($info.StoppedIn)$(if ($left -gt 0) { ", $left more file(s) not opened" })" @about }
+        if ($info.Found -gt $info.Files) { New-Problem -Kind Limit -Text "Only the newest $($info.Files) of $($info.Found) files were read" @about }
+    )
+    [PSCustomObject]@{ Text = ($parts + $reasons) -join '. '; Level = $(if ($problems.Count -gt 0) { 'Error' } else { '' }); At = $At; Problems = $problems }
+}
+
+function Get-LogServer {
+    # Server of a share, for the problems of a read of its logs
+    [CmdletBinding()]
+    param([string]$Path)
+    if ($Path -match '^\\\\(?![?.]\\)([^\\]+)') { $Matches[1] } else { 'This computer' }
 }
 
 function Format-LogRequest {
@@ -1315,8 +1509,8 @@ function Get-DnsPageView {
     <#
     .SYNOPSIS
         Get-DnsHealthView with State (Text, Level) for the head of the page: what was
-        asked and when, and in red what a resolver did not answer or that it knows no
-        such name. Throws when there is no view at all.
+        asked and when, and what a resolver did not answer. That it knows no such name is a
+        result, so it stands in the text. Throws when there is no view at all.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Domain, [Parameter(Mandatory)]$Data, [datetime]$At = (Get-Date))
@@ -1334,12 +1528,19 @@ function Get-DnsPageView {
         if ($unknown) { "NO SUCH NAME: $Domain is unknown to the $($unknown -join ' and the ') DNS" }
     )
     if (-not $Data.Internal -and -not $Data.External) { throw $(if ($failed) { $failed -join '; ' } else { 'the check returned no data' }) }
+    $who = @{ Internal = 'internal (system DNS)'; External = "external ($($Data.ExternalDns))" }
+    $problems = @(foreach ($side in 'Internal', 'External') {
+        $why = $Data."${side}Error"
+        # Not Failed: the other view is there
+        if ($why) { New-Problem -Kind Incomplete -Text $why -Server $who[$side] }
+        foreach ($part in $Data.$side.Unread | Where-Object { $_ } | Group-Object Part) { New-Problem -Kind Incomplete -Text $part.Group[0].Reason -Server $who[$side] -Part $part.Name }
+    })
     $view = Get-DnsHealthView -Domain $Domain -Data $Data
     [PSCustomObject]@{
-        Text   = $view.Text
+        Text   = if ($unknown) { "$($says[-1])`r`n$($view.Text)" } else { $view.Text }
         Status = $view.Status
         Info   = "$($view.Status -replace '^DNS check: '), external DNS: $(if ($Data.ExternalDns) { $Data.ExternalDns } else { 'not asked' }), as of $($At.ToString('HH:mm:ss'))"
-        State  = [PSCustomObject]@{ Text = $says -join '. '; Level = $(if ($says) { 'Error' } else { '' }) }
+        State  = [PSCustomObject]@{ Text = $says -join '. '; Level = $(if ($problems.Count -gt 0) { 'Error' } else { '' }); At = $At; Problems = $problems }
     }
 }
 
@@ -1440,10 +1641,13 @@ function Get-ServerReadView {
         State of a read of one server that succeeded.
     .PARAMETER Missing
         What could not be read beside it.
+    .PARAMETER Failures
+        The reasons of that, for the window of Problems.
     #>
     [CmdletBinding()]
-    param([string]$Server, [string]$Missing, [datetime]$At = (Get-Date))
+    param([string]$Server, [string]$Missing, [array]$Failures = @(), [string]$Part, [datetime]$At = (Get-Date))
     [PSCustomObject]@{
+        At = $At; Problems = @(foreach ($f in $Failures) { if ($f) { New-Problem -Kind Incomplete -Text "$f" -Server $Server -Part $Part } })
         Info  = "from $Server, as of $($At.ToString('HH:mm:ss'))"
         Text  = if ($Missing) { "INCOMPLETE, $Missing" } else { '' }
         Level = if ($Missing) { 'Error' } else { '' }
@@ -1518,9 +1722,9 @@ function Format-MissingPart {
 function Get-StatisticsStateView {
     # State of loaded statistics: servers that are missing from the figures
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Data)
+    param([Parameter(Mandatory)]$Data, [datetime]$At = (Get-Date))
     if ($Data.Complete) { return [PSCustomObject]@{ Text = ''; Level = '' } }
-    [PSCustomObject]@{ Text = "INCOMPLETE, not read: $(Format-MissingPart -Errors $Data.Errors)"; Level = 'Error' }
+    [PSCustomObject]@{ Text = "INCOMPLETE, not read: $(Format-MissingPart -Errors $Data.Errors)"; Level = 'Error'; At = $At; Problems = @(Get-ReadProblem -Errors $Data.Errors) }
 }
 
 function Get-ReportStateView {
@@ -1530,8 +1734,12 @@ function Get-ReportStateView {
         stand far down in the text.
     #>
     [CmdletBinding()]
-    param([array]$Failures = @())
+    param([array]$Failures = @(), [datetime]$At = (Get-Date))
+    $problems = @(foreach ($f in $Failures) {
+        # 'SECTION: reason' (Get-TransportReportData)
+        if ("$f" -cmatch '^([^:]+): (?s:(.+))$') { New-Problem -Kind Incomplete -Part $Matches[1] -Text $Matches[2] } elseif ($f) { New-Problem -Kind Incomplete -Text "$f" }
+    })
     $count = @($Failures | Where-Object { $_ }).Count
     if ($count -eq 0) { return [PSCustomObject]@{ Text = ''; Level = '' } }
-    [PSCustomObject]@{ Text = "INCOMPLETE, $count part(s) not read: $(Format-MissingPart -Errors $Failures)"; Level = 'Error' }
+    [PSCustomObject]@{ Text = "INCOMPLETE, $count part(s) not read: $(Format-MissingPart -Errors $Failures)"; Level = 'Error'; At = $At; Problems = $problems }
 }

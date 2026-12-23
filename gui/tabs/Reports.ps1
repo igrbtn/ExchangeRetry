@@ -6,7 +6,7 @@
     keeps its own last result: another choice never shows or saves a text under the name
     of the wrong report. The head says what a result was asked for and when it came.
 .NOTES
-    Version: 0.9.3
+    Version: 0.10.0
 #>
 
 function Initialize-ReportsTab {
@@ -140,6 +140,7 @@ function Set-Statistics {
     if (-not $NotStarted) { $r.Loading = $false }
     $r.Statistics = $Result
     foreach ($name in $r.Grids.Keys) { Set-GridTable -Grid $r.Grids[$name] -Table $Tables[$name] }
+    Set-ShellProblem -Tab 'Reports' -Table 'Statistics' -State $(if ($Result) { $Result.State } else { [PSCustomObject]@{} })
     Show-ReportPage
 }
 
@@ -192,6 +193,7 @@ function Set-Report {
     # A report that could not start leaves the one that runs, of its own type too
     if (-not $NotStarted -and $r.Running -eq $Type) { $r.Running = '' }
     $r.Results[$Type] = $Result
+    Set-ShellProblem -Tab 'Reports' -Table "Report $Type" -State $Result.State
     Show-ReportPage
 }
 

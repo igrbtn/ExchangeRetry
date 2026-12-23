@@ -8,7 +8,7 @@
     again after the answer: rows, selection and connection may be others by then.
     The table of messages belongs to the selected queue or is empty.
 .NOTES
-    Version: 0.9.3
+    Version: 0.10.0
 #>
 
 function Initialize-QueuesTab {
@@ -125,6 +125,7 @@ function Set-Queues {
     $q.Total = $Total
     $q.State = $State
     Show-Queues
+    Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State $State
 }
 
 function Show-Queues {
@@ -235,6 +236,7 @@ function Set-QueueMessages {
     $ui.LblMessagesBusy.Visibility = 'Collapsed'
     Set-GridTable -Grid $ui.GridMessages -Table $Table
     $ui.HeadMessages.DataContext = Get-TablePanelView -Title $(if ($queue) { "Messages in $queue" } else { 'Messages' }) -Total $Total -State $State
+    Set-ShellProblem -Tab 'Queues' -Table 'Messages' -State $State
     Set-QueuesButtons
 }
 
@@ -255,7 +257,7 @@ function Update-QueueMessages {
             try {
                 $read = @($result) | Select-Object -First 1
                 if (-not $read) { throw 'the read returned no data' }
-                Set-QueueMessages -Table $read.Table -Total $read.Count -State (Get-MessageLimitView -Count $read.Count -ResultSize $read.ResultSize)
+                Set-QueueMessages -Table $read.Table -Total $read.Count -State (Get-MessageLimitView -Count $read.Count -ResultSize $read.ResultSize -Server (Get-MessagesServer))
                 Set-ShellStatus "Messages: $($read.Count) loaded"
             } catch { Show-MessagesFailure -Reason "$_" }
         } -OnError {
@@ -268,10 +270,17 @@ function Update-QueueMessages {
     }
 }
 
+function Get-MessagesServer {
+    # Server of the selected queue: 'EX1\5'. The read of its messages goes there
+    [CmdletBinding()]
+    param()
+    if ($script:App.Queues.MessagesQueue -match '^([^\\]+)\\') { $Matches[1] } else { '' }
+}
+
 function Show-MessagesFailure {
     [CmdletBinding()]
     param([string]$Reason)
-    Set-QueueMessages -State (Get-ReadFailureView -Label 'MESSAGES UNAVAILABLE' -Reason $Reason)
+    Set-QueueMessages -State (Get-ReadFailureView -Label 'MESSAGES UNAVAILABLE' -Reason $Reason -Server (Get-MessagesServer))
     Set-ShellStatus "Message load error: $Reason"
 }
 
@@ -379,6 +388,7 @@ function Set-RecentErrors {
     $script:App.Queues.Events = $Events
     Set-GridTable -Grid $ui.GridErrors -Table $Table
     $ui.HeadErrors.DataContext = Get-TablePanelView -Title 'Recent errors' -Total $Total -State $State -Info $Info
+    Set-ShellProblem -Tab 'Queues' -Table 'Recent errors' -State $State
 }
 
 function Update-RecentErrors {
@@ -401,7 +411,7 @@ function Update-RecentErrors {
                 if (-not $read) { throw 'the read returned no data' }
                 $events = @($read.Events)
                 $view = Get-ErrorSummaryView -Read $read
-                $state = [PSCustomObject]@{ Text = "$($view.Missing)"; Level = $(if ($view.Warn) { 'Error' } else { '' }) }
+                $state = [PSCustomObject]@{ Text = "$($view.Missing)"; Level = $(if ($view.Warn) { 'Error' } else { '' }); At = Get-Date; Problems = @(Get-ReadProblem -Errors $read.Errors -LimitedServers $read.LimitedServers -ResultSize $read.ResultSize) }
                 Set-RecentErrors -Events $events -Table $read.Table -Total $events.Count -State $state -Info "$($view.Counts) | As of $(Get-Date -Format 'HH:mm:ss')"
                 Set-ShellStatus "Errors: $($events.Count) loaded$(if ($view.Missing) { ", $($view.Missing)" })"
             } catch { Show-RecentErrorsFailure -Reason "$_" }

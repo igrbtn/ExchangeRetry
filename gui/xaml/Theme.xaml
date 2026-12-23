@@ -13,6 +13,7 @@
   <SolidColorBrush x:Key="BrushTextWarning" Color="#A65300"/>
   <SolidColorBrush x:Key="BrushTextNotice" Color="#6A3FA8"/>
   <SolidColorBrush x:Key="BrushTextError" Color="#C00000"/>
+  <SolidColorBrush x:Key="BrushErrorHover" Color="#9A0000"/>
   <!-- Background of the alert header -->
   <SolidColorBrush x:Key="BrushBackOk" Color="#E4F3E6"/>
   <SolidColorBrush x:Key="BrushBackWarning" Color="#FFF1DC"/>
@@ -74,6 +75,15 @@
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
     <Setter Property="Margin" Value="24"/>
+  </Style>
+
+  <!-- In the empty area of a table that was not read; Text is Empty of Get-TablePanelView -->
+  <Style x:Key="EmptyNote" TargetType="TextBlock" BasedOn="{StaticResource NoteText}">
+    <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
+    <Setter Property="IsHitTestVisible" Value="False"/>
+    <Style.Triggers>
+      <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+    </Style.Triggers>
   </Style>
 
   <!-- A text in the colour of its level, which Tag carries -->
@@ -181,6 +191,25 @@
     <Setter Property="MinHeight" Value="32"/>
     <Setter Property="Padding" Value="12,2"/>
     <Setter Property="Margin" Value="8,2,0,2"/>
+  </Style>
+  <!-- Number of problems of the open tab. An own template: the default one turns light blue under the mouse -->
+  <Style x:Key="BtnProblems" TargetType="Button" BasedOn="{StaticResource Btn}">
+    <Setter Property="Margin" Value="8,2,0,2"/>
+    <Setter Property="Background" Value="{DynamicResource BrushTextError}"/>
+    <Setter Property="Foreground" Value="White"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="4">
+            <ContentPresenter RecognizesAccessKey="True" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource BrushErrorHover}"/></Trigger>
+    </Style.Triggers>
   </Style>
   <!-- Opens a Popup that a click elsewhere closes. While it is open the button takes no
        click: that click would close it and at once open it again -->
