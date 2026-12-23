@@ -962,6 +962,29 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.BtnEnableLogging.IsEnabled | Should -BeTrue
         }
 
+        It 'an error of the program itself does not keep the buttons locked: <Where>' -TestCases @(
+            @{ Where = 'before the job' }, @{ Where = 'at the end' }, @{ Where = 'at the end of a failed job' }
+        ) {
+            if ($Where -eq 'before the job') {
+                & $script:Click 'BtnEnableLogging'
+                $null = & $script:RunJob 'CheckLogging'
+                Mock Show-LoggingAction { throw 'broken line' }
+                & $script:RunLater
+                # The line of this change never came up, so its end comes in a box
+                $script:Boxes -join ';' | Should -Match 'not started: broken line'
+                @($script:Jobs | Where-Object { $_.Name -like 'Enable*' }).Count | Should -Be 0
+            } else {
+                & $script:Act
+                Mock Complete-QueueAction { throw 'broken view' }
+                if ($Where -eq 'at the end') { $null = & $script:RunJob 'Enable SendProtocol' } else { $null = & $script:Tell (& $script:JobOf 'Enable SendProtocol') $null 'lost' }
+                $script:Tab.LblAction.Text | Should -Match 'outcome unknown, broken view'
+                $script:Tab.LblAction.Tag | Should -Be 'Error'
+                $null = & $script:RunJob 'CheckLogging'
+            }
+            $script:App.Logs.Change | Should -BeNullOrEmpty
+            $script:Tab.BtnEnableLogging.IsEnabled | Should -BeTrue
+        }
+
         It 'while it runs the two buttons are off; after it the state is read again, also after a failure' -TestCases @(@{ Fail = '' }, @{ Fail = 'lost' }) {
             & $script:Act
             "$($script:Tab.BtnEnableLogging.IsEnabled) $($script:Tab.BtnDisableLogging.IsEnabled)" | Should -Be 'False False'
