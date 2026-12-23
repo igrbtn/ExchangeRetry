@@ -238,6 +238,21 @@ DataGrid (tracking results)
 The search reads at most 1000 events per server. When a server returned that many the
 result label (GUI) and the output (CLI) say `LIMIT REACHED ...`.
 
+## Follow
+
+```
+Follow on -> Start-Follow (begin: 256 KB before the end of the log | the last 15 minutes)
+  every 10 s, unless a read still runs:
+    job: Read-LogFollow | Read-TrackingFollow (position)
+      logs:     per file the bytes after the last whole line, the older file first
+      tracking: per server from 5 minutes before the position, repeated events left out
+    -> new rows + next position (both or neither)
+        -> rows at the end of the table, more than 5000: the oldest off
+        -> the list goes on to the end, or stands still and counts
+  failure -> rows and position stay, Problems says since when; next try after 10 to 60 s
+another type, path, scope, connection -> off, a late answer is dropped
+```
+
 ## Change of Protocol Logging
 
 The Logs tab has a button each for Enable and Disable (owner decision Q5):

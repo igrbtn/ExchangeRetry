@@ -34,6 +34,7 @@ Invoke-Pester -Path ./tests/
 - `Monitoring.ps1` - settings, cache, operator log, alerts, statistics
 - `Views.ps1` - тексты, строки таблиц и уровни для окна, без контролов
 - `AsyncRunner.ps1` - async framework: runspaces, job tracker; без контролов, журнал и счётчик даёт окно через `Set-AsyncUi`
+- `Follow.ps1` - живой просмотр: что приносит чтение журнала или трекинга и откуда начнётся следующее
 - `AppState.ps1` - подключение и номера запросов: какой ответ ещё актуален; без контролов
 - `Requests.ps1` - что выполняет каждое задание (`New-*Request`) и `Start-Request`; окно запускает задания только через него
 - `Connection.ps1` - Connect, Disconnect, подпись состояния, Scope, уборка при закрытии
@@ -53,6 +54,7 @@ Invoke-Pester -Path ./tests/
 - Несколько результатов на одной вкладке - Reports: у каждого отчёта свои текст, заголовок и ошибка, поэтому чужой текст не показать и не сохранить. Вкладка без сервера - Header Analyzer: в `Add-ShellTab` нет `Clear`
 
 - Журналы - Logs: три режима со своими полями, результатом и ошибкой в `$script:App.Logs.Modes`. Таблицу строит `Get-LogTableRead` в задании; что не попало в строки (файлы, пределы, regex), говорит `Get-LogTableState`. Путь, вписанный окном, помнит `Filled`, любой другой путь - оператора, его не менять
+- Живой просмотр (Follow) - `gui/Follow.ps1` на все таблицы, правила в `docs/gui-wpf.md`, 3.2.2. Таблица растёт на месте, поэтому место строки в списке объектов - `RowIndex` минус `Offset`. Место чтения задание копирует, а не меняет
 - Типы `Frontend ...` - журналы службы Front End Transport: пути дает `Get-FrontendTransportService`, а не `Get-TransportService`. Командлет для фоновых заданий должен быть в списке экспорта `Connect-ExchangeRemote`
 - Включение и выключение логирования: сначала чтение состояния, затем вопрос через `Invoke-ShellLater`, запрос готов до вопроса; в журнале оператора запись на каждый коннектор
 
@@ -72,12 +74,13 @@ Invoke-Pester -Path ./tests/
 
 ## Configuration
 - `EXCHANGE_SERVER` - FQDN Exchange-сервера (env или ввод в GUI)
+- Follow: 10 секунд (`FollowIntervalSec`, не меньше 5)
 - Auto-refresh: 30 секунд (настраивается). Не запускается если есть running jobs
 - Settings persist в AppData (JSON)
 
 ## Testing
 - Framework: Pester v5
-- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Start.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1`, `tests/TrackingTables.Tests.ps1`, `tests/Tracking.Tests.ps1`, `tests/Logs.Tests.ps1`, `tests/WpfFunctions.Tests.ps1`, `tests/Headers.Tests.ps1`, `tests/Diagnostics.Tests.ps1`, `tests/Reports.Tests.ps1`, `tests/ResultWindow.Tests.ps1`, `tests/ServerLink.Tests.ps1`, `tests/Problems.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
+- Тесты: `tests/ExchangeRetry.Tests.ps1`, `tests/ExchangeTrace.Tests.ps1`, `tests/MailFlow.Tests.ps1`, `tests/Review077.Tests.ps1`, `tests/Partial078.Tests.ps1`, `tests/Review079.Tests.ps1`, `tests/Review0710.Tests.ps1`, `tests/DataTable.Tests.ps1`, `tests/Views.Tests.ps1`, `tests/AsyncRunner.Tests.ps1`, `tests/SourceFailure.Tests.ps1`, `tests/Requests.Tests.ps1`, `tests/AppState.Tests.ps1`, `tests/Wpf.Tests.ps1`, `tests/Start.Tests.ps1`, `tests/Dashboard.Tests.ps1`, `tests/QueueTables.Tests.ps1`, `tests/Queues.Tests.ps1`, `tests/TrackingTables.Tests.ps1`, `tests/Tracking.Tests.ps1`, `tests/Logs.Tests.ps1`, `tests/WpfFunctions.Tests.ps1`, `tests/Headers.Tests.ps1`, `tests/Diagnostics.Tests.ps1`, `tests/Reports.Tests.ps1`, `tests/ResultWindow.Tests.ps1`, `tests/ServerLink.Tests.ps1`, `tests/Problems.Tests.ps1`, `tests/Follow.Tests.ps1` (подставные элементы: `tests/WpfStandIns.ps1`, данные: `tests/fixtures/`)
 
 ## Versioning
-- Текущая версия: 0.10.0
+- Текущая версия: 0.11.0

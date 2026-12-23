@@ -155,6 +155,21 @@ What a tab could not read is not written over its tables. **Problems: N** in red
 
 A table that was not read at all says so in its own area, `Not read at 10:15:02, see Problems`, so it does not look like a table without rows. The Dashboard keeps its texts on the page and counts its problems as well. Answers to what you typed stay beside the field: an invalid regex, a wrong time, a DNS name that does not exist. The outcome of an action, the questions, the operator log, the reports and the job console are as before.
 
+### Follow
+
+**Follow** on Logs (Protocol and Connectivity) and on Message Tracking shows new rows as they are written, with the filters of the tab. It is a switch of its own, separate from the auto-refresh; the status line says `Following: ...` on every tab while it is on.
+
+- **Beginning.** Logs: the last 256 KB of the newest file of each kind, then everything that is added. Message Tracking: the events of the last 15 minutes, or from **Start** when that is later, for the servers of **Scope**; **End** follows the clock.
+- **Interval.** Every 10 seconds; `FollowIntervalSec` in the settings file changes it, 5 is the lowest. A read never starts while the one before still runs. A new row appears after the time Exchange needs to write it, plus up to one interval, plus the read itself.
+- **Another filter** while it is on: press the button (Load & Parse, Search) or Enter. The rows are read again from where Follow began, so none that match the new filter is lost. The Connectivity filter works while you type, as before.
+- **The list** goes on with the new rows. It stands still while you have scrolled up, selected a row or sorted by a column; **N new rows, go to the end** counts what came meanwhile and brings you back, without selection and sorting.
+- **The latest 5000 rows** are kept. The head says how many older ones were cut off. Exports take what the table has.
+- **A new log file** of the hour or by size is picked up, the rest of the old one first. The service can go on writing, renaming and deleting its files. A file that is gone, has become shorter or was replaced is an entry in **Problems**, because rows may be missing there.
+- **A failure** leaves the rows on the screen; **Problems** says why and since when data is missing. When the server or the file is back, Follow goes on from where it stopped. While a source fails it is asked less often, up to once a minute.
+- **Late events.** Tracking events may reach the log late and out of order. Each read asks again for the last 5 minutes and leaves out what is there already; an event that comes later than that is not shown by Follow, a search finds it. A late event stands at the bottom with its own time.
+- **Many events.** One answer holds at most 5000 events per server. When there are more, the period is divided until every answer is whole; what is left comes with the next reads, and **Problems** says up to when it was read.
+- It ends when the log type, the path, the server or **Scope** (Message Tracking) is changed, when End is fixed, with Disconnect and with the window. The rows stay, except after a change of the connection.
+
 ### A server that goes silent
 
 When the connection to the server is lost without an answer (a dropped VPN, a server without power), the window stays usable. A read that runs then ends after 20 to 65 seconds, a Dashboard refresh after up to about two minutes, and the tab gives the reason Windows reports. Until the first of them has ended the mark is still green, because nobody knows yet.
@@ -277,6 +292,7 @@ ExchangeRetry/
 |   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
 |   +-- Dialogs.ps1             # Message boxes, file dialogs, export
 |   +-- Tables.ps1              # Filling a table: selection, sorting and scrolling stay
+|   +-- Follow.ps1              # Follow: when to read, new rows, a list that stands still
 |   +-- Problems.ps1            # Window with the problems of a tab
 |   +-- ResultWindow.ps1        # Windows of Message Path and Cross-Server Trace
 |   +-- tabs/*.ps1              # A file per tab: its handlers, its requests, drawing
@@ -293,6 +309,7 @@ ExchangeRetry/
 |   +-- Monitoring.ps1          # Settings, cache, operator log, alerts, statistics
 |   +-- Views.ps1               # Texts, table rows and row levels for a window
 |   +-- AsyncRunner.ps1         # Async framework (runspaces, EMS snap-in), no controls
+|   +-- Follow.ps1              # What a read of Follow brings and where the next one begins
 |   +-- AppState.ps1            # Connection state, which answers are still current
 |   +-- Requests.ps1            # What each job runs, Start-Request
 |   +-- Connection.ps1          # Connect, Disconnect, closing
@@ -318,6 +335,7 @@ ExchangeRetry/
 |   +-- Queues.Tests.ps1        # The Queues tab: handlers, bindings, on Windows the real tab
 |   +-- TrackingTables.Tests.ps1 # Tables and texts behind the Message Tracking tab
 |   +-- Tracking.Tests.ps1      # The Message Tracking tab: handlers, bindings, the real tab
+|   +-- Follow.Tests.ps1        # Follow: positions in log files and in message tracking
 |   +-- Logs.Tests.ps1          # The Logs tab: modes, path, logging, tables from #Fields
 |   +-- WpfFunctions.Tests.ps1  # Functions of gui/ that the tab tests replace, run for real
 |   +-- Headers.Tests.ps1       # The Header Analyzer tab: handlers, tables, bindings
@@ -348,6 +366,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.11.0** - Follow (T-50): a switch on Logs (Protocol, Connectivity) and Message Tracking that shows new rows as they are written, with the filters of the tab (see [Follow](#follow)). Without it both tabs, their actions and exports are as before.
 
 **0.10.0** - Problems of a tab in one window (T-51). The red lines over the tables are gone, the rows have their space; **Problems: N** beside Jobs opens a list grouped by server and reason (see [Problems](#problems)). A table that was not read says so in its own area. Started inside the Exchange Management Shell, the window no longer fills the console with the warnings about a damaged server object: they are one entry per object on the Dashboard tab. Copied reports, exports, the operator log and the command line are unchanged.
 

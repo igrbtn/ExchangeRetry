@@ -2,6 +2,25 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.11.0 (T-50)
+
+- Follow holds no session. Every read is a job of its own that gets the position and returns the new rows together with the next position; the window takes both or neither. A failed or late read therefore leaves neither a gap nor a double.
+- One helper of the window for all tables (`gui/Follow.ps1`), one file for the reads (`lib/Follow.ps1`). The reads use the slot of the load or search they replace, so an answer that is not wanted any more is dropped by the existing rules.
+- The jobs are quiet: the job log has only their failures, and they do not hold up the auto-refresh.
+- Interval 10 s, `FollowIntervalSec` in the settings, not below 5: every read of message tracking opens a remote session. After failures 10, 20, 40, 60 s.
+- Position in a log: the byte after the last whole line, per file, with the first 255 bytes as its mark, so another file of the same name is recognised. The two newest files of each kind are always opened, because the folder shows an old length of a file that is open. A file is opened with sharing for reading, writing and deleting.
+- An unfinished last line waits. Only when a newer file has taken over and the line has not grown since the read before, it is taken as it is.
+- Follow on Logs begins 256 KB before the end of the newest file: the operator sees the latest rows at once, and a log of 10 MB is not read for that. One read takes 4 MB; the rest comes at once with the next one.
+- Tracking position is per server: read whole up to a time, and the events of the last 5 minutes before it. A server that fails does not hold up the others and is read from its own position later.
+- A repeated event is one whose 19 fields are all equal. Equal events inside one answer are different events and are counted, so two real ones are not merged.
+- Limit of 5000 events in one answer. An answer that reaches it is not used, because it does not say which events are missing; the period is halved until the answer is whole. The rest is told as a limit in Problems.
+- Another filter while Follow is on reads again from where Follow began. To filter only from now on would leave rows in the list that do not match, or lose those that did not match before.
+- Sorted by a column, the list stands still and counts new rows; the button removes the sorting. A sorted list has no end to go to.
+- A change of Scope ends Follow on Message Tracking only: the logs are read from a path and do not depend on it.
+- 5000 rows are kept. What was cut off is counted in the head; `Load & Parse` or a search still reads everything.
+- After a failure the rows stay, unlike those of a failed load: they are not the answer to another question. A gap that Follow knows of stays in Problems as long as its rows are on the screen.
+- After Disconnect the read that still waits for the silent server is forgotten; it does not hold up Follow on the next connection.
+
 ## 2026-12-23, v0.10.0 (T-51)
 
 - Owner decision: only the badge beside Jobs, no marks in the headings of the tables. The number is that of the open tab, after merging: what the list shows.
