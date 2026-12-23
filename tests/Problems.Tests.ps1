@@ -201,6 +201,17 @@ Describe 'Every tab reports the same way' {
         }
     }
 
+    It 'the icon keeps its place while it is hidden, and its tooltip is its name for a screen reader' {
+        $xml = [xml][System.IO.File]::ReadAllText((Join-Path $script:GuiRoot 'xaml/Theme.xaml'))
+        $style = $xml.SelectSingleNode("//*[local-name()='Style' and @*[local-name()='Key']='ProblemMark']")
+        $set = @{}
+        foreach ($s in $style.ChildNodes | Where-Object { $_.LocalName -eq 'Setter' }) { $set[$s.GetAttribute('Property')] = $s.GetAttribute('Value') }
+        # Collapsed would move the buttons behind it
+        $set['Visibility'] | Should -Be 'Hidden'
+        [int]$set['Width'] | Should -BeGreaterThan 0
+        foreach ($p in 'ToolTip', 'AutomationProperties.Name') { $set[$p] | Should -Be '{Binding Tag, RelativeSource={RelativeSource Self}}' -Because $p }
+    }
+
     It 'no tab has a red line of its own, and every red state carries its problems' {
         foreach ($f in Get-ChildItem (Join-Path $script:GuiRoot 'xaml') -Filter '*.xaml') {
             [System.IO.File]::ReadAllText($f.FullName) | Should -Not -Match 'PanelNote|Binding (Has)?Note[,}].*PanelNote|HasNote' -Because $f.Name
