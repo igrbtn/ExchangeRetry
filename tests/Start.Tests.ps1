@@ -155,7 +155,7 @@ Describe 'Files that are gone' {
     }
 
     It 'the old window: named nowhere but in the version history and the list of decisions' {
-        $texts = @(Get-ChildItem $script:RepoRoot -File -Filter '*.md') + @(foreach ($d in 'tests', 'docs') { Get-ChildItem (Join-Path $script:RepoRoot $d) -Recurse -File }) | Where-Object Name -NE 'decisions.md'
+        $texts = @(Get-ChildItem $script:RepoRoot -File -Filter '*.md') + @(foreach ($d in 'tests', 'docs') { Get-ChildItem (Join-Path $script:RepoRoot $d) -Recurse -File }) | Where-Object Name -NotIn 'decisions.md', 'CHANGELOG.md'
         $script:Program.Count + $texts.Count | Should -BeGreaterThan 55
         & $script:Naming ('(ExchangeRetry\.|AsyncRunner){0}inForms' -f 'W') ($script:Program + $texts) | Should -BeNullOrEmpty
         & $script:Naming ('old {0}' -f 'window') $script:Program | Should -BeNullOrEmpty
