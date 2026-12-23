@@ -207,3 +207,90 @@ Describe 'N4: logs of a server that does not answer' {
         { Search-TransportLogs -LogPath "\\localhost\$($TestDrive.ToString() -replace ':', '$')\nowhere" -Pattern 'x' } | Should -Throw '*Log path not found: *'
     }
 }
+
+Describe 'N5: the connected server goes silent' {
+    BeforeAll {
+        $script:Gone = 'no connection to the server: Connecting to remote server ex1 failed'
+        $script:Told = { param([string]$Tab) @(Get-AppProblem -Tab $Tab | ForEach-Object { "$($_.Server)|$($_.Reason)|$($_.Tables -join ' + ')" }) }
+        # What a command to a server does: cut (breaks while it runs), lost (no session), down (Exchange says so), ok
+        $script:Ask = {
+            param([string]$Server)
+            switch ($script:Play["$Server"]) {
+                'cut'  { throw (New-Object System.Management.Automation.Remoting.PSRemotingTransportException 'Processing data from remote server ex1 failed') }
+                'lost' { throw $script:Gone }
+                'down' { throw (New-Object System.Management.Automation.RemoteException "The Transport service of $Server cannot be contacted") }
+            }
+        }
+        function script:Get-Queue { [CmdletBinding()] param($Server, $Filter) & $script:Ask $Server; [PSCustomObject]@{ Identity = "$Server\1"; Status = 'Ready'; MessageCount = 0 } }
+        function script:Get-MessageTrackingLog { [CmdletBinding()] param($Server, $Start, $End, $ResultSize, $EventId, $MessageId) & $script:Ask $Server; & $script:NewLogged $Server 1 'FAIL' '<x>' $Server }
+        $script:All = 'EX1', 'EX2', 'EX3'
+        $script:Reads = @(
+            @{ Name = 'Get-QueueRead'; Do = { Get-QueueRead -Server $script:All } }
+            @{ Name = 'Get-MessageTrackingRead'; Do = { Get-MessageTrackingRead -Server $script:All } }
+            @{ Name = 'Get-TrackingEventsForPeriod'; Do = { Get-TrackingEventsForPeriod -Server $script:All -Start $script:T0 } }
+            @{ Name = 'Get-RecentErrorRead'; Do = { Get-RecentErrorRead -Server $script:All } }
+        )
+        # The problem a tab reports for a read, as it does it
+        $script:Report = { param([scriptblock]$Do, [string]$Table) $p = try { Get-ReadProblem -Errors (& $Do).Errors } catch { New-Problem -Kind Failed -Text "$_" }; Set-AppProblem -Tab 'T' -Table $Table -Problem @($p) -At $script:T0 }
+    }
+    BeforeEach { Reset-AppState; Set-AppConnected -Server 'ex1.lab.test' -TransportServers $script:All }
+
+    It 'one entry for the one connection, whatever was asked and in how many tables' {
+        $script:Play = @{ EX1 = 'lost'; EX2 = 'lost'; EX3 = 'lost' }
+        & $script:Report { Get-QueueRead -Server $script:All } 'Queues'
+        & $script:Report { Get-RecentErrorRead -Server $script:All } 'Recent errors'
+        & $script:Told 'T' | Should -Be "EX1|$script:Gone|Queues: not read at 10:00:00, no data from EX1, EX2, EX3 + Recent errors: not read at 10:00:00, no data from EX1, EX2, EX3"
+        @(Get-AppProblem -Tab 'T' -Table 'Queues').Count | Should -Be 1 -Because 'the icon counts the same'
+    }
+
+    It 'lost while a command runs: <Name> blames no living server' -TestCases @('Get-QueueRead', 'Get-MessageTrackingRead', 'Get-TrackingEventsForPeriod', 'Get-RecentErrorRead' | ForEach-Object { @{ Name = $_ } }) {
+        $do = ($script:Reads | Where-Object { $_.Name -eq $Name }).Do
+        foreach ($play in @{ EX1 = 'ok'; EX2 = 'cut'; EX3 = 'lost' }, @{ EX1 = 'ok'; EX2 = 'ok'; EX3 = 'cut' }) {
+            $script:Play = $play
+            & $script:Report $do 'A'
+            $t = @(& $script:Told 'T')
+            $t.Count | Should -Be 1
+            $t[0] | Should -BeLike 'EX1|no connection to the server: Processing data from remote server ex1 failed|A: incomplete at 10:00:00, no data from *EX3'
+            $t[0] | Should -Not -BeLike '*no data from EX1*' -Because 'its data had come'
+        }
+    }
+
+    It 'a server that fails while the connection is good keeps its own entry: <Name>' -TestCases @('Get-QueueRead', 'Get-MessageTrackingRead', 'Get-TrackingEventsForPeriod', 'Get-RecentErrorRead' | ForEach-Object { @{ Name = $_ } }) {
+        $script:Play = @{ EX1 = 'ok'; EX2 = 'down'; EX3 = 'ok' }
+        & $script:Report ($script:Reads | Where-Object { $_.Name -eq $Name }).Do 'A'
+        & $script:Told 'T' | Should -Be 'EX2|The Transport service of EX2 cannot be contacted|A: incomplete at 10:00:00'
+    }
+
+    It 'both at once: the failed server first, then the lost connection' {
+        $script:Play = @{ EX1 = 'ok'; EX2 = 'down'; EX3 = 'lost' }
+        & $script:Report { Get-QueueRead -Server $script:All } 'A'
+        & $script:Told 'T' | Should -Be @('EX2|The Transport service of EX2 cannot be contacted|A: incomplete at 10:00:00', "EX1|$script:Gone|A: incomplete at 10:00:00, no data from EX3")
+    }
+
+    It 'two reasons of one loss are one entry, and nobody else is named when only it was asked' {
+        Set-AppProblem -Tab 'T' -Table 'A' -At $script:T0 -Problem @(New-Problem -Kind Failed -Text 'Failed to get queues: EX1: no connection to the server: one')
+        Set-AppProblem -Tab 'T' -Table 'B' -At $script:T0 -Problem @(New-Problem -Kind Failed -Text 'no connection to the server: two')
+        & $script:Told 'T' | Should -Be 'EX1|no connection to the server: one|A: not read at 10:00:00 + B: not read at 10:00:00'
+    }
+
+    It 'Follow: one entry, with since when' {
+        Set-AppProblem -Tab 'T' -Table 'A' -At $script:T0 -Problem @(foreach ($n in $script:All) { New-Problem -Kind Incomplete -Server $n -Text "${n}: $script:Gone" -Detail 'no data since 09:59:00' })
+        & $script:Told 'T' | Should -Be "EX1|$script:Gone|A: incomplete at 10:00:00, no data since 09:59:00, no data from EX1, EX2, EX3"
+    }
+
+    It 'the reports with a server in the text and the connectors of the Dashboard say it as well' {
+        $script:Play = @{ EX1 = 'cut'; EX2 = 'down'; EX3 = 'ok' }
+        function script:Get-TransportConfig { [CmdletBinding()] param() [PSCustomObject]@{ GenerateCopyOfDSNFor = @() } }
+        function script:Get-ExchangeDiagnosticInfo { [CmdletBinding()] param($Server, $Process, $Component) & $script:Ask $Server; '<Diagnostics/>' }
+        function script:Get-TransportService { [CmdletBinding()] param($Identity) }
+        function script:Get-SendConnector { [CmdletBinding()] param() & $script:Ask 'EX1' }
+        function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) & $script:Ask 'EX1' }
+        $cut = 'no connection to the server: Processing data from remote server ex1 failed'
+        $text = Get-TransportReportData -ReportType DSN -Server $script:All
+        $text | Should -Match "\(EX1 ERROR: $cut\)"
+        $text | Should -Match '\(EX2 ERROR: The Transport service of EX2 cannot be contacted\)'
+        Get-TransportReportData -ReportType BackPressure -Server $script:All | Should -Match "diagnostics \(EX1\): $cut"
+        $d = Get-DashboardData -Server 'EX3'
+        "$($d.SendConnectors.Error)|$($d.ReceiveConnectors.Error)" | Should -Be "$cut|$cut"
+    }
+}

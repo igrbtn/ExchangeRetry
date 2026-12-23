@@ -112,7 +112,9 @@ function Set-AppProblem {
         The result of a read of one table: its problems take the place of those before, and
         a good read leaves none.
     .PARAMETER Problem
-        Of New-Problem. 'server: reason; server: reason' becomes one record per server.
+        Of New-Problem. 'server: reason; server: reason' becomes one record per server. All
+        commands go through the connected server: when that connection is lost it is one
+        record of that server, with the names of those whose data is missing for it.
     .PARAMETER AnyConnection
         The read asks no Exchange server (DNS, headers): its problems stay as long as its
         result, also over Connect and Disconnect.
@@ -125,14 +127,27 @@ function Set-AppProblem {
     $known = @($s.TransportServers) + $s.Server
     # Connected as ex1.lab.local, listed as EX1: one server, one name
     $listed = @($s.TransportServers | Where-Object { $s.Server -and ($_ -split '\.')[0] -eq ($s.Server -split '\.')[0] })
+    $lost = @{}
     $rows = @(foreach ($p in $Problem) {
         if ($null -eq $p) { continue }
         foreach ($part in Split-ServerReason -Text $p.Text -Server $known) {
             $server = @($part.Server, $p.Server, $s.Server, 'This computer' | Where-Object { $_ })[0]
             if ($server -eq $s.Server -and $listed.Count -eq 1) { $server = $listed[0] }
-            [PSCustomObject]@{ Server = $server; Reason = $part.Reason; Kind = $p.Kind; Table = $Table; Part = $p.Part; Detail = $p.Detail; At = $At }
+            $row = [PSCustomObject]@{ Server = $server; Reason = $part.Reason; Kind = $p.Kind; Table = $Table; Part = $p.Part; Detail = $p.Detail; At = $At; Lost = $false }
+            # Not 'no connection to the server EX2: ', which is a share of that server
+            if ($s.Server -and $part.Reason -match '^no connection to the server: ') {
+                $row.Lost = $true
+                $row.Server = if ($listed.Count -eq 1) { $listed[0] } else { $s.Server }
+                $key = "$($p.Kind)|$($p.Part)|$($p.Detail)"
+                if ($lost[$key]) { if ($lost[$key].Asked -notcontains $server) { $lost[$key].Asked += $server }; continue }
+                $lost[$key] = @{ Row = $row; Asked = @($server) }
+            }
+            $row
         }
     })
+    foreach ($l in $lost.Values) {
+        if (@($l.Asked | Where-Object { $_ -ne $l.Row.Server }).Count -gt 0) { $l.Row.Detail = @(@($l.Row.Detail) + "no data from $($l.Asked -join ', ')" | Where-Object { $_ }) -join ', ' }
+    }
     if ($rows.Count -gt 0) { $s.Problems[$Tab][$Table] = @{ Rows = $rows; AnyConnection = [bool]$AnyConnection } }
     else { $s.Problems[$Tab].Remove($Table) }
 }

@@ -386,6 +386,18 @@ function Test-ConnectionCut {
     $false
 }
 
+function Get-FailureReason {
+    <#
+    .SYNOPSIS
+        Text of a failed command for 'server: reason'. When the connection broke while the
+        command ran it begins like the text of the commands after it (Add-ServerSessionCheck):
+        the server that was asked for has not failed, its data came through that connection.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$ErrorItem)
+    if (Test-ConnectionCut $ErrorItem) { "no connection to the server: $ErrorItem" } else { "$ErrorItem" }
+}
+
 function Add-ServerSessionCheck {
     <#
     .SYNOPSIS
@@ -965,7 +977,7 @@ function Get-QueueRead {
                 ForEach-Object { $all.Add($_) }
         }
         catch {
-            $failures += "$(if ($srv) { $srv } else { 'local' }): $_"
+            $failures += "$(if ($srv) { $srv } else { 'local' }): $(Get-FailureReason $_)"
         }
     }
 
@@ -1368,7 +1380,7 @@ function Get-MessageTrackingRead {
             }
         }
         catch {
-            $failures += "${name}: $_"
+            $failures += "${name}: $(Get-FailureReason $_)"
         }
     }
 
@@ -1497,7 +1509,7 @@ function Get-TrackingEventsForPeriod {
             $counts += [PSCustomObject]@{ Server = $(if ($srv) { $srv } else { 'local' }); Events = $events.Count - $before }
         }
         catch {
-            $errors += "$(if ($srv) { $srv } else { 'local' }): $_"
+            $errors += "$(if ($srv) { $srv } else { 'local' }): $(Get-FailureReason $_)"
         }
     }
 
@@ -2220,7 +2232,7 @@ function Get-RecentErrorRead {
             }
             catch {
                 # The other event types of this server would fail the same way
-                $failures += "${name}: $_"
+                $failures += "${name}: $(Get-FailureReason $_)"
                 break
             }
         }
@@ -3235,7 +3247,7 @@ function Get-TransportReportData {
                     }
                 }
                 catch {
-                    & $fail "  ($srv ERROR: $_)"
+                    & $fail "  ($srv ERROR: $(Get-FailureReason $_))"
                 }
             }
             if ($dsnCount -eq 0) {
@@ -3348,7 +3360,7 @@ function Get-TransportReportData {
                 }
             }
             catch {
-                & $fail "  ERROR getting diagnostics ($srvName): $_"
+                & $fail "  ERROR getting diagnostics ($srvName): $(Get-FailureReason $_)"
             }
         }
 
@@ -3464,7 +3476,7 @@ function Get-DashboardData {
         $enabledSend = @($sendConn | Where-Object { $_.Enabled }).Count
         $sendInfo = @{ Total = $sendConn.Count; Enabled = $enabledSend; Disabled = $sendConn.Count - $enabledSend; Error = $null }
     }
-    catch { $sendInfo.Error = "$_" }
+    catch { $sendInfo.Error = Get-FailureReason $_ }
 
     try {
         # Receive connectors live in AD: without -Server the cmdlet returns them org-wide,
@@ -3476,7 +3488,7 @@ function Get-DashboardData {
         $enabledRcv = @($rcvConn | Where-Object { $_.Enabled }).Count
         $receiveInfo = @{ Total = $rcvConn.Count; Enabled = $enabledRcv; Disabled = $rcvConn.Count - $enabledRcv; Error = $null }
     }
-    catch { $receiveInfo.Error = "$_" }
+    catch { $receiveInfo.Error = Get-FailureReason $_ }
 
     return [PSCustomObject]@{
         Generated     = $generated

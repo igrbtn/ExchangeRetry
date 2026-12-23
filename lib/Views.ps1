@@ -123,9 +123,9 @@ function Merge-Problem {
     <#
     .SYNOPSIS
         Entries of the window with the problems: one per server and reason, with a line for
-        every table it was seen in.
+        every table it was seen in. A lost connection is one entry however it was noticed.
     .PARAMETER Problem
-        Server, Reason, Kind, Table, Part, Detail and At (Set-AppProblem).
+        Server, Reason, Kind, Table, Part, Detail, At and Lost (Set-AppProblem).
     #>
     [CmdletBinding()]
     param([array]$Problem = @())
@@ -133,7 +133,7 @@ function Merge-Problem {
     $entries = [ordered]@{}
     foreach ($p in $Problem) {
         if ($null -eq $p) { continue }
-        $key = "$($p.Server)|$("$($p.Reason)".TrimEnd('. '))".ToLowerInvariant()
+        $key = "$($p.Server)|$(if ($p.Lost) { 'lost' } else { "$($p.Reason)".TrimEnd('. ') })".ToLowerInvariant()
         if (-not $entries.Contains($key)) { $entries[$key] = [PSCustomObject]@{ Server = $p.Server; Reason = $p.Reason; Tables = [System.Collections.ArrayList]@() } }
         $what = switch ($p.Kind) { 'Failed' { 'not read' } 'Incomplete' { 'incomplete' } 'Limit' { 'limit reached' } default { 'warning' } }
         $line = "$($p.Table)$(if ($p.Part) { ", $($p.Part)" }): $what at $($p.At.ToString('HH:mm:ss'))$(if ($p.Detail) { ", $($p.Detail)" })"
