@@ -365,8 +365,8 @@ function Get-MessageActionView {
     if ($failed) { $parts += "$($failed.Count - $unknown) failed" }
     if ($unknown) { $parts += "$unknown unknown" }
     $counts = $parts -join ', '
-    # Only the queue can be told to try again now, not one message
-    $hint = if (@($skipped | Where-Object { $_.Status -eq 'Retry' })) { '. For messages in status Retry use Retry Queue' }
+    # Only the queue can be told to try again now; its waiting messages are mostly Ready, also when it is in Retry
+    $hint = if (@($skipped | Where-Object { $_.Status -in 'Ready', 'Retry' })) { '. To try now what waits in the queue use Retry Queue' }
     # Names before the reason: the end of the line may be cut
     if ($Noun -and $failed.Count -gt 0) { $counts += ", not done or unknown: $(@($failed | ForEach-Object { $_.Identity }) -join ', ')" }
     [PSCustomObject]@{

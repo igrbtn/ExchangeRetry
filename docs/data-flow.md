@@ -115,7 +115,8 @@ Retry Selected (`Invoke-MessageRetry`) reads the status of each message and send
 Resume-Message only for a suspended one: Exchange resumes no other. Any other message is
 left as it was and logged as `SKIPPED: not suspended (status <Status>)`. When the status
 cannot be read, or is PendingSuspend, Resume-Message is sent and logged as `SENT`, without
-a claim that it had an effect. A message in status Retry waits for its queue: Retry Queue.
+a claim that it had an effect. A message in status Ready (the usual one, also in a queue in
+status Retry) or Retry waits for its queue: Retry Queue.
 
 Queue actions (toolbar and queue context menu): Retry Queue, Suspend Queue,
 Resume Queue (`Invoke-QueueRetry` / `Invoke-QueueSuspend` / `Invoke-QueueResume`).

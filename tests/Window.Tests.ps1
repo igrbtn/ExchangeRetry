@@ -102,7 +102,7 @@ Describe 'Actions of the Queues tab' {
         & (& $script:Handler 'btnMsgRetry')
         $s = $script:Started[0]
         & $s.OnComplete @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true }, [PSCustomObject]@{ Identity = 'EX1\3\2'; Success = $false; Skipped = $true; Status = 'Ready'; Error = 'not suspended (status Ready), left as it was' }) $s.State
-        $script:Status | Should -Be 'RetryMessage: 1 resumed, 1 not suspended and left as they were'
+        $script:Status | Should -Be 'RetryMessage: 1 resumed, 1 not suspended and left as they were. To try now what waits in the queue use Retry Queue'
         $script:Log | Should -Be 'RetryMessage|EX1\3\1|OK', 'RetryMessage|EX1\3\2|SKIPPED: not suspended (status Ready), left as it was'
     }
 

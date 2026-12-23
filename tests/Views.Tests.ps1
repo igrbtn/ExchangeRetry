@@ -377,10 +377,11 @@ Describe 'Queue views' {
     }
 
     It 'Retry says what was resumed and what was left as it was: <Case>' -TestCases @(
-        @{ Case = 'nothing was suspended'; Ids = 'Retry', 'Ready'; Level = 'Warning'; Status = 'RetryMessage: 0 resumed, 2 not suspended and left as they were. For messages in status Retry use Retry Queue' }
+        @{ Case = 'nothing was suspended'; Ids = 'Retry', 'Ready'; Level = 'Warning'; Status = 'RetryMessage: 0 resumed, 2 not suspended and left as they were. To try now what waits in the queue use Retry Queue' }
+        @{ Case = 'a queue in Retry holds messages in status Ready'; Ids = 'Suspended', 'Ready'; Level = 'Warning'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were. To try now what waits in the queue use Retry Queue' }
         @{ Case = 'a part, none waits for a retry'; Ids = 'Suspended', 'Active'; Level = 'Warning'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were' }
         @{ Case = 'status not known'; Ids = 'Suspended', 'PendingSuspend'; Level = 'Warning'; Status = 'RetryMessage: 1 resumed, 1 sent to be resumed, not known whether suspended' }
-        @{ Case = 'and a failure'; Ids = 'Suspended', 'Retry', 'bad'; Level = 'Error'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were, 1 failed - gone. For messages in status Retry use Retry Queue' }
+        @{ Case = 'and a failure'; Ids = 'Suspended', 'Retry', 'bad'; Level = 'Error'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were, 1 failed - gone. To try now what waits in the queue use Retry Queue' }
     ) {
         $results = @(foreach ($s in $Ids) {
             [PSCustomObject]@{ Identity = $s; Status = $s; Success = $s -in 'Suspended', 'PendingSuspend'; Skipped = $s -in 'Retry', 'Ready', 'Active'; Unsure = $s -eq 'PendingSuspend'; Error = $(if ($s -eq 'bad') { 'gone' } else { 'why' }) }

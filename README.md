@@ -104,6 +104,7 @@ Get-ChildItem -Recurse -Filter *.ps1 | Unblock-File
 # or for a single session:
 powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.ps1
 ```
+By a right click, **Run with PowerShell**, Windows first asks whether to open a blocked file; it does not ask any more once the files are unblocked.
 
 ### GUI
 ```powershell
@@ -148,7 +149,7 @@ Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetr
 
 ### Retry of a message
 
-**Retry Selected** on messages resumes messages that were suspended. Exchange has no command that makes a single message try again: a message in status Retry waits for its queue, and **Retry Queue** makes the whole queue try now. So the outcome says how many messages were resumed and how many were not suspended and left as they were.
+**Retry Selected** on messages resumes messages that were suspended. Exchange has no command that makes a single message try again: a message in status Ready or Retry waits for its queue, and **Retry Queue** makes the whole queue try now. So the outcome says how many messages were resumed and how many were not suspended and left as they were.
 
 ### CLI
 ```powershell
