@@ -280,6 +280,8 @@ function Start-LogRead {
 
     $asked = @{ Type = $m.Type; Path = $path; Typed = $m.Path -cne $m.Filled; MaxFiles = $limit.Value; Filter = ''; Pattern = '' }
     Set-ShellStatus "$($m.Title): reading $path..."
+    # When this one cannot start, an earlier read of the mode still runs and its answer still comes
+    $was = $m.Busy
     try {
         $request = switch ($mode) {
             'Protocol'     { $asked.Filter = $m.Text; New-ProtocolLogRequest -LogPath $path -MaxFiles $limit.Value -Filter $m.Text -WithTable }
@@ -301,7 +303,11 @@ function Start-LogRead {
         }
         $m.Busy = $true
         Show-LogHead
-    } catch { Show-LogFailure -Mode $mode -Asked $asked -Reason "$_" }
+    } catch {
+        Show-LogFailure -Mode $mode -Asked $asked -Reason "$_"
+        $m.Busy = $was
+        Show-LogHead
+    }
 }
 
 function Set-LogResult {
@@ -489,6 +495,8 @@ function Update-LoggingState {
     param()
     # The connection decides the server, not the text in the server field (B6)
     if (-not $script:AppState.Connected) { Set-ShellStatus 'Protocol logging: connect to a server first'; return }
+    $busy = $script:App.Ui.Logs.LblLoggingBusy
+    $was = $busy.Visibility
     try {
         $null = Start-Request -Request (New-LoggingStatusRequest -Server $script:AppState.Server) -OnComplete {
             param($result)
@@ -501,8 +509,11 @@ function Update-LoggingState {
             param($err)
             Set-LoggingState -Reason "$err"
         }
-        $script:App.Ui.Logs.LblLoggingBusy.Visibility = 'Visible'
-    } catch { Set-LoggingState -Reason "$_" }
+        $busy.Visibility = 'Visible'
+    } catch {
+        Set-LoggingState -Reason "$_"
+        $busy.Visibility = $was
+    }
 }
 
 function Start-LoggingChange {
@@ -519,6 +530,8 @@ function Start-LoggingChange {
     $click = New-RequestStamp
     $what = "$Action $type logging"
     Show-LoggingAction -Text "${what}: reading the state of $($click.Server)..."
+    $busy = $script:App.Ui.Logs.LblLoggingBusy
+    $was = $busy.Visibility
     try {
         $request = New-LoggingStatusRequest -Server $click.Server -ForChange
         $null = Start-Request -Request $request -State @{ Click = $click; LogType = $type; Action = $Action; What = $what } -OnComplete {
@@ -541,8 +554,11 @@ function Start-LoggingChange {
         }
         # A plain check that still runs is older than this read
         $null = New-RequestStamp -Slot 'LoggingStatus'
-        $script:App.Ui.Logs.LblLoggingBusy.Visibility = 'Visible'
-    } catch { Stop-LoggingChange -What $what -Reason "$_" -Unread }
+        $busy.Visibility = 'Visible'
+    } catch {
+        Stop-LoggingChange -What $what -Reason "$_" -Unread
+        $busy.Visibility = $was
+    }
 }
 
 function Stop-LoggingChange {

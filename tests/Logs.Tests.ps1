@@ -355,6 +355,20 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
         }
 
+        It 'a read that cannot start leaves the mark of the one that still runs, whose rows still come' {
+            & $script:Load (& $script:NewFolder 'twice' @{ 'a.log' = & $script:Smtp 'A' 1 })
+            $script:StartFails = 'no runspace'
+            & $script:Load
+            & $script:HeadNow | Should -Match 'LOAD FAILED.*no runspace'
+            $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
+            & $script:Mode 1
+            $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
+            & $script:Mode 0
+            $script:StartFails = $null
+            $null = & $script:RunJob 'ProtocolLogs'
+            "$($script:Tab.GridProtocol.Items.Count) $($script:Tab.LblBusy.Visibility)" | Should -Be '1 Collapsed'
+        }
+
         It 'files that could not be read are named, before the reason' {
             $dir = & $script:NewFolder 'locked' ([ordered]@{ 'a.log' = & $script:Smtp 'A' 1; 'sub/b.log' = & $script:Smtp 'B' 2 })
             Mock Read-LogLines { throw 'in use' } -ParameterFilter { $Path -like '*b.log' }
@@ -916,6 +930,25 @@ Describe 'Handlers of the Logs tab' {
             @(& $script:LogOf | Where-Object { $_ -like '*|UNKNOWN*' }).Count | Should -Be $n
             $script:Tab.LblAction.Tag | Should -Be 'Error'
             $script:Tab.LblAction.Text | Should -Match 'organization\\Fax'
+        }
+
+        It '<Button>, when its read cannot start, leaves the mark of the one that still runs' -TestCases @(@{ Button = 'BtnCheckLogging' }, @{ Button = 'BtnEnableLogging' }) {
+            # The read of the Connect
+            $null = & $script:RunJob 'CheckLogging'
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Collapsed'
+            $script:StartFails = 'no runspace'
+            & $script:Click $Button
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Collapsed'
+            $script:StartFails = $null
+            & $script:Click 'BtnCheckLogging'
+            $script:StartFails = 'no runspace'
+            & $script:Click $Button
+            $script:Tab.LblLogging.Text | Should -Match 'LOGGING STATE UNAVAILABLE.*no runspace'
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Visible'
+            $script:StartFails = $null
+            $null = & $script:RunJob 'CheckLogging'
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Collapsed'
+            $script:Tab.LblLogging.Text | Should -Not -Match 'UNAVAILABLE'
         }
 
         It 'a job that cannot start is logged and said, and the buttons come back' {
