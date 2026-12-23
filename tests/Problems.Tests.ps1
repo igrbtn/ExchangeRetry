@@ -249,7 +249,10 @@ Describe 'Badge and window' {
         Set-ShellProblem -Tab 'Logs' -Table 'Matches' -State (& $script:State 'Limit' 'more rows')
         & $script:Badge | Should -Match '^Visible\|_Problems: 2\|'
         $script:Ui.Tabs.SelectedIndex = 1
-        & $script:Handlers['Tabs.SelectionChanged']
+        # A row picked in a table of the tab is no change of the tab
+        & $script:Handlers['Tabs.SelectionChanged'] $script:Ui.Tabs ([PSCustomObject]@{ OriginalSource = 'a table' })
+        & $script:Badge | Should -Match '^Visible\|_Problems: 2\|'
+        & $script:Handlers['Tabs.SelectionChanged'] $script:Ui.Tabs ([PSCustomObject]@{ OriginalSource = $script:Ui.Tabs })
         & $script:Badge | Should -Be 'Visible|_Problems: 1|1 problem on the Logs tab'
         Set-ShellProblem -Tab 'Logs' -Table 'Matches' -State $script:Good
         & $script:Badge | Should -Match '^Collapsed'

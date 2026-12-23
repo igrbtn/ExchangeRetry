@@ -142,7 +142,9 @@ function Set-ShellReadStatus {
     param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$Tab, [string]$Table)
     $of = @{ Tab = $Tab }
     if ($Table) { $of.Table = $Table }
-    Set-ShellStatus "$Text$(Format-ProblemCount -Count @(Get-AppProblem @of).Count)"
+    # The warnings about the list of servers came with the connection, not with this read
+    $found = @(Get-AppProblem @of | Where-Object { @($_.Tables) -notlike 'Exchange servers: *' })
+    Set-ShellStatus "$Text$(Format-ProblemCount -Count $found.Count)"
 }
 
 function Set-ShellProblem {
@@ -581,7 +583,8 @@ function Initialize-ShellHandlers {
     $ui.ChkAuto.Add_Checked({ Set-ShellAutoRefresh -Enabled $true })
     $ui.ChkAuto.Add_Unchecked({ Set-ShellAutoRefresh -Enabled $false })
     $ui.BtnProblems.Add_Click({ Show-ProblemsWindow })
-    $ui.Tabs.Add_SelectionChanged({ Show-ShellProblems })
+    # A row picked in a table comes here too
+    $ui.Tabs.Add_SelectionChanged({ param($s, $e) if (-not $e -or [object]::ReferenceEquals($e.OriginalSource, $s)) { Show-ShellProblems } })
     $ui.BtnJobsClear.Add_Click({
         $script:App.Ui.Shell.TxtJobs.Clear()
         Clear-CompletedJobs

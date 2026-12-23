@@ -174,6 +174,26 @@ Describe 'Handlers of the Dashboard tab' {
         & $script:Icons | Should -Be 'Alerts'
     }
 
+    It 'warnings about the list of servers are no problem of the refresh' {
+        & $script:Connect
+        Set-AppProblem -Tab 'Dashboard' -Table 'Exchange servers' -At (Get-Date) -Problem @(New-Problem -Kind Warning -Server 'EX3' -Text 'corrupted')
+        & $script:Reply1 (& $script:NewData)
+        "$($script:Ui.LblStatus.Text)|$(@(Get-AppProblem -Tab 'Dashboard').Count)" | Should -Be 'Dashboard updated at 10:20:30|1'
+        $data = & $script:NewData
+        $data.QueueIncomplete = 'EX3: silent'
+        & $script:Click 'BtnRefresh'
+        & $script:Reply1 $data
+        "$($script:Ui.LblStatus.Text)|$(@(Get-AppProblem -Tab 'Dashboard').Count)" | Should -Be 'Dashboard updated at 10:20:30, 1 problem|2'
+    }
+
+    It 'queues that came with a failed read raise no alert' {
+        $data = & $script:NewData
+        $data.QueueData[0].MessageCount = 100000
+        @(Get-DashboardAlert -Data $data).Message -join '|' | Should -Match '100000'
+        $data.QueueError = 'denied'
+        @(Get-DashboardAlert -Data $data).Message -join '|' | Should -Not -Match '100000'
+    }
+
     It 'an answer without data, one that cannot be shown and a job that cannot start are failures too' {
         & $script:Connect
         & $script:Reply1 $null

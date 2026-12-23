@@ -177,6 +177,12 @@ Describe 'Handlers of the Queues tab' {
             $script:Ui.LblStatus.Text | Should -Be 'Queues: 3 loaded, 2 problems'
             & $script:Reply1 'RecentErrors' (& $script:NewErrors -Errors @('EX2: denied'))
             $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, 1 problem'
+            & $script:Click 'BtnRefresh'
+            & $script:Reply1 'Queues' (& $script:NewQueues)
+            $script:Ui.LblStatus.Text | Should -Be 'Queues: 3 loaded'
+            & $script:Click 'BtnRefresh'
+            & $script:Refuse 'Queues' 'lost'
+            $script:Ui.LblStatus.Text | Should -Match '^Queues not read at .*, 1 problem$'
         }
 
         It '<Way> reads <Slots> again' -TestCases @(
