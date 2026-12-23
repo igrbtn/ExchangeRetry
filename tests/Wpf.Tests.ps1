@@ -647,6 +647,7 @@ Describe 'Size and position' {
         [System.IO.File]::WriteAllText((Join-Path $script:AppDataPath 'settings.json'), $text)
         $s = Get-AppSettings
         "$($s.LastServer) $($s.LastScope) $($s.RecentServers -join ',') $($s.RefreshIntervalSec) $($s.WpfQueues.QueuesShare)" | Should -Be 'ex1.x.test EX2 ex1.x.test,ex2.x.test 45 0.6'
+        @($s.Keys | Where-Object { $_ -in 'WindowWidth', 'WindowHeight', 'SplitterPositions' }) | Should -BeNullOrEmpty
         & $script:Size (& $script:Place $s.WpfWindow) | Should -Be '1400x800 min 1280x720 max False at 30,40'
     }
 

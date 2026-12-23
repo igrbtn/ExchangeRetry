@@ -197,7 +197,7 @@ By Connector still counts events (EventCount) next to UniqueMessages.
 User input:
   MessageId / Sender / Recipient / Subject
   EventId filter / Date range
-  (End follows the clock until the user picks a value: Resolve-TrackingEnd)
+  (End follows the clock until the user picks a value: Read-TrackingPeriod)
         |
         v
 Get-MessageTrackingLog

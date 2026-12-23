@@ -380,7 +380,7 @@ Describe 'B6: protocol logging toggle' {
     }
 }
 
-Describe 'B7, B8, B11, B12' {
+Describe 'B7, B8, B11' {
     It 'B7: hop delays over a minute are High' {
         Get-HopDelayLevel '00:05:00' | Should -Be 'High'
         Get-HopDelayLevel '1.00:00:00' | Should -Be 'High'
@@ -402,14 +402,5 @@ Describe 'B7, B8, B11, B12' {
         $t = (Get-DashboardData -Server 'EX01').Text
         $t | Should -Match 'Send Connectors: 1\r?\n\s+Enabled  : 1\r?\n\s+Disabled : 0'
         $t | Should -Match 'Receive Connectors: 1\r?\n\s+Enabled  : 1\r?\n\s+Disabled : 0'
-    }
-
-    It 'B12: the filter looks at values, not at property names' {
-        $rows = @([PSCustomObject]@{ Identity = 'EX01\1'; Status = 'Retry' }, [PSCustomObject]@{ Identity = 'EX01\2'; Status = 'Ready' })
-        @(Select-RowByText -Data $rows -Text 'status').Count | Should -Be 0
-        @(Select-RowByText -Data $rows -Text 'retry').Count | Should -Be 1
-        @(Select-RowByText -Data $rows -Text '01\').Count | Should -Be 2
-        @(Select-RowByText -Data $rows -Text '').Count | Should -Be 2
-        @(Select-RowByText -Data @() -Text 'x').Count | Should -Be 0
     }
 }

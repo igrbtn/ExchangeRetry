@@ -851,24 +851,6 @@ function Get-ExchangeQueues {
     return $read.Queues
 }
 
-function Select-RowByText {
-    <#
-    .SYNOPSIS
-        Rows with the text in any value (not in a property name, B12),
-        case-insensitive and literal. Empty text keeps every row.
-    #>
-    [CmdletBinding()]
-    param([array]$Data = @(), [string]$Text)
-
-    foreach ($row in $Data) {
-        if ($null -eq $row) { continue }
-        if (-not $Text) { $row; continue }
-        foreach ($prop in $row.PSObject.Properties) {
-            if ("$($prop.Value)".IndexOf($Text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $row; break }
-        }
-    }
-}
-
 function Get-QueueMessages {
     [CmdletBinding()]
     param(
@@ -1372,23 +1354,6 @@ function Get-TrackingEventsForPeriod {
     }
 }
 
-function Resolve-TrackingEnd {
-    <#
-    .SYNOPSIS
-        End of a tracking search: the value the user picked, or now when the user
-        did not touch the End field (it would otherwise stay at the time the form
-        was opened and hide all newer mail).
-    #>
-    [CmdletBinding()]
-    param(
-        [datetime]$End,
-        [bool]$UserSet,
-        [datetime]$Now = (Get-Date)
-    )
-
-    if ($UserSet) { $End } else { $Now }
-}
-
 function Format-TrackingTime {
     # As the Start and End fields of the window show it, in every culture
     param([Parameter(Mandatory)][datetime]$Time)
@@ -1445,10 +1410,7 @@ function Get-TrackingEndView {
         run up to now or up to a fixed time the user picked.
     #>
     [CmdletBinding()]
-    param(
-        [bool]$UserSet,
-        [datetime]$End
-    )
+    param([bool]$UserSet)
 
     if ($UserSet) {
         [PSCustomObject]@{ Fixed = $true; Text = 'End is fixed' }

@@ -71,16 +71,6 @@ Describe 'Log files that cannot be read' {
         $rows.Count | Should -Be 1
         "$e" | Should -Match 'Cannot read .*bad\.LOG'
     }
-
-    It 'the counter and the text' {
-        $v = Get-LogReadView -Count 7
-        $v.Short, $v.Text, $v.Level | Should -Be @('7 entries', '', '')
-        $files = 1..7 | ForEach-Object { [PSCustomObject]@{ File = "$_.LOG"; Reason = "r$_" } }
-        $v = Get-LogReadView -Count 7 -Shown 0 -Unread $files
-        $v.Short | Should -Be '0 / 7 entries, INCOMPLETE'
-        $v.Text | Should -Be 'INCOMPLETE, 7 log file(s) not read: 1.LOG, 2.LOG, 3.LOG, 4.LOG, 5.LOG and 2 more. First reason: r1'
-        $v.Level | Should -Be 'Error'
-    }
 }
 
 Describe 'Get-ReadFailureView' {

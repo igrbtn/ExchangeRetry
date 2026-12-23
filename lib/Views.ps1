@@ -700,31 +700,6 @@ function Get-CrossTraceView {
 
 # --- Transport logs ----------------------------------------------------------
 
-function Get-LogReadView {
-    <#
-    .SYNOPSIS
-        Counter of a log read (Short), and Text when files are missing from it.
-    .PARAMETER Unread
-        Files that could not be read: File, Reason.
-    .PARAMETER Shown
-        Rows left by a filter, when the tab has one.
-    #>
-    [CmdletBinding()]
-    param([int]$Count, [int]$Shown = -1, [array]$Unread = @())
-
-    $short = if ($Shown -ge 0) { "$Shown / $Count entries" } else { "$Count entries" }
-    $files = @($Unread | Where-Object { $_ })
-    if ($files.Count -eq 0) { return [PSCustomObject]@{ Short = $short; Text = ''; Level = '' } }
-
-    $names = @($files | Select-Object -First 5 | ForEach-Object { $_.File }) -join ', '
-    if ($files.Count -gt 5) { $names += " and $($files.Count - 5) more" }
-    [PSCustomObject]@{
-        Short = "$short, INCOMPLETE"
-        Text  = "INCOMPLETE, $($files.Count) log file(s) not read: $names. First reason: $($files[0].Reason)"
-        Level = 'Error'
-    }
-}
-
 function ConvertTo-LogPathTable {
     <#
     .SYNOPSIS

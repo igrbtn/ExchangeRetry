@@ -16,9 +16,7 @@ function Get-DefaultSettings {
     @{
         LastServer         = ''
         LastScope           = 'All'
-        WindowWidth         = 1200
-        WindowHeight        = 800
-        # Of the WPF window, WPF units. Left and Top stay empty until it was closed once
+        # Size and place of the window, WPF units. Left and Top stay empty until it was closed once
         WpfWindow           = @{
             Left      = $null
             Top       = $null
@@ -26,16 +24,12 @@ function Get-DefaultSettings {
             Height    = 1000
             Maximized = $false
         }
-        # Queues tab of the WPF window: part of the queues in the height of the queues and
+        # Queues tab: part of the queues in the height of the queues and
         # messages, height of the errors against both, whether the errors are open
         WpfQueues           = @{
             QueuesShare = 0.5
             ErrorsRatio = 0.5
             ErrorsShown = $true
-        }
-        SplitterPositions   = @{
-            Main   = 300
-            Detail = 400
         }
         RefreshIntervalSec  = 30
         AlertThresholds     = @{

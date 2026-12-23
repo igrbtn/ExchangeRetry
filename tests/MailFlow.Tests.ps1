@@ -292,19 +292,6 @@ Describe 'Queue actions (N2)' {
     }
 }
 
-Describe 'Message Tracking end time (N1)' {
-
-    It 'uses now when the user did not pick an End' {
-        $now = Get-Date '2026-12-21 10:30'
-        Resolve-TrackingEnd -End (Get-Date '2026-12-21 09:19') -UserSet $false -Now $now | Should -Be $now
-    }
-
-    It 'keeps the End the user picked' {
-        $picked = Get-Date '2026-12-21 09:19'
-        Resolve-TrackingEnd -End $picked -UserSet $true -Now (Get-Date '2026-12-21 10:30') | Should -Be $picked
-    }
-}
-
 Describe 'Operator log entries carry the values from -State (N3)' {
     BeforeAll {
         . (Join-Path $script:RepoRoot 'lib/AsyncRunner.ps1')
