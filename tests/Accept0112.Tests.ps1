@@ -155,3 +155,55 @@ Describe 'N6: the protocol of a hop' {
         [regex]::Matches(($out -replace '\r?\n'), '\(Microsoft SMTP Server\)').Count | Should -Be 2
     }
 }
+
+Describe 'N4: logs of a server that does not answer' {
+    BeforeAll {
+        $script:NetError = { param([int]$Code) New-Object System.IO.IOException "Windows says $Code", ([int](0x80070000L + $Code - 0x100000000L)) }
+        $script:Share = '\\EX2\C$\Logs\SmtpReceive'
+        $script:Readers = @(
+            { Parse-SmtpProtocolLog -LogPath $script:Share }
+            { Search-TransportLogs -LogPath $script:Share -Pattern 'x' }
+            { Parse-ConnectivityLog -LogPath $script:Share }
+        )
+    }
+
+    It 'Windows error <Code>: no connection, in every reader' -TestCases @(51, 53, 59, 64, 121, 1203, 1222, 1225, 1231, 1232, 1236 | ForEach-Object { @{ Code = $_ } }) {
+        $script:Code = $Code
+        Mock Get-PathAttribute { throw (& $script:NetError $script:Code) }
+        Mock Test-Path { $false }
+        foreach ($r in $script:Readers) { $r | Should -Throw "*: no connection to the server EX2: Windows says $Code" }
+        # Asked once: each question to a silent server takes its time
+        Should -Invoke Test-Path -Times 0 -Exactly
+    }
+
+    It '<What>: the server answers, the path is not there' -TestCases @(
+        @{ What = 'no such folder'; Thrown = { New-Object System.IO.DirectoryNotFoundException 'gone' } }
+        @{ What = 'no such file'; Thrown = { New-Object System.IO.FileNotFoundException 'gone' } }
+        @{ What = 'no such share'; Thrown = { & $script:NetError 67 } }
+        @{ What = 'a path with a wildcard'; Thrown = { New-Object System.ArgumentException 'illegal' } }
+    ) {
+        $script:Thrown = $Thrown
+        Mock Get-PathAttribute { throw (& $script:Thrown) }
+        Mock Test-Path { $false }
+        foreach ($r in $script:Readers) { $r | Should -Throw "*: Log path not found: $script:Share" }
+    }
+
+    It 'a path of this computer is not asked twice' {
+        Mock Get-PathAttribute { throw 'not for this one' }
+        foreach ($path in (Join-Path $TestDrive 'nowhere'), '\\?\C:\nowhere') { { Assert-LogPath -LogPath $path } | Should -Throw 'Log path not found:*' }
+        { Assert-LogPath -LogPath $TestDrive } | Should -Not -Throw
+        Should -Invoke Get-PathAttribute -Times 0 -Exactly
+    }
+
+    It 'the problem names the server of the share, not the connected one' {
+        Reset-AppState; Set-AppConnected -Server 'EX1' -TransportServers 'EX1', 'EX2'
+        $state = Get-ReadFailureView -Label 'NOT READ' -Reason 'Failed to parse SMTP protocol logs: no connection to the server EX2: Windows says 53' -Server (Get-LogServer -Path $script:Share)
+        Set-AppProblem -Tab 'Logs' -Table 'Protocol log' -Problem $state.Problems
+        @(Get-AppProblem -Tab 'Logs' | ForEach-Object { "$($_.Server)|$($_.Reason)" }) | Should -Be @('EX2|no connection to the server EX2: Windows says 53')
+    }
+
+    It 'really: a server that does not exist' -Skip:(-not ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows)) {
+        { Search-TransportLogs -LogPath '\\no-such-server-t53\logs' -Pattern 'x' } | Should -Throw '*: no connection to the server no-such-server-t53: *'
+        { Search-TransportLogs -LogPath "\\localhost\$($TestDrive.ToString() -replace ':', '$')\nowhere" -Pattern 'x' } | Should -Throw '*Log path not found: *'
+    }
+}

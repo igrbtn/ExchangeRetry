@@ -2605,6 +2605,35 @@ function Add-LogReadInfo {
     }
 }
 
+function Get-PathAttribute {
+    # Unlike Test-Path, which says no to every failure, this one throws the reason
+    param([Parameter(Mandatory)][string]$Path)
+    [System.IO.File]::GetAttributes($Path)
+}
+
+function Assert-LogPath {
+    <#
+    .SYNOPSIS
+        Throws when there is nothing to read at the path. A share is asked first: a server
+        that does not answer is another reason than a folder that is not there.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$LogPath)
+
+    if ($LogPath -match '^[\\/]{2}(?![?.][\\/])([^\\/]+)') {
+        $server = $Matches[1]
+        try { $null = Get-PathAttribute -Path $LogPath }
+        catch {
+            $why = $_.Exception.GetBaseException()
+            # Windows errors: no such computer, network name gone, timeout, no network, refused, unreachable, aborted
+            if ($why -is [System.IO.IOException] -and ($why.HResult -band 0xFFFF) -in 51, 53, 59, 64, 121, 1203, 1222, 1225, 1231, 1232, 1236) {
+                throw "no connection to the server ${server}: $($why.Message)"
+            }
+        }
+    }
+    if (-not (Test-Path $LogPath)) { throw "Log path not found: $LogPath" }
+}
+
 function Assert-LogFileRead {
     # An empty table must not stand for logs nobody could open
     param([array]$Files, [System.Collections.ArrayList]$Unread)
@@ -2714,9 +2743,7 @@ function Parse-SmtpProtocolLog {
     )
 
     try {
-        if (-not (Test-Path $LogPath)) {
-            throw "Log path not found: $LogPath"
-        }
+        Assert-LogPath -LogPath $LogPath
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
@@ -2785,9 +2812,7 @@ function Search-TransportLogs {
     )
 
     try {
-        if (-not (Test-Path $LogPath)) {
-            throw "Log path not found: $LogPath"
-        }
+        Assert-LogPath -LogPath $LogPath
 
         # Pattern is treated as regex; fall back to literal match if it does not compile.
         # Compiled + case-insensitive: interpreting -match per line is far slower on big logs
@@ -2881,9 +2906,7 @@ function Parse-ConnectivityLog {
     )
 
     try {
-        if (-not (Test-Path $LogPath)) {
-            throw "Log path not found: $LogPath"
-        }
+        Assert-LogPath -LogPath $LogPath
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
