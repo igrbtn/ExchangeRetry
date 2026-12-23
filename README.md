@@ -110,6 +110,7 @@ Both are in `%APPDATA%\ExchangeRetry`, for each Windows user separately:
 - A single message in Retry cannot be sent again by itself, Exchange has no such command. **Retry Queue** makes the whole queue try now.
 - A CSV export keeps the texts as they are in the mail, also a subject that begins with `=`. Excel may take it for a formula: open exports of foreign mail with care.
 - The window does not run on Server Core. Use the command line there.
+- Known in 0.11.1: in the **Summary** report, "Top 20 Senders" and "By Server" count tracking events, not messages, and some events stand under the wrong server. The statistics tables and the Dashboard are right.
 
 ## More
 
@@ -117,4 +118,4 @@ Both are in `%APPDATA%\ExchangeRetry`, for each Windows user separately:
 - [docs/architecture.md](docs/architecture.md) and [docs/data-flow.md](docs/data-flow.md) - how it is built
 - [CHANGELOG.md](CHANGELOG.md) - all versions
 
-Tests need Pester 5: `Invoke-Pester -Path ./tests/`
+Tests need Pester 5: `Invoke-Pester -Path ./tests/`. On Windows one of them overwrites `%APPDATA%\ExchangeRetry\settings.json` of the current user: do not run them where the program is in use, or keep a copy of the file.

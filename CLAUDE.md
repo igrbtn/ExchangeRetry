@@ -84,3 +84,4 @@ Invoke-Pester -Path ./tests/
 
 ## Versioning
 - Текущая версия: 0.11.1
+- История версий - `CHANGELOG.md`. README короткий и на двух языках (`README.md`, `README.ru.md`): правки вносить в оба, подробности поведения - в `docs/guide.md`. Строка `**x.y.z**` в README проверяется тестом

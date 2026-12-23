@@ -110,6 +110,7 @@ Get-ChildItem -Recurse -Filter *.ps1 | Unblock-File
 - Отправить заново одно письмо в состоянии Retry нельзя, такой команды в Exchange нет. **Retry Queue** запускает новую попытку для всей очереди.
 - В выгрузку CSV тексты попадают как в письме, в том числе тема, начинающаяся с `=`. Excel может принять её за формулу, поэтому выгрузки с чужой почтой открывайте осторожно.
 - На Server Core окно не запускается, там используйте командную строку.
+- Известно в 0.11.1: в отчёте **Summary** разделы "Top 20 Senders" и "By Server" считают события трекинга, а не письма, и часть событий стоит не под тем сервером. Таблицы статистики и Dashboard верны.
 
 ## Подробнее
 
@@ -117,4 +118,4 @@ Get-ChildItem -Recurse -Filter *.ps1 | Unblock-File
 - [docs/architecture.md](docs/architecture.md) и [docs/data-flow.md](docs/data-flow.md) - устройство
 - [CHANGELOG.md](CHANGELOG.md) - все версии
 
-Для тестов нужен Pester 5: `Invoke-Pester -Path ./tests/`
+Для тестов нужен Pester 5: `Invoke-Pester -Path ./tests/`. В Windows один из них перезаписывает `%APPDATA%\ExchangeRetry\settings.json` текущего пользователя: не запускайте их там, где работаете с программой, или сохраните копию файла.
