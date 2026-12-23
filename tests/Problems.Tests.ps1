@@ -46,6 +46,7 @@ Describe 'Servers in the text of a failure' {
         @{ Text = 'ERROR: no answer'; Want = '=no answer' }
         @{ Text = "two`r`n  lines"; Want = '=two lines' }
         @{ Text = 'Failed to get queues: nobody knows'; Want = '=Failed to get queues: nobody knows' }
+        @{ Text = 'Failed to get transport rules: no connection to the server: gone'; Want = '=no connection to the server: gone' }
         @{ Text = 'EX1: silent; all but the connected server (the server list was not read: denied)'; Want = 'EX1=silent', 'All but the connected server=the server list was not read: denied' }
         @{ Text = 'internal (system DNS): timeout; external (8.8.8.8): refused'; Want = 'internal (system DNS)=timeout', 'external (8.8.8.8)=refused' }
     ) {
@@ -73,6 +74,12 @@ Describe 'The store' {
             'EX1|access denied|Messages: not read at 10:20:30'
         )
         & $script:Said 'Logs' | Should -BeNullOrEmpty
+    }
+
+    It 'a lost connection is one entry for all tables of the tab' {
+        Set-AppProblem -Tab 'T' -Table 'Transport rules' -At $script:At -Problem @(New-Problem -Kind Failed -Text 'Failed to get transport rules: no connection to the server: gone')
+        Set-AppProblem -Tab 'T' -Table 'Certificates' -At $script:At -Problem @(New-Problem -Kind Failed -Text 'Failed to get Exchange certificates: no connection to the server: gone')
+        & $script:Said 'T' | Should -Be 'EX1|no connection to the server: gone|Transport rules: not read at 10:20:30 + Certificates: not read at 10:20:30'
     }
 
     It 'the same reason of two servers is two entries; the same told twice is one line' {

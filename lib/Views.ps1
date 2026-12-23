@@ -108,7 +108,8 @@ function Split-ServerReason {
     $lead = '^(?:(?:Failed to get queues|Failed to get recent errors|Message tracking query failed): )?'
     if ($t -match "$lead(?=$one|$scope)") { $t = $t -replace $lead }
     elseif ($t -match "^ERROR getting diagnostics \((?<name>$any)\): (?<why>.+)$") { return [PSCustomObject]@{ Server = $Matches.name; Reason = $Matches.why } }
-    else { return [PSCustomObject]@{ Server = ''; Reason = $t } }
+    # A lost connection is one reason, whatever was being read: the table is named beside it
+    else { return [PSCustomObject]@{ Server = ''; Reason = $t -replace '^Failed to [^:]+: (?=no connection to the server)' } }
 
     # Only where another name follows: a reason may have a semicolon of its own
     foreach ($part in [regex]::Split($t, "; (?=(?:$any)(?: ERROR)?: |$scope)", 'IgnoreCase')) {
