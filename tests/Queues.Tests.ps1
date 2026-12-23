@@ -634,6 +634,18 @@ Describe 'Handlers of the Queues tab' {
             Invoke-ShellTab -Action Save -Argument $settings
             "$($settings.WpfQueues.QueuesShare) $($settings.WpfQueues.ErrorsRatio) $($settings.WpfQueues.ErrorsShown)" | Should -Be '0.3 0.5 False'
         }
+
+        It 'the panels stay a pixel below the page of <Page>, and scroll only when three rows do not fit' -TestCases @(@{ Page = 570.4; Want = 569 }, @{ Page = 900; Want = 899 }, @{ Page = 400; Want = 410 }) {
+            $keep = $script:App.Ui.Queues, $script:App.Queues
+            try {
+                $row = { [PSCustomObject]@{ MinHeight = 0; ActualHeight = 40 } }
+                $script:App.Ui.Queues = [PSCustomObject]@{ Page = [PSCustomObject]@{ ActualHeight = $Page }; Panels = [PSCustomObject]@{ Height = 0 }
+                    HeadQueues = & $row; HeadMessages = & $row; HeadErrors = & $row; RowQueues = & $row; RowMessages = & $row; RowErrors = & $row }
+                $script:App.Queues = @{ Placed = $true; ErrorsShown = $false }
+                Set-QueuesHeight
+                $script:App.Ui.Queues.Panels.Height | Should -Be $Want
+            } finally { $script:App.Ui.Queues, $script:App.Queues = $keep }
+        }
     }
 }
 

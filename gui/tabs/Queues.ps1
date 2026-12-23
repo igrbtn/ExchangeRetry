@@ -445,7 +445,8 @@ function Set-QueuesHeight {
     $ui.RowMessages.MinHeight = $ui.HeadMessages.ActualHeight + $table
     $ui.RowErrors.MinHeight = $ui.HeadErrors.ActualHeight + $(if ($q.ErrorsShown) { $table } else { 2 })
     $need = $ui.RowQueues.MinHeight + $ui.RowMessages.MinHeight + $ui.RowErrors.MinHeight + 16
-    $ui.Panels.Height = [math]::Max([math]::Floor($ui.Page.ActualHeight), $need)
+    # One less than the page: at 125% the height is rounded up to a whole pixel, and the page showed a dead scroll bar
+    $ui.Panels.Height = [math]::Max([math]::Floor($ui.Page.ActualHeight) - 1, $need)
 }
 
 function Show-QueuesRows {
