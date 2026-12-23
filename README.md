@@ -144,6 +144,17 @@ The script takes no parameters. Anything written after its name is ignored, and 
 
 A new version copied over the folder of an old one does not remove files that are gone. Delete the files named under **0.9.1** in [Version](#version): the old window still opens with the new `lib`, but its actions on messages stop without a word. Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`.
 
+### Problems
+
+What a tab could not read is not written over its tables. **Problems: N** in red, beside **Jobs** in the status line, says how many problems the open tab has; without a problem it is not there. A click, or Alt+P, opens the list:
+
+- One entry per server and reason, with the tables it concerns and the time of the last try. The same reason in three tables is one entry.
+- A reached limit of rows, a part that was not read, and a warning of Exchange about a damaged server object are entries too.
+- **Copy all** puts the list on the clipboard. While it is open the auto-refresh goes on, and the list follows it.
+- An entry goes away when the same table is read well, and with Disconnect or another connection. DNS and Header Analyzer need no connection: their entries stay with their result.
+
+A table that was not read at all says so in its own area, `Not read at 10:15:02, see Problems`, so it does not look like a table without rows. The Dashboard keeps its texts on the page and counts its problems as well. Answers to what you typed stay beside the field: an invalid regex, a wrong time, a DNS name that does not exist. The outcome of an action, the questions, the operator log, the reports and the job console are as before.
+
 ### A server that goes silent
 
 When the connection to the server is lost without an answer (a dropped VPN, a server without power), the window stays usable. A read that runs then ends after 20 to 65 seconds, a Dashboard refresh after up to about two minutes, and the tab gives the reason Windows reports. Until the first of them has ended the mark is still green, because nobody knows yet.
@@ -266,6 +277,7 @@ ExchangeRetry/
 |   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
 |   +-- Dialogs.ps1             # Message boxes, file dialogs, export
 |   +-- Tables.ps1              # Filling a table: selection, sorting and scrolling stay
+|   +-- Problems.ps1            # Window with the problems of a tab
 |   +-- ResultWindow.ps1        # Windows of Message Path and Cross-Server Trace
 |   +-- tabs/*.ps1              # A file per tab: its handlers, its requests, drawing
 |   +-- xaml/MainWindow.xaml    # Layout of the window
@@ -295,6 +307,7 @@ ExchangeRetry/
 |   +-- DataTable.Tests.ps1     # Table building: same result as the 0.7.9 function
 |   +-- Views.Tests.ps1         # Texts, rows and levels of lib/Views.ps1
 |   +-- AsyncRunner.Tests.ps1   # Job runner without a window, order of events
+|   +-- Problems.Tests.ps1      # Problems of a tab: reported, merged, shown, cleared
 |   +-- SourceFailure.Tests.ps1 # A source that failed is named: log files, servers, alerts
 |   +-- Requests.Tests.ps1      # Every request against the real function signatures
 |   +-- AppState.Tests.ps1      # Connect, Disconnect, failure; late answers are dropped
@@ -335,6 +348,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.10.0** - Problems of a tab in one window (T-51). The red lines over the tables are gone, the rows have their space; **Problems: N** beside Jobs opens a list grouped by server and reason (see [Problems](#problems)). A table that was not read says so in its own area. Started inside the Exchange Management Shell, the window no longer fills the console with the warnings about a damaged server object: they are one entry per object on the Dashboard tab. Copied reports, exports, the operator log and the command line are unchanged.
 
 **0.9.3** - Log types of their own for the Front End Transport service on the Logs tab (T-48): **Frontend Receive Protocol**, **Frontend Send Protocol** and **Frontend Connectivity**, also in the text search. Their folders come from `Get-FrontendTransportService`; until now they had to be typed. When that service cannot be read, the reason stands beside these types and the other paths work as before. With Frontend Receive Protocol the logging panel shows, and Enable and Disable change, only the receive connectors of the Front End service. The send log of that service is not set by a connector: its level is shown, Enable and Disable are off. **Changed behaviour:** with Receive Protocol the panel shows, and Enable and Disable change, only the receive connectors of the Transport service. Up to 0.9.2 they changed the Frontend connectors too, although these write into another folder; use Frontend Receive Protocol for them, or both types one after the other for all receive connectors of a server. When the role of a receive connector cannot be read, both receive types say NOT READ and name it, and Enable and Disable change nothing. The state line counts the two services separately (`Recv`, `Frontend recv`). Everything else, Send Protocol and the command line included, works as before.
 
