@@ -51,7 +51,13 @@ function Start-Request {
         if ($reason) { throw "$($Request.Name) not done: $reason" }
     }
     $job['State'] = $State + @{ Stamp = $Stamp }
-    try { Start-AsyncJob @job }
+    try {
+        # Each of them holds memory until the silent server is given up. A Connect must stay possible
+        if (-not $Request.AnyConnection -and (Get-AsyncCleanupCount) -ge $script:AsyncCleanupLimit) {
+            throw "$script:AsyncCleanupLimit finished jobs still close their connection to a server that does not answer; try again in a minute"
+        }
+        Start-AsyncJob @job
+    }
     catch {
         # No job, no answer: the earlier request of the slot is still the current one
         if ($Request.Slot) { Undo-RequestStamp -Stamp $Stamp }

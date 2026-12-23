@@ -110,7 +110,21 @@ function Get-DashboardView {
 
     if (-not $Data) { throw 'the refresh returned no data' }
 
+    # What was not read, with the first reason: 'refreshed' would hide it
+    $parts = @(
+        @{ Name = 'queues'; None = $Data.QueueError; Some = $Data.QueueIncomplete }
+        @{ Name = 'last 1 hour'; None = $Data.DeliveryStats1h.Error; Some = $Data.DeliveryStats1h.Incomplete }
+        @{ Name = 'last 24 hours'; None = $Data.DeliveryStats.Error; Some = $Data.DeliveryStats.Incomplete }
+        @{ Name = 'send connectors'; None = $Data.SendConnectors.Error }
+        @{ Name = 'receive connectors'; None = $Data.ReceiveConnectors.Error }
+    )
+    $bad = @($parts | Where-Object { $_.None -or $_.Some })
     $status = 'Dashboard refreshed'
+    if ($bad) {
+        $why = @($bad | ForEach-Object { if ($_.None) { $_.None } else { $_.Some } })[0]
+        $status = if (@($bad | Where-Object { $_.None }).Count -eq $parts.Count) { "Dashboard not read: $why" }
+            else { "Dashboard INCOMPLETE, not read: $(@($bad | ForEach-Object { $_.Name }) -join ', '): $why" }
+    }
     $minRate = $null
     try {
         $limit = [double](Get-AlertThreshold).MinDeliveryRate
@@ -121,7 +135,7 @@ function Get-DashboardView {
     } catch {
         # The figures were read all the same
         $alerts = Get-DashboardAlertPanel -Reason "$_"
-        $status = "Dashboard refreshed, $_"
+        $status += ", $_"
     }
 
     [PSCustomObject]@{
@@ -310,7 +324,7 @@ function Get-QueueActionView {
     <#
     .SYNOPSIS
         Outcome of Retry / Suspend / Resume Queue: Done, Skipped (nothing was
-        changed on the server, N2) or Failed, with the operator log details and
+        changed on the server, N2), Unknown or Failed, with the operator log details and
         the status text. Label is set only for a skipped action.
     #>
     [CmdletBinding()]
@@ -328,6 +342,9 @@ function Get-QueueActionView {
             Status     = "$Action '$Identity' not done: $($res.Error)"
             Level      = 'Warning'
         }
+    } elseif ($res.Unknown) {
+        # The connection broke after the command was sent: the server may have done it
+        [PSCustomObject]@{ Outcome = 'Unknown'; LogDetails = "UNKNOWN: $($res.Error)"; Label = ''; Status = "$Action '$Identity': outcome unknown, refresh the queues - $($res.Error)"; Level = 'Error' }
     } else {
         [PSCustomObject]@{ Outcome = 'Failed'; LogDetails = "FAILED: $($res.Error)"; Label = ''; Status = "$Action '$Identity' failed: $($res.Error)"; Level = 'Error' }
     }

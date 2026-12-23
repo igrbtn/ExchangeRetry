@@ -25,6 +25,12 @@ function Reset-AppState {
         TransportServers      = @()
         # Why TransportServers is empty (S4)
         TransportServersError = 'not connected yet'
+        # When a job found that there is no connection, or nothing; and the start of the
+        # newest job that got an answer (Set-AppLink)
+        LostSince             = $null
+        AnsweredSince         = $null
+        # What the window could not finish after the Connect
+        SetupError            = ''
         # Number of the last request by slot
         Requests              = @{}
     }
@@ -42,6 +48,41 @@ function Set-AppConnected {
     $s.Generation++
     $s.TransportServers = @($TransportServers | Where-Object { $_ } | ForEach-Object { "$_" })
     $s.TransportServersError = $TransportServersError
+    $s.LostSince = $s.AnsweredSince = $null
+    $s.SetupError = ''
+}
+
+function Set-AppLink {
+    <#
+    .SYNOPSIS
+        A job has ended: note whether there still is a connection to the server. Returns Lost or
+        Back when that has changed.
+    .DESCRIPTION
+        Back needs an answer to a job that was started after the loss was found: an
+        earlier one may have had its answer before. A command that was sent before the
+        newest answered job began says nothing any more, however late it fails: after a
+        short cut it times out when others have long been answered.
+    .PARAMETER Link
+        Result of Get-ServerLink.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Job, $Link)
+
+    $s = $script:AppState
+    $stamp = $Job.State.Stamp
+    if (-not $Link -or -not $s.Connected -or -not $stamp -or $stamp.AnyConnection -or $stamp.Generation -ne $s.Generation) { return }
+    if ($Link.Answered) {
+        if (-not $s.AnsweredSince -or $Job.StartTime -gt $s.AnsweredSince) { $s.AnsweredSince = $Job.StartTime }
+        if ($s.LostSince -and $Job.StartTime -gt $s.LostSince) {
+            $s.LostSince = $null
+            'Back'
+        }
+    } elseif (-not $s.LostSince) {
+        $asked = if ($Link.Asked) { $Link.Asked } else { $Job.StartTime }
+        if ($s.AnsweredSince -and $asked -lt $s.AnsweredSince) { return }
+        $s.LostSince = Get-Date
+        'Lost'
+    }
 }
 
 function Set-AppDisconnected {
@@ -56,6 +97,8 @@ function Set-AppDisconnected {
     $s.Generation++
     $s.TransportServers = @()
     $s.TransportServersError = 'not connected'
+    $s.LostSince = $s.AnsweredSince = $null
+    $s.SetupError = ''
     $null = New-RequestStamp -Slot 'Connect' -AnyConnection
 }
 

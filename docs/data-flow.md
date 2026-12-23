@@ -55,6 +55,18 @@ Details that matter:
   is registered, else the remoting module. The module is imported by its .psd1/.psm1
   file path, so a TEMP path with `[ ]` works. A failed load is written to the job
   console, never swallowed.
+- **End of a job.** `Update-AsyncJobs` (UI thread): log line, number of running jobs,
+  mark of the connection (`Update-ShellLink`), callback. Its session and runspace go to
+  `Start-AsyncCleanup`, a pool of background runspaces, because closing them waits 20 to
+  40 s for a silent server. From 10 open clean-ups the auto-refresh waits, at 30
+  `Start-Request` refuses reads and actions.
+- **Is the server there.** `Add-ServerSessionCheck` puts a check of the session before
+  each command of the module and keeps the outcome in the `Link` of the job;
+  `Get-ServerLink` reads it, `Set-AppLink` decides about Lost and Back. With the snap-in
+  there is no `Link` content and the mark stays as it is.
+- **Closing.** `Stop-AppJobs` logs the unfinished actions and stops the jobs without
+  waiting; when the window is gone `Wait-AppJobs` gives the clean-ups 5 s and deletes the
+  module folders.
 - **Export failed.** Without a snap-in the Connect job fails with the reason and
   nothing is marked connected. With a registered snap-in the jobs do not need the
   module: Connect goes on and the job console shows a warning.

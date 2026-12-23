@@ -21,11 +21,12 @@ function Get-ConnectionView {
         Server is the name to put into the server field, or nothing to leave it.
     .PARAMETER Step
         Connecting, Connected, Failed, SetupFailed (the jobs already go to the new
-        server, but the window could not finish) or Disconnected.
+        server, but the window could not finish), Lost (a job got no answer), Back (a
+        later one did) or Disconnected.
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('Connecting', 'Connected', 'Failed', 'SetupFailed', 'Disconnected')][string]$Step,
+        [Parameter(Mandatory)][ValidateSet('Connecting', 'Connected', 'Failed', 'SetupFailed', 'Lost', 'Back', 'Disconnected')][string]$Step,
         [string]$Server,
         [string]$Reason
     )
@@ -54,8 +55,8 @@ function Get-ConnectionView {
             # An earlier connection, if any, still works (its module stays
             # registered), so say so instead of 'Connection failed' (V2)
             if ($s.Connected) {
-                $view.Text = "Connected: $($s.Server) (connect to $Server failed)"
-                $view.Level = 'Warning'
+                $view.Text = "$(if ($s.LostSince) { 'No connection' } else { 'Connected' }): $($s.Server) (connect to $Server failed)"
+                $view.Level = if ($s.LostSince) { 'Error' } else { 'Warning' }
                 $view.Server = $s.Server
             } else {
                 $view.Text = 'Connection failed'
@@ -70,6 +71,20 @@ function Get-ConnectionView {
             $view.Level = 'Warning'
             $view.Server = $Server
             $view.Status = "Connected to $Server, setup incomplete: $Reason"
+        }
+        'Lost' {
+            # Connect stays possible, and so do the reads: the next one that gets an answer
+            # brings the mark back. The server may be silent or may refuse the session: the
+            # text fits both, the reason tells
+            $view.Text = "No connection: $($s.Server) (since $($s.LostSince.ToString('HH:mm:ss')))"
+            $view.Level = 'Error'
+            $view.Status = "No connection to $($s.Server): $($Reason -replace '^no connection to the server: ')"
+        }
+        'Back' {
+            $view = Get-ConnectionView -Step $(if ($s.SetupError) { 'SetupFailed' } else { 'Connected' }) -Server $s.Server -Reason $s.SetupError
+            # The operator may have typed another name meanwhile
+            $view.Server = ''
+            $view.Status = "The connection to $($s.Server) is back"
         }
         'Disconnected' {
             $view.Text = 'Disconnected'
@@ -145,6 +160,7 @@ function Complete-Connect {
         }
         & $State.OnConnected
     } catch {
+        if ($switched) { $script:AppState.SetupError = "$_" }
         $view = if ($switched) { Get-ConnectionView -Step SetupFailed -Server $State.Server -Reason "$_" }
             else { Get-ConnectionView -Step Failed -Server $State.Server -Reason "setup error: $_" }
         & $State.Show $view
@@ -197,38 +213,44 @@ function Clear-LeftoverModule {
 function Stop-AppJobs {
     <#
     .SYNOPSIS
-        The window closes: note the actions that are cut off, stop the jobs, delete
-        the module folders. The window must have stopped its polling before.
-    .PARAMETER WaitSec
-        For all jobs together. A job inside a call that cannot be interrupted, such as a
-        Connect to a server that is silent, is left behind then: the window must not
-        hang with it.
+        The window closes: note the actions that are cut off and stop the jobs, without
+        waiting for them: a job may be inside a call to a server that is silent. The
+        window must have stopped its polling before. Wait-AppJobs does the rest when the
+        window is gone.
     #>
     [CmdletBinding()]
-    param([int]$WaitSec = 5)
+    param()
 
     # An action cut off here must not go without a trace
     try {
         foreach ($e in @(Get-UnfinishedActionEntry -Jobs $script:AsyncJobs)) { Write-OperatorLog -Action $e.Action -Target $e.Target -Details $e.Details }
     } catch {}
 
-    $stopping = foreach ($job in @($script:AsyncJobs)) {
+    foreach ($job in @($script:AsyncJobs)) {
         if ($job.Status -ne 'Running') { continue }
-        try { @{ Job = $job; Handle = $job.PowerShell.BeginStop($null, $null) } } catch {}
+        $job.Status = 'Stopped'
+        try { Start-AsyncCleanup -PowerShell $job.PowerShell -Runspace $job.Runspace -Stop $job.PowerShell.BeginStop($null, $null) } catch {}
     }
-    $until = (Get-Date).AddSeconds($WaitSec)
-    foreach ($s in @($stopping)) {
-        $job = $s.Job
-        $left = [math]::Max(0, [int]($until - (Get-Date)).TotalMilliseconds)
-        # Dispose and Close would wait for the call as well
-        if (-not $s.Handle.AsyncWaitHandle.WaitOne($left)) { continue }
-        try { $job.PowerShell.EndStop($s.Handle) } catch {}
-        try { $job.PowerShell.Dispose() } catch {}
-        try { $job.Runspace.Close(); $job.Runspace.Dispose() } catch {}
-    }
+}
 
-    # The jobs are stopped; their module folders are no longer needed, including one
-    # that a still-running Connect job had just exported (V3)
+function Wait-AppJobs {
+    <#
+    .SYNOPSIS
+        The window is gone: let the jobs close their sessions on the server, then delete
+        the module folders.
+    .PARAMETER WaitSec
+        For all of them together. A silent server would hold it up for minutes. What is
+        not closed by then ends with the process, which waits for calls that cannot be
+        interrupted.
+    #>
+    [CmdletBinding()]
+    param([int]$WaitSec = 5)
+
+    $until = (Get-Date).AddSeconds($WaitSec)
+    while ((Get-AsyncCleanupCount) -gt 0 -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+    Close-AsyncCleaner
+
+    # Including the folder of a Connect job that had just exported it (V3)
     Remove-RemoteModuleFolder -Path (Get-AsyncExchangeModule)
     try { [void](Remove-StaleExchangeRemoteModules -IncludeCurrentProcess) } catch {}
 }
