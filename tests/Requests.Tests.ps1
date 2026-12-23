@@ -42,6 +42,7 @@ BeforeDiscovery {
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$f.ps1") }
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
     $script:RequestsAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'lib/Requests.ps1'), [ref]$null, [ref]$null)
     $script:ExchangeSnapin = $null
     $script:GuiText = @(Get-ChildItem (Join-Path $script:RepoRoot 'gui') -Recurse -Filter '*.ps1' | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n"
@@ -59,6 +60,7 @@ BeforeAll {
         try {
             # What builds the table of the answer is the real one
             foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow') { $null = $ps.AddScript(". '$(Join-Path $script:RepoRoot "lib/$f.ps1")'").Invoke(); $ps.Commands.Clear() }
+            $null = $ps.AddScript("`$script:AppDataPath = '$(Join-Path $TestDrive 'appdata')'").Invoke(); $ps.Commands.Clear()
             $null = $ps.AddScript("function $Stub { $attributes $($real.ParamBlock.Extent.Text)`n `$global:Got = @{} + `$PSBoundParameters }
                 function Get-ConnectorCertificateBindings { param(`$Failures) }").Invoke()
             $ps.Commands.Clear()

@@ -2,6 +2,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
 
     # Tracking events of the T-29 run, scenario S1 (MA-EXCH01, 2026-12-21 08:55-09:13:30):
     # 202 events, 35 messages accepted (25 delivered, 10 failed) and 10 NDRs

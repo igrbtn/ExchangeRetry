@@ -4,6 +4,7 @@
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
     $script:Led = '[{LED=451 4.4.0 no contact};{MSG=};{FQDN=}]'
     $script:NewEvent = {
         param([string]$EventId = 'RECEIVE', [string]$MessageId = '<a@x>', [string]$Recipients = 'r@x', [string]$Status = '', [int]$Second = 0)

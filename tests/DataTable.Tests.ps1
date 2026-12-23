@@ -3,6 +3,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
 
     function script:ConvertTo-DataTableBefore {
         # The implementation before T-36, the reference for the result

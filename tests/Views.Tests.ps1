@@ -5,6 +5,7 @@ BeforeAll {
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
     . (Join-Path $script:RepoRoot 'lib/Diagnostics.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
     . (Join-Path $script:RepoRoot 'lib/Views.ps1')
 
     # Line ends differ between Windows and macOS, the lines do not
