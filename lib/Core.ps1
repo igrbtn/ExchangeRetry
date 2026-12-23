@@ -327,6 +327,10 @@ function Test-ConnectionCut {
 
     $x = $ErrorItem
     for ($depth = 0; $x -and $depth -lt 10; $depth++) {
+        # A command whose session could not even be kept as disconnected: a plain
+        # RuntimeException, only the id tells
+        $id = if ($x -is [System.Management.Automation.ErrorRecord]) { $x.FullyQualifiedErrorId } else { $x.ErrorRecord.FullyQualifiedErrorId }
+        if ("$id" -like 'PowerShellNetworkFailedStartDisconnect*') { return $true }
         if ($x -is [System.Management.Automation.ErrorRecord]) { $x = $x.Exception; continue }
         if ($x -is [System.Management.Automation.Remoting.PSRemotingTransportException]) { return $true }
         # -ErrorAction Stop wraps the record of the command
@@ -349,8 +353,8 @@ function Add-ServerSessionCheck {
         job fail at once with the same reason. A module without these two functions
         stays as it is.
     .PARAMETER Link
-        Filled for Get-ServerLink: Session, Lost (the reason), Errors and Mark (the
-        errors of the runspace, and the newest one when the last command began).
+        Filled for Get-ServerLink: Session, Lost (the reason), Asked (when the last command
+        began), Errors and Mark (the errors of the runspace, and the newest one then).
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Module, [Parameter(Mandatory)][hashtable]$Link)
@@ -366,6 +370,7 @@ function Add-ServerSessionCheck {
         function script:Get-PSImplicitRemotingClientSideParameters {
             $link = $script:ExchangeRetryLink
             if ($link.Lost) { throw $link.Lost }
+            $link.Asked = Get-Date
             $newest = if ($global:Error.Count -gt 0) { $global:Error[0] }
             try { $link.Session = Get-PSImplicitRemotingSession -commandName 'Exchange' }
             catch {
@@ -388,7 +393,7 @@ function Get-ServerLink {
     <#
     .SYNOPSIS
         What a finished job learned about the connection: Answered, and Reason when the
-        server did not answer. Nothing when the job sent no command through a remoting
+        server did not answer, with Asked, the time of the command that got none. Nothing when the job sent no command through a remoting
         module, as with the Exchange snap-in.
     .PARAMETER Link
         Of Add-ServerSessionCheck. Its runspace must not run any more.
@@ -397,14 +402,14 @@ function Get-ServerLink {
     param([hashtable]$Link)
 
     if (-not $Link) { return }
-    if ($Link.Lost) { return [PSCustomObject]@{ Answered = $false; Reason = "$($Link.Lost)" } }
+    if ($Link.Lost) { return [PSCustomObject]@{ Answered = $false; Reason = "$($Link.Lost)"; Asked = $Link.Asked } }
     if (-not $Link.Session) { return }
     # Only errors of the last command: after an earlier one the session was opened again
     foreach ($e in @($Link.Errors)) {
         if ([object]::ReferenceEquals($e, $Link.Mark)) { break }
-        if (Test-ConnectionCut $e) { return [PSCustomObject]@{ Answered = $false; Reason = "$e" } }
+        if (Test-ConnectionCut $e) { return [PSCustomObject]@{ Answered = $false; Reason = "$e"; Asked = $Link.Asked } }
     }
-    if ("$($Link.Session.State)" -ne 'Opened') { return [PSCustomObject]@{ Answered = $false; Reason = "the session is $($Link.Session.State)" } }
+    if ("$($Link.Session.State)" -ne 'Opened') { return [PSCustomObject]@{ Answered = $false; Reason = "the session is $($Link.Session.State)"; Asked = $Link.Asked } }
     [PSCustomObject]@{ Answered = $true; Reason = '' }
 }
 

@@ -55,7 +55,7 @@ function Get-ConnectionView {
             # An earlier connection, if any, still works (its module stays
             # registered), so say so instead of 'Connection failed' (V2)
             if ($s.Connected) {
-                $view.Text = "$(if ($s.LostSince) { 'Connection lost' } else { 'Connected' }): $($s.Server) (connect to $Server failed)"
+                $view.Text = "$(if ($s.LostSince) { 'No connection' } else { 'Connected' }): $($s.Server) (connect to $Server failed)"
                 $view.Level = if ($s.LostSince) { 'Error' } else { 'Warning' }
                 $view.Server = $s.Server
             } else {
@@ -74,16 +74,17 @@ function Get-ConnectionView {
         }
         'Lost' {
             # Connect stays possible, and so do the reads: the next one that gets an answer
-            # brings the mark back
-            $view.Text = "Connection lost: $($s.Server) (since $($s.LostSince.ToString('HH:mm:ss')))"
+            # brings the mark back. The server may be silent or may refuse the session: the
+            # text fits both, the reason tells
+            $view.Text = "No connection: $($s.Server) (since $($s.LostSince.ToString('HH:mm:ss')))"
             $view.Level = 'Error'
-            $view.Status = "$($s.Server) does not answer: $Reason"
+            $view.Status = "No connection to $($s.Server): $($Reason -replace '^no connection to the server: ')"
         }
         'Back' {
             $view = Get-ConnectionView -Step $(if ($s.SetupError) { 'SetupFailed' } else { 'Connected' }) -Server $s.Server -Reason $s.SetupError
             # The operator may have typed another name meanwhile
             $view.Server = ''
-            $view.Status = "$($s.Server) answers again"
+            $view.Status = "The connection to $($s.Server) is back"
         }
         'Disconnected' {
             $view.Text = 'Disconnected'
@@ -238,14 +239,16 @@ function Wait-AppJobs {
         The window is gone: let the jobs close their sessions on the server, then delete
         the module folders.
     .PARAMETER WaitSec
-        For all of them together. A silent server would hold up the end of the process
-        for minutes; what is not closed by then ends with the process.
+        For all of them together. A silent server would hold it up for minutes. What is
+        not closed by then ends with the process, which waits for calls that cannot be
+        interrupted.
     #>
     [CmdletBinding()]
     param([int]$WaitSec = 5)
 
     $until = (Get-Date).AddSeconds($WaitSec)
     while ((Get-AsyncCleanupCount) -gt 0 -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+    Close-AsyncCleaner
 
     # Including the folder of a Connect job that had just exported it (V3)
     Remove-RemoteModuleFolder -Path (Get-AsyncExchangeModule)

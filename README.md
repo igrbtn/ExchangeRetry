@@ -148,13 +148,13 @@ A new version copied over the folder of an old one does not remove files that ar
 
 When the connection to the server is lost without an answer (a dropped VPN, a server without power), the window stays usable. A read that runs then ends after 20 to 65 seconds, a Dashboard refresh after up to about two minutes, and the tab gives the reason Windows reports. Until the first of them has ended the mark is still green, because nobody knows yet.
 
-- **The mark** beside Connect turns red: `Connection lost: <server> (since 10:15:02)`. It turns green again with the first read that was started after that and got an answer: the next auto-refresh, or F5. Without either it stays red also when the server is back.
+- **The mark** beside Connect turns red: `No connection: <server> (since 10:15:02)`, also when the server is there but refuses the session; the status line gives the reason. It turns green again with the first read that was started after that and got an answer: the next auto-refresh, or F5. Without either it stays red also when the server is back.
 - **The status line** says what was not read; `Dashboard refreshed` appears only when everything was.
 - **An action** (Suspend, Resume, Remove, Retry, protocol logging) that is cut off while the command runs is `UNKNOWN` in the operator log: the server may have done it, look at the queue when it is back. `FAILED: no connection to the server` means that nothing was sent.
-- **Closing the window** does not wait. The process ends a little later, without a window: about a second normally, about 15 seconds in the test with a silent server.
+- **Closing the window** does not wait. The process ends a little later, without a window: about a second normally, about 16 seconds in the test with a silent server, longer while a call cannot be interrupted.
 - Finished jobs close their connection in the background, which takes 20 to 40 seconds each while the server is silent. From 10 of them on, auto-refresh pauses; at 30, reads and actions are refused with that reason until some are done. Connect and the DNS check always work.
 
-Inside the Exchange Management Shell the cmdlets run without such a session, so a lost server is seen only in the errors of the tabs; the mark does not follow it.
+This is about the window on a workstation. Inside the Exchange Management Shell the cmdlets run without such a session: a lost server is seen only in the errors of the tabs, the mark does not follow it, and an action whose call to another server breaks is `FAILED` in the operator log, not `UNKNOWN`. Look at the queue there too before repeating it.
 
 ### Resume of a message
 

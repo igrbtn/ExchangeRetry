@@ -562,6 +562,7 @@ Describe 'Closing' {
         $took.TotalSeconds | Should -BeLessThan 4
         "$($script:AsyncJobs[-1].Runspace.RunspaceStateInfo.State)" | Should -Be 'Closed'
         Get-AsyncCleanupCount | Should -Be 1 -Because 'the silent one goes with the process'
+        $script:AsyncCleaner | Should -Not -BeNullOrEmpty -Because 'closing it would wait for the silent one'
         Should -Invoke Remove-StaleExchangeRemoteModules -Times 1 -Exactly -ParameterFilter { $IncludeCurrentProcess }
     }
 }

@@ -318,6 +318,16 @@ function Get-AsyncCleanupCount {
     $script:AsyncCleanups.Count
 }
 
+function Close-AsyncCleaner {
+    # Close the runspaces of the clean-ups. With one still busy this would wait for it
+    [CmdletBinding()]
+    param()
+    if (-not $script:AsyncCleaner -or (Get-AsyncCleanupCount) -gt 0) { return }
+    $script:AsyncCleaner.Close()
+    $script:AsyncCleaner.Dispose()
+    $script:AsyncCleaner = $null
+}
+
 function Get-AwaitedJobCount {
     # Running jobs whose answer is still wanted. A dropped one, such as a cancelled
     # Connect waiting for its timeout, must not hold up the auto-refresh.

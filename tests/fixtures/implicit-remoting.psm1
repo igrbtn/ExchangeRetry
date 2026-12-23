@@ -1,13 +1,14 @@
 # The skeleton of a module Export-PSSession writes (Windows PowerShell 5.1, taken from the
 # lab): the functions around the session as they are there, two proxies, and stand-ins for
 # New-PSSession and Invoke-Command that play the server. $global:FakeServer: Silent (no
-# session can be opened), Cut (the connection breaks in the next command), Refuse (the
+# session can be opened), Quiet (none, and no error says why), Cut (the connection breaks in the next command), Refuse (the
 # server answers the next command with an error), Opened (how many sessions were opened).
 param($PSSessionOverride, $PSSessionOptionOverride)
 
 $script:MyModule = $MyInvocation.MyCommand.ScriptBlock.Module
 $script:NewPSSession = {
     Start-Sleep -Milliseconds ([int]$global:FakeServer.OpenMs)
+    if ($global:FakeServer.Quiet) { return }
     if ($global:FakeServer.Silent) {
         $e = New-Object System.Management.Automation.Remoting.PSRemotingTransportException '[ex1] Connecting to remote server ex1 failed: WinRM cannot complete the operation.'
         Write-Error -ErrorRecord (New-Object System.Management.Automation.ErrorRecord $e, 'PSSessionOpenFailed', 'OpenError', $null)

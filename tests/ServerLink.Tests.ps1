@@ -83,6 +83,26 @@ Describe 'Clean-up of a finished job' {
         @($script:Seen) | Should -Be @('runs', 'removed one in Opened')
     }
 
+    It 'the polling drops what is done, a finished job keeps nothing, and the runspaces go at the end' {
+        $job = Start-AsyncJob -Name 'A' -ScriptBlock { 1 }
+        $until = (Get-Date).AddSeconds(20)
+        while (($job.Status -eq 'Running' -or $script:AsyncCleanups.Count -gt 0) -and (Get-Date) -lt $until) { Update-AsyncJobs; Start-Sleep -Milliseconds 20 }
+        $script:AsyncCleanups.Count | Should -Be 0
+        foreach ($part in 'Link', 'PowerShell', 'Runspace', 'Result') { $job[$part] | Should -BeNullOrEmpty -Because "$part holds memory" }
+        $pool = $script:AsyncCleaner
+        Close-AsyncCleaner
+        "$($pool.RunspacePoolStateInfo.State)" | Should -Be 'Closed'
+        $script:AsyncCleaner | Should -BeNullOrEmpty
+        # A later job gets new ones
+        $null = Start-AsyncJob -Name 'B' -ScriptBlock { 1 }
+        while ((Get-RunningJobCount) -gt 0 -and (Get-Date) -lt $until) { Update-AsyncJobs; Start-Sleep -Milliseconds 20 }
+        Wait-Cleanup
+        Get-AsyncCleanupCount | Should -Be 0
+        Mock Remove-StaleExchangeRemoteModules {}
+        Wait-AppJobs
+        $script:AsyncCleaner | Should -BeNullOrEmpty -Because 'the end of the window closes them'
+    }
+
     It 'several of them close side by side' {
         foreach ($i in 1..4) { $null = Start-AsyncJob -Name "A$i" -ScriptBlock $script:Slow -Parameters @{ Seen = $script:Seen; End = '1' } }
         $until = (Get-Date).AddSeconds(20)
@@ -127,6 +147,21 @@ Describe 'Why there is no connection' {
         $r.Failure | Should -Be 'Failed to get queues: EX1: no connection to the server: [ex1] Connecting to remote server ex1 failed: WinRM cannot complete the operation.'
         $r.Link.Answered | Should -BeFalse
         $r.Link.Reason | Should -BeLike 'no connection to the server:*WinRM*'
+    }
+
+    It 'an older transport error is not given as the reason' {
+        $r = Invoke-Played {
+            Write-Error -ErrorAction SilentlyContinue -ErrorRecord (New-Object System.Management.Automation.ErrorRecord (New-Object System.Management.Automation.Remoting.PSRemotingTransportException 'an older cut'), 'x', 'OpenError', $null)
+            Get-Queue
+        } @{ Quiet = $true }
+        $r.Failure | Should -BeLike '*no connection to the server: No session has been associated*'
+        $r.Link.Reason | Should -Not -BeLike '*older*'
+    }
+
+    It 'the time of the command that got no answer is known, not that of the later ones' {
+        $r = Invoke-Played { Start-Sleep -Milliseconds 700; try { Get-Queue } catch {}; Start-Sleep -Milliseconds 700; Get-Date; try { Get-Queue } catch {} } @{ Silent = $true }
+        $r.Link.Asked | Should -BeGreaterThan $script:AsyncJobs[-1].StartTime.AddMilliseconds(600)
+        $r.Link.Asked | Should -BeLessThan ([datetime]$r.Answer[0]).AddMilliseconds(-600)
     }
 
     It 'a job waits for the silent server once, not at every command' {
@@ -184,6 +219,8 @@ Describe 'What a job learned about the server' {
     It 'a broken connection is found in <Name>' -TestCases @(
         @{ Name = 'the exception'; Wrap = { param($x) $x } }
         @{ Name = 'a record'; Wrap = { param($x) New-Object System.Management.Automation.ErrorRecord $x, 'JobFailure', 'OpenError', $null } }
+        @{ Name = 'the id of a session that could not be disconnected'; Wrap = { param($x) New-Object System.Management.Automation.ErrorRecord (New-Object System.Management.Automation.RuntimeException "$x"), $(if ("$x" -like '*cut*') { 'PowerShellNetworkFailedStartDisconnect,Suspend-Message' } else { 'Other' }), 'OperationStopped', $null } }
+        @{ Name = 'the same id inside the exception'; Wrap = { param($x) New-Object System.Management.Automation.RuntimeException 'stopped', $null, (New-Object System.Management.Automation.ErrorRecord (New-Object System.Exception 'stopped'), $(if ("$x" -like '*cut*') { 'PowerShellNetworkFailedStartDisconnect' } else { 'Other' }), 'OperationStopped', $null) } }
         @{ Name = 'an inner exception'; Wrap = { param($x) New-Object System.Exception 'outer', $x } }
         @{ Name = 'the stop of -ErrorAction Stop'; Wrap = { param($x)
             # Its own ErrorRecord carries the cause, its InnerException nothing
@@ -289,24 +326,42 @@ Describe 'The mark of the connection' {
         Update-ShellLink -Job $early -Link $script:Yes
         & $script:Mark | Should -Be 'Ok Connected: EX1'
         Update-ShellLink -Job (& $script:NewJob -20) -Link $script:No
-        & $script:Mark | Should -Be 'Error Connection lost: EX1 (since T)'
-        $script:Ui.LblStatus.Text | Should -Be 'EX1 does not answer: no answer'
+        & $script:Mark | Should -Be 'Error No connection: EX1 (since T)'
+        $script:Ui.LblStatus.Text | Should -Be 'No connection to EX1: no answer'
         # Started before the loss was found: its answer may be older
         Update-ShellLink -Job (& $script:NewJob -1) -Link $script:Yes
-        & $script:Mark | Should -BeLike 'Error Connection lost*'
+        & $script:Mark | Should -BeLike 'Error No connection*'
         # Tells nothing about the server
         Update-ShellLink -Job (& $script:NewJob 1) -Link $null
-        & $script:Mark | Should -BeLike 'Error Connection lost*'
+        & $script:Mark | Should -BeLike 'Error No connection*'
         $since = $script:AppState.LostSince
         Update-ShellLink -Job (& $script:NewJob 1) -Link $script:No
         $script:AppState.LostSince | Should -Be $since -Because 'it is the time of the first failure'
         Update-ShellLink -Job (& $script:NewJob 2) -Link $script:Yes
         & $script:Mark | Should -Be 'Ok Connected: EX1'
-        $script:Ui.LblStatus.Text | Should -Be 'EX1 answers again'
+        $script:Ui.LblStatus.Text | Should -Be 'The connection to EX1 is back'
         $script:Ui.CmbServer.Text | Should -Be 'typed'
         # A read from before the return that times out only now
         Update-ShellLink -Job $early -Link $script:No
         & $script:Mark | Should -Be 'Ok Connected: EX1'
+    }
+
+    It 'a short cut: a read that hung and fails after a later one was answered does not turn it red' {
+        $hung = & $script:NewJob -60
+        Update-ShellLink -Job (& $script:NewJob -20) -Link $script:Yes
+        # An answer to an older job does not move the time back
+        Update-ShellLink -Job (& $script:NewJob -90) -Link $script:Yes
+        Update-ShellLink -Job $hung -Link $script:No
+        & $script:Mark | Should -Be 'Ok Connected: EX1'
+        # The same job, but its last command was sent after the answered one began
+        Update-ShellLink -Job $hung -Link ([PSCustomObject]@{ Answered = $false; Reason = 'cut'; Asked = (Get-Date).AddSeconds(-10) })
+        & $script:Mark | Should -Be 'Error No connection: EX1 (since T)'
+    }
+
+    It 'a refused session is no silent server: the words fit both, the reason tells' {
+        Update-ShellLink -Job (& $script:NewJob 0) -Link ([PSCustomObject]@{ Answered = $false; Reason = 'no connection to the server: Access is denied.' })
+        & $script:Mark | Should -Be 'Error No connection: EX1 (since T)'
+        $script:Ui.LblStatus.Text | Should -Be 'No connection to EX1: Access is denied.'
     }
 
     It 'a job of another connection, and one that needs none, leave the mark alone' {
@@ -325,9 +380,11 @@ Describe 'The mark of the connection' {
         Update-ShellLink -Job (& $script:NewJob 0) -Link $script:No
         $script:Ui.LblConn.Text | Should -Be 'Connecting...'
         $v = Get-ConnectionView -Step Failed -Server 'bad' -Reason 'r'
-        "$($v.Level) $($v.Text)" | Should -Be 'Error Connection lost: EX1 (connect to bad failed)'
+        "$($v.Level) $($v.Text)" | Should -Be 'Error No connection: EX1 (connect to bad failed)'
+        $script:AppState.SetupError = 'no grid'
         Set-AppConnected -Server 'EX1'
         $script:AppState.LostSince | Should -BeNullOrEmpty
+        $script:AppState.SetupError | Should -BeNullOrEmpty -Because 'it belongs to the connection before'
     }
 
     It 'after the return the label keeps what was incomplete before' {
@@ -349,7 +406,7 @@ Describe 'The mark of the connection' {
             }
             $until = (Get-Date).AddSeconds(20)
             while ((Get-RunningJobCount) -gt 0 -and (Get-Date) -lt $until) { Update-AsyncJobs; Start-Sleep -Milliseconds 20 }
-            $script:AtCallback | Should -BeLike 'Connection lost: EX1*'
+            $script:AtCallback | Should -BeLike 'No connection: EX1*'
             $script:Ui.LblStatus.Text | Should -BeLike 'Queue error: no connection to the server:*'
         } finally { Set-AsyncUi; Set-AsyncExchangeModule -Path $null }
     }
