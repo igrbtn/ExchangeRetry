@@ -150,6 +150,16 @@ Describe 'Handlers of the Dashboard tab' {
         $script:Ui.LblStatus.Text | Should -Be 'Dashboard error: no runspace'
     }
 
+    It 'a refresh that cannot start leaves the mark of the one that still runs' {
+        & $script:Connect
+        & $script:Click 'BtnRefresh'
+        $script:StartFails = 'no runspace'
+        & $script:Click 'BtnRefresh'
+        & $script:OnTab | Should -Be 'No data: the refresh failed|ALERTS: UNAVAILABLE|False|Visible'
+        & $script:Reply1 (& $script:NewData)
+        $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
+    }
+
     It 'Disconnect and another server take the figures away, also while a read runs' {
         & $script:Connect
         & $script:Reply1 (& $script:NewData)

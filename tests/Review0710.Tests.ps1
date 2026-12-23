@@ -24,7 +24,7 @@ BeforeAll {
     # Status of the message, then of every recipient
     function script:Get-Text { param($Events) $m = Get-One $Events; "$($m.Status):$(@($m.RecipientStatus.Keys | Sort-Object | ForEach-Object { " $($_.Split('@')[0])=$($m.RecipientStatus[$_])" }) -join '')" }
 
-    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
+    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
     $script:GuiFunction = {
         param([string]$Name)
         [scriptblock]::Create($script:Ast.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $Name }, $true).Extent.Text)

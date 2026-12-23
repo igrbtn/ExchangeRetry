@@ -13,7 +13,7 @@ BeforeDiscovery {
     $script:MessageActions = @(
         foreach ($at in 'Btn', 'Mnu') {
             foreach ($ndr in $false, $true) {
-                @{ Item = "${at}RetryMsg"; Ndr = $ndr; Verb = 'Retry'; Action = 'RetryMessage'; Log = 'RetryMessage'; Danger = $false; Sent = $false }
+                @{ Item = "${at}RetryMsg"; Ndr = $ndr; Verb = 'Resume'; Action = 'RetryMessage'; Log = 'RetryMessage'; Danger = $false; Sent = $false }
                 @{ Item = "${at}SuspendMsg"; Ndr = $ndr; Verb = 'Suspend'; Action = 'SuspendMessage'; Log = 'SuspendMessage'; Danger = $false; Sent = $false }
                 @{ Item = "${at}RemoveMsg"; Ndr = $ndr; Verb = 'Remove'; Action = 'RemoveMessage'; Log = "RemoveMessage(NDR=$ndr)"; Danger = $true; Sent = $ndr }
             }
@@ -233,6 +233,23 @@ Describe 'Handlers of the Queues tab' {
             $null = & $script:Press 'F5'
             & $script:Head 'Queues' | Should -Match 'QUEUES UNAVAILABLE.*no runspace'
             & $script:Head 'Errors' | Should -Match 'ERRORS UNAVAILABLE.*no runspace'
+            "$($script:Tab.LblQueuesBusy.Visibility) $($script:Tab.LblErrorsBusy.Visibility)" | Should -Be 'Collapsed Collapsed'
+        }
+
+        It 'a read that cannot start leaves the mark of the one that still runs' {
+            & $script:Open
+            $marks = { "$($script:Tab.LblQueuesBusy.Visibility) $($script:Tab.LblMessagesBusy.Visibility) $($script:Tab.LblErrorsBusy.Visibility)" }
+            $null = & $script:Press 'F5'
+            & $marks | Should -Be 'Visible Visible Visible'
+            $script:StartFails = 'no runspace'
+            # Alone: with F5 the failed read of the queues takes the selection, and with it the messages
+            Update-QueueMessages
+            & $script:Head 'Messages' | Should -Match 'MESSAGES UNAVAILABLE.*no runspace'
+            & $marks | Should -Be 'Visible Visible Visible'
+            $null = & $script:Press 'F5'
+            & $marks | Should -Be 'Visible Collapsed Visible'
+            foreach ($slot in 'Queues', 'RecentErrors') { & $script:Refuse $slot 'down' }
+            & $marks | Should -Be 'Collapsed Collapsed Collapsed'
         }
 
         It 'Disconnect and another server take everything away, the last action too' {
@@ -484,6 +501,8 @@ Describe 'Handlers of the Queues tab' {
             $script:Ui.LblStatus.Text | Should -Be 'Retry queue: select a queue first'
             & $script:Click 'BtnRemoveMsg'
             $script:Ui.LblStatus.Text | Should -Be 'Remove messages: select messages first'
+            & $script:Click 'BtnRetryMsg'
+            $script:Ui.LblStatus.Text | Should -Be 'Resume messages: select messages first'
             "$($script:Asked.Count) $((& $script:Acts).Count)" | Should -Be '0 0'
         }
 
@@ -530,14 +549,16 @@ Describe 'Handlers of the Queues tab' {
         }
 
         It '<Outcome>: stays on the tab in its colour, is logged, and the tab is read again' -TestCases @(
-            @{ Outcome = 'done'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $true }); Fail = ''; Level = 'Ok'; Text = 'RetryMessage: 2 message(s) processed'; Log = 'OK', 'OK' }
-            @{ Outcome = 'a part failed'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $false; Error = 'gone' }); Fail = ''; Level = 'Error'; Text = 'RetryMessage: 1 ok, 1 failed - gone'; Log = 'OK', 'FAILED: gone' }
-            @{ Outcome = 'the job failed'; Result = @(); Fail = 'lost'; Level = 'Error'; Text = 'RetryMessage: job failed, outcome unknown for 2 message(s), refresh the queue - lost'; Log = 'UNKNOWN, the job failed: lost', 'UNKNOWN, the job failed: lost' }
+            @{ Outcome = 'done'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $true }); Fail = ''; Level = 'Ok'; Text = 'ResumeMessage: 2 resumed'; Log = 'OK', 'OK' }
+            @{ Outcome = 'one was not suspended'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $false; Skipped = $true; Status = 'Retry'; Error = 'not suspended (status Retry), left as it was' }); Fail = ''; Level = 'Warning'; Text = 'ResumeMessage: 1 resumed, 1 not suspended and left as they were. To try now what waits in the queue use Retry Queue'; Log = 'OK', 'SKIPPED: not suspended (status Retry), left as it was' }
+            @{ Outcome = 'a part failed'; Result = @(@{ Identity = 'EX1\3\1'; Success = $true }, @{ Identity = 'EX1\3\2'; Success = $false; Error = 'gone' }); Fail = ''; Level = 'Error'; Text = 'ResumeMessage: 1 resumed, 1 failed - gone'; Log = 'OK', 'FAILED: gone' }
+            @{ Outcome = 'the job failed'; Result = @(); Fail = 'lost'; Level = 'Error'; Text = 'ResumeMessage: job failed, outcome unknown for 2 message(s), refresh the queue - lost'; Log = 'UNKNOWN, the job failed: lost', 'UNKNOWN, the job failed: lost' }
         ) {
             & $script:Open
             & $script:Pick 'GridMessages' 'EX1\3\1', 'EX1\3\2'
             & $script:Click 'BtnRetryMsg'
             $act = (& $script:Acts)[0]
+            "$($act.Request.Name)|$($script:Tab.LblAction.Text)" | Should -Match '^ResumeMessages \(2\)\|\d\d:\d\d:\d\d Resume 2 message\(s\): running\.\.\.$'
             $script:Started = @()
             & $script:Finish $act @($Result | ForEach-Object { [PSCustomObject]$_ }) $Fail
             $script:Tab.LblAction.Text | Should -Match "^\d\d:\d\d:\d\d $([regex]::Escape($Text))$"
@@ -616,6 +637,18 @@ Describe 'Handlers of the Queues tab' {
             Invoke-ShellTab -Action Save -Argument $settings
             "$($settings.WpfQueues.QueuesShare) $($settings.WpfQueues.ErrorsRatio) $($settings.WpfQueues.ErrorsShown)" | Should -Be '0.3 0.5 False'
         }
+
+        It 'the panels stay a pixel below the page of <Page>, and scroll only when three rows do not fit' -TestCases @(@{ Page = 570.4; Want = 569 }, @{ Page = 900; Want = 899 }, @{ Page = 400; Want = 410 }) {
+            $keep = $script:App.Ui.Queues, $script:App.Queues
+            try {
+                $row = { [PSCustomObject]@{ MinHeight = 0; ActualHeight = 40 } }
+                $script:App.Ui.Queues = [PSCustomObject]@{ Page = [PSCustomObject]@{ ActualHeight = $Page }; Panels = [PSCustomObject]@{ Height = 0 }
+                    HeadQueues = & $row; HeadMessages = & $row; HeadErrors = & $row; RowQueues = & $row; RowMessages = & $row; RowErrors = & $row }
+                $script:App.Queues = @{ Placed = $true; ErrorsShown = $false }
+                Set-QueuesHeight
+                $script:App.Ui.Queues.Panels.Height | Should -Be $Want
+            } finally { $script:App.Ui.Queues, $script:App.Queues = $keep }
+        }
     }
 }
 
@@ -649,6 +682,13 @@ Describe 'Queues.xaml' {
             foreach ($b in $bound) { $members | Should -Contain $b }
             foreach ($b in 'Title', 'Info', 'Note', 'HasNote') { $bound | Should -Contain $b }
         }
+    }
+
+    It 'messages are resumed, the word Retry stands only on the queue; the old window keeps its label' {
+        $said = { param($n, $a) $script:Xml.SelectSingleNode("//*[@*[local-name()='Name']='$n']").GetAttribute($a) }
+        "$(& $said 'BtnRetryMsg' 'Content')|$(& $said 'MnuRetryMsg' 'Header')" | Should -Be 'Resume Selected|Resume'
+        @($script:Xml.SelectNodes('//@Content | //@Header') | Where-Object { $_.Value -cmatch 'Retry' -and $_.Value -ne 'Retry Queue' }).Count | Should -Be 0
+        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1')) | Should -Match "New-Btn -Text 'Retry Selected'"
     }
 
     It 'Remove looks different and stands apart, no table is in a page without a height' {

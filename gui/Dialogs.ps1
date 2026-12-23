@@ -2,7 +2,7 @@
 .SYNOPSIS
     Message boxes of the window, the save dialog and the clipboard.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 function Show-Message {

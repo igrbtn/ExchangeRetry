@@ -9,7 +9,7 @@ BeforeAll {
     . (Join-Path $script:RepoRoot 'lib/Views.ps1')
     . (Join-Path $script:RepoRoot 'lib/Requests.ps1')
 
-    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
+    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
     # Scriptblock assigned to a variable of the window, as code of this file
     $script:Assigned = {
         param([string]$Name)

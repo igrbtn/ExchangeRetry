@@ -6,7 +6,7 @@
     Dot-source this file to import DNS mail diagnostics (MX/SPF/DKIM/DMARC),
     transport rule inspection and certificate monitoring.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 # ===============================================================================

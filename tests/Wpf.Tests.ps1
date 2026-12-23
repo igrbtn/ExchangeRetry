@@ -15,7 +15,7 @@ BeforeAll {
     $script:IsEMS = $false
 
     $script:XamlFiles = @(Get-ChildItem -Path (Join-Path $script:GuiRoot 'xaml') -Filter '*.xaml')
-    $script:CodeFiles = @(Get-ChildItem -Path $script:GuiRoot -Recurse -Filter '*.ps1') + @(Get-Item (Join-Path $script:RepoRoot 'ExchangeRetry.Wpf.ps1'))
+    $script:CodeFiles = @(Get-ChildItem -Path $script:GuiRoot -Recurse -Filter '*.ps1') + @(Get-Item (Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
     $script:ReadXml = { param($File) $x = New-Object System.Xml.XmlDocument; $x.LoadXml([System.IO.File]::ReadAllText($File.FullName)); , $x }
     $script:ReadAst = { param($File) [System.Management.Automation.Language.Parser]::ParseFile($File.FullName, [ref]$null, [ref]$null) }
 
@@ -91,10 +91,12 @@ Describe 'XAML files' {
 }
 
 Describe 'Code of the window' {
-    It 'uses no timer of the window, and a message box only in Dialogs.ps1' {
+    It 'uses no timer of the window, and a message box only in Dialogs.ps1 and before there is a window' {
         foreach ($f in $script:CodeFiles) {
             $text = [System.IO.File]::ReadAllText($f.FullName)
             $text | Should -Not -Match 'DispatcherTimer|Forms\.Timer|Timers\.Timer' -Because $f.Name
+            # The start script may fail before Dialogs.ps1 is loaded
+            if ($f.Name -eq 'ExchangeRetry.ps1') { $text = $text -replace '(?s)function Show-StartFailure \{.*?\n\}' }
             if ($f.Name -ne 'Dialogs.ps1') { $text | Should -Not -Match '\]::Show\(' -Because $f.Name }
         }
     }
@@ -122,7 +124,7 @@ Describe 'Code of the window' {
     }
 
     It 'the start script loads every file of gui/ and lib/ it needs' {
-        $text = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.Wpf.ps1'))
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
         $loaded = @([regex]::Matches($text, "'((?:lib|gui)/[\w/]+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
         foreach ($rel in $loaded) { Join-Path $script:RepoRoot $rel | Should -Exist }
         $wanted = @(Get-ChildItem $script:GuiRoot -Recurse -Filter '*.ps1' | ForEach-Object { $_.FullName.Substring($script:RepoRoot.Length + 1).Replace('\', '/') }) +
@@ -190,7 +192,7 @@ Describe 'Connect and Disconnect' {
     }
 
     It 'the old window reads after Connect in the same order' {
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
         $text = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$completeConnect' }, $true).Extent.Text
         $at = foreach ($p in '& $clearServerTabs', '-Step Connected', 'Update-RecentServers', '& $showScope', "-Action 'Connect'", 'New-LogPathsRequest', 'New-AcceptedDomainsRequest', '& $refreshDashboard') { $text.IndexOf($p) }
         $at | Should -Not -Contain -1
@@ -432,7 +434,7 @@ Describe 'Status line, Jobs and keys' {
         $script:Ui.LblStatus.Text | Should -Be 'F5: No refresh action for this tab'
         & $script:Press 'E' 'Control' | Should -BeTrue
         $script:Ui.LblStatus.Text | Should -Be 'Ctrl+E: No export for this tab'
-        $old = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+        $old = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
         $old | Should -Match "'F5: No refresh action for this tab'"
         $old | Should -Match "'Ctrl\+E: No export for this tab'"
     }
@@ -726,10 +728,11 @@ public class StandInWindow {
     It 'places the window, polls, survives errors, closes and cleans up' {
         & $script:ShowStandIn
         $w = $script:App.Window
+        $script:WasOpened = "$($script:App.Opened)"
         $script:Ticks = 0
         Mock Invoke-AsyncPoll {
             $script:Ticks++
-            if ($script:Ticks -eq 1) { $script:Width = $script:App.Window.Width; Show-RunnerLine; throw 'broken tick' }
+            if ($script:Ticks -eq 1) { $script:WasOpened += " $($script:App.Opened)"; $script:Width = $script:App.Window.Width; Show-RunnerLine; throw 'broken tick' }
             if ($script:Ticks -eq 3) { $script:App.Window.Close() }
         }
         # Through the runner, not through Write-AsyncLog: that is noted by the test
@@ -737,6 +740,7 @@ public class StandInWindow {
         Show-ShellWindow
         $script:Ticks | Should -BeGreaterOrEqual 3 -Because 'an error in a handler must not end the window or the polling'
         $script:Width | Should -Be 1400
+        $script:WasOpened | Should -Be 'False True' -Because 'only an open window can leave an action unfinished'
         $script:Ui.TxtJobs.Text | Should -Match 'a line'
         ($script:JobLog -join '|') | Should -Match 'ERROR window: .*broken tick'
         $script:Ui.LblStatus.Text | Should -Match '^Error: .*broken tick'

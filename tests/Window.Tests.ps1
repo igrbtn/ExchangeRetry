@@ -1,4 +1,4 @@
-# The handlers of ExchangeRetry.ps1 themselves, run without controls: which action
+# The handlers of ExchangeRetry.WinForms.ps1 themselves, run without controls: which action
 # goes to which object with which options, and what Connect and Disconnect change
 # (independent review of T-39)
 
@@ -7,7 +7,7 @@ BeforeAll {
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
-    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
+    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
 
     # Code of the window as a scriptblock of this file. The message box is a fake,
     # colours exist on Windows only
@@ -96,6 +96,14 @@ Describe 'Actions of the Queues tab' {
         if ($null -ne $NDR) { $s.Request.Parameters.WithNDR | Should -Be $NDR }
         & $s.OnComplete @('EX1\3\1', 'EX1\3\2' | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $true; Error = $null } }) $s.State
         $script:Log | Should -Be @("$Action|EX1\3\1|OK", "$Action|EX1\3\2|OK")
+    }
+
+    It 'Retry Selected says how many messages were not suspended and left as they were' {
+        & (& $script:Handler 'btnMsgRetry')
+        $s = $script:Started[0]
+        & $s.OnComplete @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true }, [PSCustomObject]@{ Identity = 'EX1\3\2'; Success = $false; Skipped = $true; Status = 'Ready'; Error = 'not suspended (status Ready), left as it was' }) $s.State
+        $script:Status | Should -Be 'RetryMessage: 1 resumed, 1 not suspended and left as they were. To try now what waits in the queue use Retry Queue'
+        $script:Log | Should -Be 'RetryMessage|EX1\3\1|OK', 'RetryMessage|EX1\3\2|SKIPPED: not suspended (status Ready), left as it was'
     }
 
     It 'nothing runs after No, or when the connection changed while the question was open' {

@@ -357,7 +357,15 @@ function Update-AsyncJobs {
                 Complete-AsyncJob -Job $job -Callback $job.OnError -Argument $job.Error
             }
             finally {
-                # Cleanup runspace and release references so completed jobs do not hold memory
+                # Cleanup runspace and release references so completed jobs do not hold memory.
+                # The remoting module opened a session in it: closed only together with the
+                # runspace, it stays in memory for good (about 2 MB and 20 handles per job).
+                # Not a disconnected one: removing it may first connect again, and this is the UI thread
+                try {
+                    $job.PowerShell.Commands.Clear()
+                    [void]$job.PowerShell.AddScript('Get-PSSession | Where-Object { "$($_.State)" -ne ''Disconnected'' } | Remove-PSSession')
+                    [void]$job.PowerShell.Invoke()
+                } catch {}
                 try {
                     $job.PowerShell.Dispose()
                     $job.Runspace.Close()

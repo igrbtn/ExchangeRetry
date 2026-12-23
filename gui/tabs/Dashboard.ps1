@@ -6,7 +6,7 @@
     from lib/Views.ps1 (Get-DashboardView, Get-DashboardEmptyView); Dashboard.xaml
     binds to its members, so drawing is one assignment.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 function Initialize-DashboardTab {
@@ -47,7 +47,10 @@ function Update-DashboardTab {
         return
     }
     Set-ShellStatus 'Refreshing dashboard...'
-    $script:App.Ui.Dashboard.LblBusy.Visibility = 'Visible'
+    $busy = $script:App.Ui.Dashboard.LblBusy
+    # When this one cannot start, an earlier refresh still runs and its answer still comes
+    $was = $busy.Visibility
+    $busy.Visibility = 'Visible'
     $scope = Get-ShellScope
     try {
         $null = Start-Request -Request (New-DashboardRequest @scope) -OnComplete {
@@ -60,6 +63,7 @@ function Update-DashboardTab {
         }
     } catch {
         Show-DashboardFailure -Reason "$_"
+        $busy.Visibility = $was
     }
 }
 

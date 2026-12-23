@@ -408,7 +408,7 @@ Describe 'CLI: search, exit codes, export (D4, D12, N12, N10)' {
 
 Describe 'GUI wiring of W2, W3, W5' {
     BeforeAll {
-        $gui = Join-Path $script:RepoRoot 'ExchangeRetry.ps1'
+        $gui = Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'
         $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile($gui, [ref]$null, [ref]$null)
         $script:Jobs = @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Start-Request' }, $true))
         # Scriptblock passed to <Control>.Add_<Event>(...)

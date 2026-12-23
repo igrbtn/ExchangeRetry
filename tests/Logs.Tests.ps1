@@ -355,6 +355,20 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
         }
 
+        It 'a read that cannot start leaves the mark of the one that still runs, whose rows still come' {
+            & $script:Load (& $script:NewFolder 'twice' @{ 'a.log' = & $script:Smtp 'A' 1 })
+            $script:StartFails = 'no runspace'
+            & $script:Load
+            & $script:HeadNow | Should -Match 'LOAD FAILED.*no runspace'
+            $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
+            & $script:Mode 1
+            $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
+            & $script:Mode 0
+            $script:StartFails = $null
+            $null = & $script:RunJob 'ProtocolLogs'
+            "$($script:Tab.GridProtocol.Items.Count) $($script:Tab.LblBusy.Visibility)" | Should -Be '1 Collapsed'
+        }
+
         It 'files that could not be read are named, before the reason' {
             $dir = & $script:NewFolder 'locked' ([ordered]@{ 'a.log' = & $script:Smtp 'A' 1; 'sub/b.log' = & $script:Smtp 'B' 2 })
             Mock Read-LogLines { throw 'in use' } -ParameterFilter { $Path -like '*b.log' }
@@ -918,6 +932,25 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblAction.Text | Should -Match 'organization\\Fax'
         }
 
+        It '<Button>, when its read cannot start, leaves the mark of the one that still runs' -TestCases @(@{ Button = 'BtnCheckLogging' }, @{ Button = 'BtnEnableLogging' }) {
+            # The read of the Connect
+            $null = & $script:RunJob 'CheckLogging'
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Collapsed'
+            $script:StartFails = 'no runspace'
+            & $script:Click $Button
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Collapsed'
+            $script:StartFails = $null
+            & $script:Click 'BtnCheckLogging'
+            $script:StartFails = 'no runspace'
+            & $script:Click $Button
+            $script:Tab.LblLogging.Text | Should -Match 'LOGGING STATE UNAVAILABLE.*no runspace'
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Visible'
+            $script:StartFails = $null
+            $null = & $script:RunJob 'CheckLogging'
+            $script:Tab.LblLoggingBusy.Visibility | Should -Be 'Collapsed'
+            $script:Tab.LblLogging.Text | Should -Not -Match 'UNAVAILABLE'
+        }
+
         It 'a job that cannot start is logged and said, and the buttons come back' {
             & $script:Click 'BtnEnableLogging'
             $null = & $script:RunJob 'CheckLogging'
@@ -944,7 +977,7 @@ Describe 'Handlers of the Logs tab' {
                 & $script:Act
                 Mock Complete-QueueAction { throw 'broken view' }
                 if ($Where -eq 'at the end') { $null = & $script:RunJob 'Enable SendProtocol' } else { $null = & $script:Tell (& $script:JobOf 'Enable SendProtocol') $null 'lost' }
-                $script:Tab.LblAction.Text | Should -Match 'outcome unknown, broken view'
+                $script:Tab.LblAction.Text | Should -Match 'outcome unknown, the operator log may lack this change: broken view'
                 $script:Tab.LblAction.Tag | Should -Be 'Error'
                 $null = & $script:RunJob 'CheckLogging'
             }
@@ -1150,6 +1183,14 @@ Describe 'Table of a log' {
             # They fit into the small window, scroll bar included
             ($columns | Measure-Object MinWidth -Sum).Sum | Should -BeLessOrEqual 1210
         }
+    }
+
+    It 'the head of a narrow column can be read or says that it goes on' {
+        $head = @(Get-LogColumn -Field 'event', 'sequence-number', 'data')
+        "$($head[0].MinWidth) $($head[1].MinWidth)" | Should -Be '60 90'
+        [xml]$x = Get-Content (Join-Path $PSScriptRoot '../gui/xaml/Logs.xaml') -Raw
+        $head = $x.SelectSingleNode("//*[local-name()='DataTemplate'][@*[local-name()='Key']='ColumnHead']/*")
+        "$($head.TextTrimming) $($head.ToolTip)" | Should -Be 'CharacterEllipsis {Binding}'
     }
 
     It 'thousands of rows take seconds' {

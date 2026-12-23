@@ -21,7 +21,7 @@ Describe 'Views.ps1 does not know the window' {
     }
 
     It 'is loaded by the window and by every job runspace' {
-        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1')) | Should -Match "foreach \(\`$libName in @\([^)]*'Views\.ps1'"
+        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1')) | Should -Match "foreach \(\`$libName in @\([^)]*'Views\.ps1'"
         [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'lib/AsyncRunner.ps1')) | Should -Match "foreach \(\`$ExchangeRetryLib in [^)]*'Views\.ps1'"
     }
 }
@@ -369,9 +369,27 @@ Describe 'Queue views' {
             [PSCustomObject]@{ Identity = 'EX01\7\2'; Success = $false; Error = 'gone' }
         )
         $v = Get-MessageActionView -Action 'RetryMessage' -Results $r
-        $v.Status | Should -Be 'RetryMessage: 1 ok, 1 failed - gone'
+        $v.Status | Should -Be 'RetryMessage: 1 resumed, 1 failed - gone'
         @($v.LogEntries | ForEach-Object { "$($_.Target)=$($_.Details)" }) | Should -Be @('EX01\7\1=OK', 'EX01\7\2=FAILED: gone')
-        (Get-MessageActionView -Action 'RetryMessage' -Results @($r[0])).Status | Should -Be 'RetryMessage: 1 message(s) processed'
+        (Get-MessageActionView -Action 'RetryMessage' -Results @($r[0])).Status | Should -Be 'RetryMessage: 1 resumed'
+        (Get-MessageActionView -Action 'SuspendMessage' -Results $r).Status | Should -Be 'SuspendMessage: 1 ok, 1 failed - gone'
+        (Get-MessageActionView -Action 'SuspendMessage' -Results @($r[0])).Status | Should -Be 'SuspendMessage: 1 message(s) processed'
+    }
+
+    It 'Retry says what was resumed and what was left as it was: <Case>' -TestCases @(
+        @{ Case = 'nothing was suspended'; Ids = 'Retry', 'Ready'; Level = 'Warning'; Status = 'RetryMessage: 0 resumed, 2 not suspended and left as they were. To try now what waits in the queue use Retry Queue' }
+        @{ Case = 'a queue in Retry holds messages in status Ready'; Ids = 'Suspended', 'Ready'; Level = 'Warning'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were. To try now what waits in the queue use Retry Queue' }
+        @{ Case = 'a part, none waits for a retry'; Ids = 'Suspended', 'Active'; Level = 'Warning'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were' }
+        @{ Case = 'status not known'; Ids = 'Suspended', 'PendingSuspend'; Level = 'Warning'; Status = 'RetryMessage: 1 resumed, 1 sent to be resumed, not known whether suspended' }
+        @{ Case = 'and a failure'; Ids = 'Suspended', 'Retry', 'bad'; Level = 'Error'; Status = 'RetryMessage: 1 resumed, 1 not suspended and left as they were, 1 failed - gone. To try now what waits in the queue use Retry Queue' }
+    ) {
+        $results = @(foreach ($s in $Ids) {
+            [PSCustomObject]@{ Identity = $s; Status = $s; Success = $s -in 'Suspended', 'PendingSuspend'; Skipped = $s -in 'Retry', 'Ready', 'Active'; Unsure = $s -eq 'PendingSuspend'; Error = $(if ($s -eq 'bad') { 'gone' } else { 'why' }) }
+        })
+        $v = Get-MessageActionView -Action 'RetryMessage' -Results $results
+        "$($v.Level)|$($v.Status)" | Should -Be "$Level|$Status"
+        $want = @{ Suspended = 'OK'; PendingSuspend = 'SENT: why'; bad = 'FAILED: gone' }
+        @($v.LogEntries | ForEach-Object { "$($_.Target)=$($_.Details)" }) | Should -Be @($Ids | ForEach-Object { "$_=$(if ($want[$_]) { $want[$_] } else { 'SKIPPED: why' })" })
     }
 }
 
@@ -429,7 +447,7 @@ Describe 'Log views' {
     }
 
     It 'every type offered by the window is known' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
         foreach ($combo in 'cmbProtoType', 'cmbLogType') {
             $m = [regex]::Match($gui, "\`$$combo\.Items\.AddRange\(@\(([^)]+)\)\)")
             $m.Success | Should -BeTrue

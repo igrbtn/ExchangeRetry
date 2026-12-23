@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -343,29 +343,46 @@ function Get-MessageActionView {
     .SYNOPSIS
         Outcome of an action over queue messages: one operator log entry (Target,
         Details) per message and one status text.
+    .PARAMETER ShownAs
+        Name of the action in the status text; without it Action.
     .PARAMETER Noun
         For actions on something else than messages; the status then also names what
         was not done.
+    .DESCRIPTION
+        RetryMessage resumes suspended messages and does nothing to others, so its
+        status says how many were resumed and how many were left as they were.
     #>
     [CmdletBinding()]
-    param([string]$Action, [array]$Results = @(), [string]$Noun)
+    param([string]$Action, [array]$Results = @(), [string]$Noun, [string]$ShownAs)
 
-    $failed = @($Results | Where-Object { -not $_.Success })
+    $skipped = @($Results | Where-Object { $_.Skipped })
+    $unsure = @($Results | Where-Object { $_.Unsure }).Count
+    $failed = @($Results | Where-Object { -not $_.Success -and -not $_.Skipped })
     $unknown = @($failed | Where-Object { $_.Unknown }).Count
-    $ok = $Results.Count - $failed.Count
-    $counts = "$ok ok, $($failed.Count - $unknown) failed$(if ($unknown) { ", $unknown unknown" })"
+    $ok = $Results.Count - $failed.Count - $skipped.Count - $unsure
+    $isRetry = $Action -eq 'RetryMessage'
+    if (-not $ShownAs) { $ShownAs = $Action }
+    $parts = @("$ok $(if ($isRetry) { 'resumed' } else { 'ok' })")
+    if ($unsure) { $parts += "$unsure sent to be resumed, not known whether suspended" }
+    if ($skipped) { $parts += "$($skipped.Count) not suspended and left as they were" }
+    if ($failed) { $parts += "$($failed.Count - $unknown) failed" }
+    if ($unknown) { $parts += "$unknown unknown" }
+    $counts = $parts -join ', '
+    # Only the queue can be told to try again now; its waiting messages are mostly Ready, also when it is in Retry
+    $hint = if (@($skipped | Where-Object { $_.Status -in 'Ready', 'Retry' })) { '. To try now what waits in the queue use Retry Queue' }
     # Names before the reason: the end of the line may be cut
     if ($Noun -and $failed.Count -gt 0) { $counts += ", not done or unknown: $(@($failed | ForEach-Object { $_.Identity }) -join ', ')" }
     [PSCustomObject]@{
         LogEntries = @(foreach ($item in $Results) {
             [PSCustomObject]@{
                 Target  = "$($item.Identity)"
-                Details = if ($item.Success) { 'OK' } elseif ($item.Unknown) { "UNKNOWN: $($item.Error)" } else { "FAILED: $($item.Error)" }
+                Details = if ($item.Unsure) { "SENT: $($item.Error)" } elseif ($item.Success) { 'OK' } elseif ($item.Skipped) { "SKIPPED: $($item.Error)" } elseif ($item.Unknown) { "UNKNOWN: $($item.Error)" } else { "FAILED: $($item.Error)" }
             }
         })
-        Status     = if ($failed.Count -gt 0) { "${Action}: $counts - $($failed[0].Error)" }
-            else { "${Action}: $ok $(if ($Noun) { $Noun } else { 'message(s)' }) processed" }
-        Level      = if ($failed.Count -gt 0) { 'Error' } else { 'Ok' }
+        Status     = if ($failed.Count -gt 0) { "${ShownAs}: $counts - $($failed[0].Error)$hint" }
+            elseif ($isRetry) { "${ShownAs}: $counts$hint" }
+            else { "${ShownAs}: $ok $(if ($Noun) { $Noun } else { 'message(s)' }) processed" }
+        Level      = if ($failed.Count -gt 0) { 'Error' } elseif ($skipped -or $unsure) { 'Warning' } else { 'Ok' }
     }
 }
 
@@ -376,12 +393,13 @@ function Get-MessageActionFailureView {
         it reached is not known, so every one of them is logged as unknown (R5).
     #>
     [CmdletBinding()]
-    param([string]$Action, [string[]]$Identity = @(), [string]$Reason, [string]$Noun)
+    param([string]$Action, [string[]]$Identity = @(), [string]$Reason, [string]$Noun, [string]$ShownAs)
 
+    if (-not $ShownAs) { $ShownAs = $Action }
     [PSCustomObject]@{
         LogEntries = @(foreach ($id in $Identity) { [PSCustomObject]@{ Target = $id; Details = "UNKNOWN, the job failed: $Reason" } })
-        Status     = if ($Noun) { "${Action}: job failed, outcome unknown for $($Identity.Count) ${Noun}: $($Identity -join ', ') - $Reason" }
-            else { "${Action}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason" }
+        Status     = if ($Noun) { "${ShownAs}: job failed, outcome unknown for $($Identity.Count) ${Noun}: $($Identity -join ', ') - $Reason" }
+            else { "${ShownAs}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason" }
         Level      = 'Error'
     }
 }
@@ -850,8 +868,8 @@ function Get-LogColumn {
             'date-time'       { 180 }
             'local-endpoint'  { 120 }
             'remote-endpoint' { 120 }
-            'sequence-number' { 60 }
-            'event'           { 40 }
+            'sequence-number' { 90 }
+            'event'           { 60 }
             default           { if ($width -eq 0) { 160 } else { 80 } }
         }
         [PSCustomObject]@{ Field = $f; Name = $name; Width = $width; MinWidth = $least }

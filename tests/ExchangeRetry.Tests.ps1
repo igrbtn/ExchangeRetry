@@ -6,7 +6,7 @@ BeforeAll {
     . (Join-Path $script:RepoRoot 'lib/Views.ps1')
 
     $script:AllScripts = @(
-        'ExchangeRetry.ps1'
+        'ExchangeRetry.WinForms.ps1'
         'ExchangeTrace.ps1'
         'lib/Core.ps1'
         'lib/Diagnostics.ps1'
@@ -17,7 +17,7 @@ BeforeAll {
         'lib/Requests.ps1'
         'lib/AppState.ps1'
         'lib/Connection.ps1'
-        'ExchangeRetry.Wpf.ps1'
+        'ExchangeRetry.ps1'
         'gui/XamlLoader.ps1'
         'gui/Dialogs.ps1'
         'gui/Shell.ps1'
@@ -186,7 +186,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
     # such values from its $state parameter.
     BeforeAll {
         $L = 'System.Management.Automation.Language'
-        $file = Join-Path $script:RepoRoot 'ExchangeRetry.ps1'
+        $file = Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'
         $script:GuiAst = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
         $script:GuiBody = $script:GuiAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Show-ExchangeRetryGUI' }, $true).Body
 
@@ -323,7 +323,7 @@ Describe 'GUI callbacks get click values only through -State (V1)' {
     }
 
     It 'a failed queue or message read clears the grids instead of leaving old rows (N7)' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'ExchangeRetry.ps1'))
+        $gui = [System.IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'ExchangeRetry.WinForms.ps1'))
         foreach ($pair in @('New-QueuesRequest', 'showQueueFailure'), @('New-QueueMessagesRequest', 'showMessagesFailure')) {
             $cb = @($script:Callbacks | Where-Object { $_.Kind -eq 'OnError' -and $_.Call.Extent.Text.Contains($pair[0]) })
             $cb.Count | Should -Be 1 -Because $pair[0]
@@ -377,6 +377,41 @@ Describe 'Invoke-MessageRetry' {
         $results.Count | Should -Be 3
         @($results | Where-Object { $_.Success }).Count | Should -Be 2
         ($results | Where-Object { -not $_.Success }).Identity | Should -Be 'bad2'
+    }
+
+    It 'a message in status <Status>: <Say>' -TestCases @(
+        @{ Status = 'Suspended'; Say = 'resumed'; Calls = 1; Want = 'True False False '; }
+        @{ Status = 'Retry'; Say = 'left alone'; Calls = 0; Want = 'False True False not suspended (status Retry), left as it was' }
+        @{ Status = 'Ready'; Say = 'left alone'; Calls = 0; Want = 'False True False not suspended (status Ready), left as it was' }
+        @{ Status = 'Active'; Say = 'left alone'; Calls = 0; Want = 'False True False not suspended (status Active), left as it was' }
+        @{ Status = 'PendingSuspend'; Say = 'sent as before, the effect is not claimed'; Calls = 1; Want = 'True False True status before was PendingSuspend' }
+        @{ Status = ''; Say = 'sent as before, the effect is not claimed'; Calls = 1; Want = 'True False True status before not read: no status returned' }
+        @{ Status = 'throw'; Say = 'sent as before, the effect is not claimed'; Calls = 1; Want = 'True False True status before not read: denied' }
+    ) {
+        $script:Resumed = @()
+        function script:Get-Message { [CmdletBinding()] param($Identity) if ($Status -eq 'throw') { throw 'denied' }; [PSCustomObject]@{ Identity = $Identity; Status = $Status } }
+        function script:Resume-Message { [CmdletBinding(SupportsShouldProcess)] param($Identity) $script:Resumed += $Identity }
+        $r = @(Invoke-MessageRetry -MessageIdentities 'EX1\3\1')
+        "$($r.Count) $($r[0].Success) $($r[0].Skipped) $($r[0].Unsure) $($r[0].Error)" | Should -Be "1 $Want"
+        $script:Resumed.Count | Should -Be $Calls
+    }
+
+    It 'a suspended message that cannot be resumed is a failure' {
+        function script:Get-Message { [CmdletBinding()] param($Identity) [PSCustomObject]@{ Status = 'Suspended' } }
+        function script:Resume-Message { [CmdletBinding(SupportsShouldProcess)] param($Identity) throw 'gone' }
+        $r = Invoke-MessageRetry -MessageIdentities 'EX1\3\1'
+        "$($r.Success) $($r.Skipped) $($r.Unsure) $($r.Error)" | Should -Be 'False False False gone'
+    }
+
+    It 'errors that do not stop, as Exchange writes them, count all the same, and nothing asks' {
+        $script:Asked = @()
+        function script:Get-Message { [CmdletBinding()] param($Identity) if ($Identity -eq 'unread') { Write-Error 'denied' } else { [PSCustomObject]@{ Status = 'Suspended' } } }
+        function script:Resume-Message { [CmdletBinding(SupportsShouldProcess)] param($Identity) $script:Asked += "$($PSBoundParameters['Confirm'])"; if ($Identity -eq 'gone') { Write-Error 'not there' } }
+        # As in a job, whatever the test run uses
+        $ErrorActionPreference = 'Continue'
+        $r = @(Invoke-MessageRetry -MessageIdentities 'gone', 'unread' 2>$null)
+        @($r | ForEach-Object { "$($_.Success) $($_.Unsure) $($_.Error)" }) | Should -Be @('False False not there', 'True True status before not read: denied')
+        $script:Asked | Should -Be @('False', 'False') -Because 'a question of the cmdlet cannot be answered in a job'
     }
 }
 

@@ -33,7 +33,7 @@ BeforeAll {
     function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) [PSCustomObject]@{ Name = 'In'; Enabled = $true; ProtocolLoggingLevel = 'None' } }
     function script:Get-MessageTrackingLog { [CmdletBinding()] param($Server, $Start, $End, $ResultSize, $EventId, $MessageId, $Sender, $Recipients, $MessageSubject) }
 
-    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'), [ref]$null, [ref]$null)
+    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'), [ref]$null, [ref]$null)
     $script:Job = {
         param([string]$Name)
         @($script:Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and

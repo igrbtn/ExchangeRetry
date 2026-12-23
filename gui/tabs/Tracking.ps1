@@ -7,7 +7,7 @@
     search its rows answer. Highlight, path and trace are about the message of the first
     selected row.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 function Initialize-TrackingTab {
@@ -173,6 +173,8 @@ function Start-TrackingSearch {
     }
     if ($script:App.Tracking.EndFixed) { Show-TrackingEnd } else { Reset-TrackingEnd -Now $period.End }
     Set-ShellStatus 'Searching message tracking logs...'
+    # When this one cannot start, an earlier search still runs and its answer still comes
+    $was = $ui.LblBusy.Visibility
     $ui.LblBusy.Visibility = 'Visible'
     $scope = Get-ShellScope
     try {
@@ -190,7 +192,10 @@ function Start-TrackingSearch {
             param($err)
             Show-TrackingFailure -Reason "$err"
         }
-    } catch { Show-TrackingFailure -Reason "$_" }
+    } catch {
+        Show-TrackingFailure -Reason "$_"
+        $ui.LblBusy.Visibility = $was
+    }
 }
 
 function Set-TrackingRows {

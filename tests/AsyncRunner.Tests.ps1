@@ -24,7 +24,7 @@ Describe 'The job runner knows no controls' {
     }
 
     It 'the window passes no -Form and writes to the job log only through Write-AsyncLog' {
-        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.ps1'))
+        $gui = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'ExchangeRetry.WinForms.ps1'))
         $gui | Should -Not -Match ' -Form '
         $gui | Should -Not -Match 'JobConsole\.'
     }
@@ -107,6 +107,22 @@ Describe 'Order of events' {
         $null = Start-AsyncJob -Name 'A' -ScriptBlock { 'x' } -OnComplete { param($r) $script:Events.Add("callback $r") }
         Wait-AllJobs
         $script:Events | Should -Be @('callback x')
+    }
+
+    It 'the session a job opened is removed before its runspace goes, a disconnected one is left, also after <Case>' -TestCases @(
+        @{ Case = 'an answer'; End = { 1 }; Want = 'callback 1' }, @{ Case = 'a failure'; End = { throw 'boom' }; Want = 'error boom' }
+    ) {
+        $seen = [System.Collections.ArrayList]::Synchronized([System.Collections.ArrayList]::new())
+        $null = Start-AsyncJob -Name 'A' -Parameters @{ Seen = $seen; End = "$End" } -ScriptBlock {
+            param($Seen, $End)
+            $global:Seen = $Seen
+            function global:Get-PSSession { [PSCustomObject]@{ Name = 'session 1'; State = 'Opened' }; [PSCustomObject]@{ Name = 'session 2'; State = 'Disconnected' } }
+            function global:Remove-PSSession { process { [void]$global:Seen.Add("removed $($_.Name)") } }
+            & ([scriptblock]::Create($End))
+        } -OnComplete { param($r) $script:Events.Add("callback $r") } -OnError { param($e) $script:Events.Add("error $e") }
+        Wait-AllJobs
+        $seen | Should -Be 'removed session 1'
+        $script:Events[-1] | Should -Be $Want
     }
 
     It 'a job runspace has the view functions' {

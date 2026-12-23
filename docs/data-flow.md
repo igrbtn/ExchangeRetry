@@ -50,7 +50,7 @@ Details that matter:
   when the click handler's local variables are gone. Everything a callback needs from
   the click (server, queue identity, NDR flag, report type) goes into
   `Start-Request -State @{...}` and arrives as the second callback parameter:
-  `param($result, $state)`. A Pester test checks every callback in ExchangeRetry.ps1.
+  `param($result, $state)`. Pester tests check every callback of both windows.
 - **Job runspace init** (`New-AsyncInitScript`): lib files, then the snap-in when one
   is registered, else the remoting module. The module is imported by its .psd1/.psm1
   file path, so a TEMP path with `[ ]` works. A failed load is written to the job
@@ -110,6 +110,13 @@ Populate Scope combo
               v      v            v
               per-message result -> operator log, status bar
 ```
+
+Resume Selected, in the old window Retry Selected (`Invoke-MessageRetry`, `RetryMessage` in the operator log), reads the status of each message and sends
+Resume-Message only for a suspended one: Exchange resumes no other. Any other message is
+left as it was and logged as `SKIPPED: not suspended (status <Status>)`. When the status
+cannot be read, or is PendingSuspend, Resume-Message is sent and logged as `SENT`, without
+a claim that it had an effect. A message in status Ready (the usual one, also in a queue in
+status Retry) or Retry waits for its queue: Retry Queue.
 
 Queue actions (toolbar and queue context menu): Retry Queue, Suspend Queue,
 Resume Queue (`Invoke-QueueRetry` / `Invoke-QueueSuspend` / `Invoke-QueueResume`).

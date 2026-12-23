@@ -8,7 +8,7 @@
     the window. Its own timers fell silent while the mouse rested over a table
     (docs/gui-wpf.md, 4.3), so none is used here.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 function Initialize-Shell {
@@ -28,6 +28,8 @@ function Initialize-Shell {
         Settings        = $Settings
         # Set when the window closes: work posted before that must not run any more
         Closing         = $false
+        # Set when the window opens: before that no action can have begun
+        Opened          = $false
         Poller          = $null
         RefreshInterval = [timespan]::FromSeconds($(if ($seconds -gt 0) { $seconds } else { 30 }))
         NextRefresh     = [datetime]::MaxValue
@@ -541,6 +543,7 @@ function Show-ShellWindow {
     $dispatcher.add_UnhandledException($onError)
     try {
         Start-ShellPoller
+        $script:App.Opened = $true
         [void]$script:App.Window.ShowDialog()
     } finally {
         Close-Shell

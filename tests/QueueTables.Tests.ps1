@@ -162,7 +162,7 @@ Describe 'The end of an action is in the operator log' {
     It 'a message the job said nothing about is an error with an entry' {
         $state = (New-MessageActionRequest -Action 'RetryMessage' -Identity 'EX1\3\1', 'EX1\3\2').State
         $v = Complete-QueueAction -State $state -Result @([PSCustomObject]@{ Identity = 'EX1\3\1'; Success = $true })
-        "$($v.Level)|$($v.Status)" | Should -Be 'Error|RetryMessage: 1 ok, 0 failed, 1 unknown - no result returned'
+        "$($v.Level)|$($v.Status)" | Should -Be 'Error|RetryMessage: 1 resumed, 0 failed, 1 unknown - no result returned'
         $script:Log | Should -Be 'RetryMessage|EX1\3\1|OK', 'RetryMessage|EX1\3\2|UNKNOWN: no result returned'
     }
 
@@ -171,7 +171,7 @@ Describe 'The end of an action is in the operator log' {
         Mock Write-AsyncLog {}
         $state = (New-MessageActionRequest -Action 'RetryMessage' -Identity 'EX1\3\1', 'EX1\3\2').State
         $v = Complete-QueueAction -State $state -Result @('stray'; 'EX1\3\1', 'EX1\3\2' | ForEach-Object { if ($_ -eq 'stray') { $_ } else { [PSCustomObject]@{ Identity = $_; Success = $true } } })
-        "$($v.Level)|$($v.Status)" | Should -Be 'Warning|RetryMessage: 2 message(s) processed. Operator log NOT written for 1 of 2, see Jobs'
+        "$($v.Level)|$($v.Status)" | Should -Be 'Warning|RetryMessage: 2 resumed. Operator log NOT written for 1 of 2, see Jobs'
         $script:Log | Should -Be 'EX1\3\2|OK'
     }
 

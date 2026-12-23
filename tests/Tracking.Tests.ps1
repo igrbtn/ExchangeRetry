@@ -210,6 +210,17 @@ Describe 'Handlers of the Message Tracking tab' {
             "$($script:Tab.GridTracking.Items.Count) $($script:App.Tracking.Events.Count) $($script:Tab.LblBusy.Visibility) $(& $script:Enabled)" | Should -Be '0 0 Collapsed 000000'
         }
 
+        It 'a search that cannot start leaves the mark of the one that still runs' {
+            & $script:Open
+            & $script:Click 'BtnSearch'
+            $script:StartFails = 'no runspace'
+            & $script:Click 'BtnSearch'
+            & $script:Head | Should -Match 'SEARCH FAILED.*no runspace'
+            $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
+            & $script:Refuse 'MessageTracking' 'down'
+            $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'
+        }
+
         It 'Disconnect takes the rows, not the fields; Escape empties the four texts, Ctrl+F goes to the first' {
             & $script:Open
             foreach ($f in 'TxtMessageId', 'TxtSender', 'TxtRecipient', 'TxtSubject') { $script:Tab[$f].Text = 'x' }

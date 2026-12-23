@@ -3,7 +3,8 @@
 .SYNOPSIS
     Core Exchange transport functions library.
 .DESCRIPTION
-    Dot-sourced by ExchangeRetry.ps1 (GUI) and ExchangeTrace.ps1 (CLI).
+    Dot-sourced by ExchangeRetry.ps1 and ExchangeRetry.WinForms.ps1 (windows) and by
+    ExchangeTrace.ps1 (CLI).
     All functions return data only - no Write-Host.
 #>
 
@@ -1049,6 +1050,16 @@ function Invoke-QueueResume {
 }
 
 function Invoke-MessageRetry {
+    <#
+    .SYNOPSIS
+        Resume-Message with a result object per message. Exchange resumes only a
+        message in status Suspended, so any other is left alone and reported as
+        Skipped (Success = $false) with its Status.
+    .DESCRIPTION
+        Unsure: Resume-Message was sent without knowing that the message was
+        suspended, because its status could not be read or was still PendingSuspend.
+        Error then says why.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -1056,21 +1067,25 @@ function Invoke-MessageRetry {
     )
 
     $results = foreach ($id in $MessageIdentities) {
-        try {
-            Resume-Message -Identity $id -Confirm:$false -ErrorAction Stop
-            [PSCustomObject]@{
-                Identity = $id
-                Success  = $true
-                Error    = $null
+        $r = [PSCustomObject]@{ Identity = $id; Success = $false; Skipped = $false; Unsure = $false; Status = ''; Error = $null }
+        $unread = 'no status returned'
+        try { $r.Status = "$((Get-Message -Identity $id -ErrorAction Stop | Select-Object -First 1).Status)" }
+        catch { $unread = $_.Exception.Message }
+        if ($r.Status -and $r.Status -notin 'Suspended', 'PendingSuspend') {
+            $r.Skipped = $true
+            $r.Error = "not suspended (status $($r.Status)), left as it was"
+        } else {
+            try {
+                Resume-Message -Identity $id -Confirm:$false -ErrorAction Stop
+                $r.Success = $true
+                if ($r.Status -ne 'Suspended') {
+                    $r.Unsure = $true
+                    $r.Error = if ($r.Status) { "status before was $($r.Status)" } else { "status before not read: $unread" }
+                }
             }
+            catch { $r.Error = $_.Exception.Message }
         }
-        catch {
-            [PSCustomObject]@{
-                Identity = $id
-                Success  = $false
-                Error    = $_.Exception.Message
-            }
-        }
+        $r
     }
 
     return $results

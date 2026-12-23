@@ -10,7 +10,7 @@
         |
         v
   +------------------+     +------------------+
-  | Receive          |     | Protocol Logs    |  <-- Tab: Protocol Logs
+  | Receive          |     | Protocol Logs    |  <-- Tab: Logs, Protocol
   | Connector        |---->| (SMTP Receive)   |      Parse & filter
   | (SMTP/TLS)       |     +------------------+
   +------------------+
@@ -39,7 +39,7 @@
         |
         v
   +------------------+     +------------------+
-  | Send             |     | Protocol Logs    |  <-- Tab: Protocol Logs
+  | Send             |     | Protocol Logs    |  <-- Tab: Logs, Protocol
   | Connector        |---->| (SMTP Send)      |      Parse & filter
   | (SMTP/TLS)       |     +------------------+
   +------------------+
@@ -59,7 +59,7 @@
   +------------------+
 
   +------------------+
-  | Transport Logs   |     <-- Tab: Log Search
+  | Transport Logs   |     <-- Tab: Logs, Text search
   | (connectivity,   |         Text search with
   |  routing, any)   |         context display
   +------------------+
@@ -68,8 +68,8 @@
 ## Two windows, one core (since v0.8.0)
 
 ```
-  ExchangeRetry.ps1 (WinForms)          ExchangeRetry.Wpf.ps1 (WPF)
-  all tabs, the working tool            all seven tabs   
+  ExchangeRetry.WinForms.ps1            ExchangeRetry.ps1 (WPF)
+  nine tabs, the way back               seven tabs, the working tool
         |                                     |
   lib/AsyncRunnerWinForms.ps1           gui/XamlLoader.ps1, gui/Dialogs.ps1,
   Jobs panel, WinForms timer            gui/Shell.ps1, gui/tabs, gui/xaml
@@ -80,9 +80,10 @@
   AppState, Requests, Views, AsyncRunner, Monitoring, Core, Diagnostics
 ```
 
-Plan of the move: `docs/gui-wpf.md`, section 8.3.
+Since v0.9.0 `ExchangeRetry.ps1` opens the WPF window. Plan of the move: `docs/gui-wpf.md`, section 8.3. For messages its Queues tab has Resume Selected where the old window says Retry Selected; both call `Invoke-MessageRetry`.
+Where the functions of the nine tabs are now: README, "Where is it now".
 
-## GUI Tab Structure
+## Tab structure of the old window (ExchangeRetry.WinForms.ps1)
 
 ```
 +------------------------------------------------------------------+

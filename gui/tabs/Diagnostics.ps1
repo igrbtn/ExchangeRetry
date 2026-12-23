@@ -7,7 +7,7 @@
     its result and the domain stay over Connect and Disconnect. Rules and certificates
     are those of the connected server.
 .NOTES
-    Version: 0.8.5
+    Version: 0.9.0
 #>
 
 function Initialize-DiagnosticsTab {
@@ -113,6 +113,8 @@ function Start-DnsCheck {
     $domain = "$($ui.CmbDomain.Text)".Trim()
     if (-not $domain) { Set-ShellStatus 'DNS: enter a domain first'; return }
     Set-ShellStatus "DNS check: $domain..."
+    # When this one cannot start, an earlier check still runs and its answer still comes
+    $was = @{ Text = $ui.LblDnsBusy.Text; Visibility = $ui.LblDnsBusy.Visibility }
     $ui.LblDnsBusy.Text = "Checking $domain..."
     $ui.LblDnsBusy.Visibility = 'Visible'
     try {
@@ -130,7 +132,10 @@ function Start-DnsCheck {
             param($err, $state)
             Show-DnsFailure -Domain $state.Domain -Reason "$err"
         }
-    } catch { Show-DnsFailure -Domain $domain -Reason "$_" }
+    } catch {
+        Show-DnsFailure -Domain $domain -Reason "$_"
+        foreach ($name in $was.Keys) { $ui.LblDnsBusy.$name = $was[$name] }
+    }
 }
 
 function Show-DnsFailure {
@@ -158,7 +163,9 @@ function Update-Rules {
     param()
     if (-not $script:AppState.Connected) { Set-ShellStatus 'Transport rules: connect to a server first'; return }
     Set-ShellStatus 'Loading transport rules...'
-    $script:App.Ui.Diagnostics.LblRulesBusy.Visibility = 'Visible'
+    $busy = $script:App.Ui.Diagnostics.LblRulesBusy
+    $was = $busy.Visibility
+    $busy.Visibility = 'Visible'
     try {
         $null = Start-Request -Request (New-TransportRulesRequest -WithTable) -State @{ Server = $script:AppState.Server } -OnComplete {
             param($result, $state)
@@ -174,7 +181,10 @@ function Update-Rules {
             param($err)
             Show-RulesFailure -Reason "$err"
         }
-    } catch { Show-RulesFailure -Reason "$_" }
+    } catch {
+        Show-RulesFailure -Reason "$_"
+        $busy.Visibility = $was
+    }
 }
 
 function Show-RulesFailure {
@@ -209,7 +219,9 @@ function Update-Certificates {
     param()
     if (-not $script:AppState.Connected) { Set-ShellStatus 'Certificates: connect to a server first'; return }
     Set-ShellStatus 'Loading certificates...'
-    $script:App.Ui.Diagnostics.LblCertsBusy.Visibility = 'Visible'
+    $busy = $script:App.Ui.Diagnostics.LblCertsBusy
+    $was = $busy.Visibility
+    $busy.Visibility = 'Visible'
     try {
         $null = Start-Request -Request (New-CertificatesRequest -WithTable -Server $script:AppState.Server) -State @{ Server = $script:AppState.Server } -OnComplete {
             param($result, $state)
@@ -227,7 +239,10 @@ function Update-Certificates {
             param($err)
             Show-CertificatesFailure -Reason "$err"
         }
-    } catch { Show-CertificatesFailure -Reason "$_" }
+    } catch {
+        Show-CertificatesFailure -Reason "$_"
+        $busy.Visibility = $was
+    }
 }
 
 function Show-CertificatesFailure {
