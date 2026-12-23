@@ -615,16 +615,17 @@ function Confirm-LoggingChange {
     if ($reason) { Show-LoggingRefusal -What $Ask.What -Reason $reason; return }
 
     $text = "$($Ask.What) for $($view.Connectors.Count) connector(s) on $($Ask.Click.Server) is running. Enable and Disable are off until it has ended"
-    $script:App.Logs.Change = @{ Stamp = $Ask.Click; Text = $text; At = Get-Date }
-    Show-LoggingState
-    Show-LoggingAction -Text $text -Owner $Ask.Click
     try {
+        # Only the end of this change takes the lock away, so nothing may fail outside of the try
+        $script:App.Logs.Change = @{ Stamp = $Ask.Click; Text = $text; At = Get-Date }
+        Show-LoggingState
+        Show-LoggingAction -Text $text -Owner $Ask.Click
         $null = Start-Request -Request $request -Stamp $Ask.Click -State $request.State -OnComplete {
             param($result, $state)
-            Complete-LoggingChange -View (Complete-QueueAction -State $state -Result @($result)) -Stamp $state.Stamp
+            Complete-LoggingChange -View (Get-LoggingOutcome -State $state -Result @($result)) -Stamp $state.Stamp
         } -OnError {
             param($err, $state)
-            Complete-LoggingChange -View (Complete-QueueAction -State $state -Failed -Reason "$err") -Stamp $state.Stamp
+            Complete-LoggingChange -View (Get-LoggingOutcome -State $state -Failed -Reason "$err") -Stamp $state.Stamp
         }
     } catch {
         # Start-Request has written the operator log
@@ -640,6 +641,15 @@ function Show-LoggingAction {
     $ui.LblAction.Text = ConvertTo-ShellLine "$($At.ToString('HH:mm:ss')) $Text"
     $ui.LblAction.Tag = $Level
     $ui.BoxAction.Visibility = 'Visible'
+}
+
+function Get-LoggingOutcome {
+    # Writes the operator log and gives the view of the outcome, a view also when that fails:
+    # without one the buttons would stay locked
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$State, [array]$Result = @(), [switch]$Failed, [string]$Reason)
+    try { Complete-QueueAction @PSBoundParameters }
+    catch { [PSCustomObject]@{ Status = "$($State.Action): outcome unknown, $_"; Level = 'Error' } }
 }
 
 function Complete-LoggingChange {
