@@ -11,7 +11,7 @@
     A change of the logging reads the state first, asks with the names of the connectors,
     and changes those and no others.
 .NOTES
-    Version: 0.9.2
+    Version: 0.9.3
 #>
 
 function Initialize-LogsTab {
@@ -159,9 +159,10 @@ function Show-LogPathNote {
     $l = $script:App.Logs
     $ui = $script:App.Ui.Logs
     $type = $l.Modes[$l.Mode].Type
+    $problem = Get-LogPathProblem -Paths $script:App.LogPaths -LogType $type
     $wrong = $true
     $ui.LblPath.Text = if ($l.PathError) { $l.PathError }
-        elseif ($type -ne 'Custom...' -and $script:App.LogPaths -and -not (Get-LogTypePath -Paths $script:App.LogPaths -LogType $type)) { "$($script:App.LogPaths['ServerName']) has no path for $type" }
+        elseif ($problem) { ConvertTo-ShellLine $problem }
         else { $wrong = $false; if ($script:AppState.Connected -and -not $script:App.LogPaths) { 'Reading the log paths of the server...' } else { '' } }
     $ui.LblPath.Tag = if ($wrong) { 'Error' } else { '' }
 }
@@ -452,10 +453,10 @@ function Export-ShownLog {
 # --- Protocol logging --------------------------------------------------------
 
 function Get-ShownLogType {
-    # Connector type of the chosen log, as lib/ names it
+    # The chosen log as lib/ names it: 'Frontend Receive Protocol' is FrontendReceiveProtocol
     [CmdletBinding()]
     param()
-    if ($script:App.Logs.Modes.Protocol.Type -eq 'Send Protocol') { 'SendProtocol' } else { 'ReceiveProtocol' }
+    $script:App.Logs.Modes.Protocol.Type -replace ' '
 }
 
 function Show-LoggingState {
@@ -476,7 +477,9 @@ function Show-LoggingState {
     }
     foreach ($label in $ui.LblLoggingOn, $ui.LblLoggingOff) { $label.Visibility = if ($label.Text) { 'Visible' } else { 'Collapsed' } }
     $ui.BtnCheckLogging.IsEnabled = $script:AppState.Connected
-    foreach ($button in $ui.BtnEnableLogging, $ui.BtnDisableLogging) { $button.IsEnabled = $script:AppState.Connected -and -not $l.Change }
+    # No connector sets the send log of the Front End service
+    $canChange = $script:AppState.Connected -and -not $l.Change -and (Get-ShownLogType) -ne 'FrontendSendProtocol'
+    foreach ($button in $ui.BtnEnableLogging, $ui.BtnDisableLogging) { $button.IsEnabled = $canChange }
 }
 
 function Set-LoggingState {

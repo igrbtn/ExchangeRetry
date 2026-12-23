@@ -35,11 +35,12 @@ BeforeAll {
         $dir
     }
     $script:Smtp = { param([string]$Mark, [int[]]$Number) $script:Head; foreach ($n in $Number) { "2026-12-22T09:00:0$($n % 10).000Z,EX1\Internet,08DE,$n,>,EHLO $Mark$n," } }
-    $script:NewPaths = { param([string]$Server) [PSCustomObject]@{ ServerName = $Server; SendProtocolLog = "$Server-send"; ReceiveProtocolLog = "$Server-recv"; ConnectivityLog = "$Server-conn"; MessageTrackingLog = "$Server-track"; RoutingTableLog = ''; PipelineTracingPath = "$Server-pipe" } }
+    $script:NewPaths = { param([string]$Server) [PSCustomObject]@{ ServerName = $Server; SendProtocolLog = "$Server-send"; ReceiveProtocolLog = "$Server-recv"; ConnectivityLog = "$Server-conn"; MessageTrackingLog = "$Server-track"; RoutingTableLog = ''; PipelineTracingPath = "$Server-pipe"; FrontendSendProtocolLog = "$Server-fsend"; FrontendReceiveProtocolLog = "$Server-frecv"; FrontendConnectivityLog = "$Server-fconn"; FrontendError = '' } }
 
     # --- Exchange ----------------------------------------------------------------
-    # Connectors as 'name level'; Set-* changes them, except those named in Refuse
-    $script:NewConnector = { param([string]$Text) $n, $l = $Text -split '=', 2; [PSCustomObject]@{ Identity = "id:$n"; Name = $n; ProtocolLoggingLevel = $l } }
+    # Connectors as 'name=level' or 'name=level=role'; Set-* changes them, except those named in Refuse
+    $script:NewConnector = { param([string]$Text) $n, $l, $r = $Text -split '='; [PSCustomObject]@{ Identity = "id:$n"; Name = $n; ProtocolLoggingLevel = $l; TransportRole = $(if ($null -eq $r) { 'HubTransport' } else { $r }) } }
+    function Get-FrontendTransportService { [CmdletBinding()] param($Identity) if ($script:FrontFails) { throw $script:FrontFails }; [PSCustomObject]@{ Name = $Identity; IntraOrgConnectorProtocolLoggingLevel = $script:FrontLevel } }
     function Get-TransportService { param($Identity) [PSCustomObject]@{ Name = $Identity; ConnectivityLogEnabled = $true; MessageTrackingLogEnabled = $true; PipelineTracingEnabled = $false } }
     function Get-SendConnector { [CmdletBinding()] param() if ($script:SendFails) { throw $script:SendFails }; $script:Send }
     function Get-ReceiveConnector { [CmdletBinding()] param($Server) $script:Receive }
@@ -110,7 +111,7 @@ BeforeAll {
         & $script:Reset
         $script:Jobs = @(); $script:Later = @(); $script:Asked = @(); $script:Say = $true; $script:WhileOpen = $null
         $script:SaveTo = $null; $script:SaveName = $null; $script:Folder = $null
-        $script:Sets = @(); $script:RefuseSet = @(); $script:SendFails = $null
+        $script:Sets = @(); $script:RefuseSet = @(); $script:SendFails = $null; $script:FrontFails = $null; $script:FrontLevel = 'Verbose'
         $script:Send = @((& $script:NewConnector 'Internet=Verbose'), (& $script:NewConnector 'Partner=None'), (& $script:NewConnector 'Fax=None'))
         $script:Receive = @((& $script:NewConnector 'Default=None'), (& $script:NewConnector 'Relay=None'))
         Initialize-LogsTab -XamlRoot 'x'
@@ -462,13 +463,56 @@ Describe 'Handlers of the Logs tab' {
             & $script:Type 'Receive Protocol'
             $script:Tab.TxtPath.Text | Should -Be 'EX1-recv'
             & $script:Mode 2
-            $script:Tab.CmbType.Items.List -join ',' | Should -Be 'Send Protocol,Receive Protocol,Message Tracking,Connectivity,Routing Table,Pipeline Tracing,Custom...'
-            foreach ($t in @('Message Tracking', 'track'), @('Connectivity', 'conn'), @('Pipeline Tracing', 'pipe'), @('Send Protocol', 'send')) {
+            $script:Tab.CmbType.Items.List -join ',' | Should -Be 'Send Protocol,Receive Protocol,Frontend Send Protocol,Frontend Receive Protocol,Message Tracking,Connectivity,Frontend Connectivity,Routing Table,Pipeline Tracing,Custom...'
+            foreach ($t in @('Message Tracking', 'track'), @('Connectivity', 'conn'), @('Pipeline Tracing', 'pipe'), @('Frontend Send Protocol', 'fsend'), @('Frontend Receive Protocol', 'frecv'), @('Frontend Connectivity', 'fconn'), @('Send Protocol', 'send')) {
                 & $script:Type $t[0]
                 $script:Tab.TxtPath.Text | Should -Be "EX1-$($t[1])"
             }
             & $script:Mode 0
             "$($script:Tab.CmbType.SelectedItem) $($script:Tab.TxtPath.Text)" | Should -Be 'Receive Protocol EX1-recv'
+        }
+
+        It '<Type> in its mode: its path, over a connect too; one entered by hand stays' -TestCases @(
+            @{ Index = 0; Type = 'Frontend Receive Protocol'; Key = 'frecv' }, @{ Index = 0; Type = 'Frontend Send Protocol'; Key = 'fsend' }, @{ Index = 1; Type = 'Frontend Connectivity'; Key = 'fconn' }
+        ) {
+            & $script:Connect
+            & $script:Mode $Index
+            & $script:Type $Type
+            "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)" | Should -Be "EX1-$Key|"
+            & $script:Connect 'EX2'
+            "$($script:Tab.CmbType.SelectedItem) $($script:Tab.TxtPath.Text)" | Should -Be "$Type EX2-$Key"
+            $script:Tab.TxtPath.Text = 'D:\mine'
+            & $script:Connect 'EX3'
+            $script:Tab.TxtPath.Text | Should -Be 'D:\mine'
+        }
+
+        It 'Frontend paths that were not read: the reason stands at these types only, the other paths are good' {
+            & $script:Connect -NoPaths
+            $paths = & $script:NewPaths 'EX1'
+            foreach ($n in 'FrontendSendProtocolLog', 'FrontendReceiveProtocolLog', 'FrontendConnectivityLog') { $paths.$n = '' }
+            $paths.FrontendError = "no`r`naccess"
+            $null = & $script:Tell (& $script:JobOf 'LogPaths') @($paths)
+            "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)" | Should -Be 'EX1-send|'
+            foreach ($t in 'Frontend Send Protocol', 'Frontend Receive Protocol') {
+                & $script:Type $t
+                "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)|$($script:Tab.LblPath.Tag)" | Should -Be '|FRONTEND LOG PATHS UNAVAILABLE: no access|Error'
+            }
+            & $script:Mode 1
+            "$($script:Tab.TxtPath.Text)|$($script:Tab.LblPath.Text)" | Should -Be 'EX1-conn|'
+            & $script:Type 'Frontend Connectivity'
+            $script:Tab.LblPath.Text | Should -Be 'FRONTEND LOG PATHS UNAVAILABLE: no access'
+            & $script:Mode 2
+            & $script:Type 'Routing Table'
+            $script:Tab.LblPath.Text | Should -Be 'EX1 has no path for Routing Table'
+        }
+
+        It 'a server whose Front End service has no path (set to nothing) says so' {
+            & $script:Connect -NoPaths
+            $paths = & $script:NewPaths 'EX1'
+            $paths.FrontendReceiveProtocolLog = ''
+            $null = & $script:Tell (& $script:JobOf 'LogPaths') @($paths)
+            & $script:Type 'Frontend Receive Protocol'
+            $script:Tab.LblPath.Text | Should -Be 'EX1 has no path for Frontend Receive Protocol'
         }
 
         It 'Custom... keeps the path, over a connect too; a type without a path says so' {
@@ -734,10 +778,10 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 send): Internet'
             $script:Tab.LblLoggingOff.Text | Should -Be 'Not logging (2 of 3 send): Partner, Fax'
             "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOff.Tag)" | Should -Be 'Ok Warning'
-            $script:Tab.LblLogging.Text | Should -Match '^Send: 1/3 \| Recv: 0/2 \| Conn:ON \| Track:ON \| Pipe:OFF \(as of '
+            $script:Tab.LblLogging.Text | Should -Match '^Send: 1/3 \| Recv: 0/2 \| Frontend recv: 0/0 \| Conn:ON \| Track:ON \| Pipe:OFF \(as of '
             & $script:Type 'Receive Protocol'
-            $script:Tab.LblLoggingOff.Text | Should -Be 'Not logging (2 of 2 receive): Default, Relay'
-            $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (0 of 2 receive): none'
+            $script:Tab.LblLoggingOff.Text | Should -Be 'Not logging (2 of 2 transport service receive): Default, Relay'
+            $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (0 of 2 transport service receive): none'
             $script:Asked.Count | Should -Be 0
         }
 
@@ -781,10 +825,121 @@ Describe 'Handlers of the Logs tab' {
             & $script:Type 'Receive Protocol'
             $script:Receive = @(& $script:NewConnector 'Only=None')
             & $script:Act
-            $script:Asked[0] | Should -Match 'Enable protocol logging for 1 of 1 receive connector\(s\) on EX1\?'
+            $script:Asked[0] | Should -Match 'Enable protocol logging for 1 of 1 transport service receive connector\(s\) on EX1\?'
             $script:Asked[0] | Should -Not -Match 'organization'
             $null = & $script:RunJob 'Enable ReceiveProtocol'
             "$($script:Sets)|$(& $script:LogOf)" | Should -Be 'Only=Verbose|EnableReceiveProtocolLogging|EX1\Only|OK'
+        }
+
+        It '<Type>: lists, question, change and log are of the connectors of its service only' -TestCases @(
+            @{ Type = 'Frontend Receive Protocol'; Own = 'FrontendTransport'; Other = 'HubTransport'; Kind = 'frontend receive'; Name = 'FrontendReceiveProtocol'; Hint = $false }
+            @{ Type = 'Receive Protocol'; Own = 'HubTransport'; Other = 'FrontendTransport'; Kind = 'transport service receive'; Name = 'ReceiveProtocol'; Hint = $true }
+        ) {
+            $script:Receive = @((& $script:NewConnector "Other=None=$Other"), (& $script:NewConnector "Own A=None=$Own"), (& $script:NewConnector "Own B=Verbose=$Own"), (& $script:NewConnector "Own C=None=$Own"), (& $script:NewConnector "Other on=Verbose=$Other"))
+            & $script:Type $Type
+            & $script:Click 'BtnCheckLogging'
+            $null = & $script:RunJob 'CheckLogging'
+            $script:Tab.LblLoggingOn.Text | Should -Be "Logging now (1 of 3 $Kind): Own B"
+            $script:Tab.LblLoggingOff.Text | Should -Be "Not logging (2 of 3 $Kind): Own A, Own C"
+            & $script:Act
+            $script:Asked[0] | Should -Match "^Enable protocol logging for 2 of 3 $Kind connector\(s\) on EX1\?"
+            & $script:Named | Should -Be 'Own A: None -> Verbose,Own C: None -> Verbose'
+            $script:Asked[0] | Should -Not -Match 'Other|organization'
+            $script:Asked[0] -match 'Frontend connectors are not part of this' | Should -Be $Hint
+            $null = & $script:RunJob "Enable $Name"
+            $script:Sets -join ',' | Should -Be 'Own A=Verbose,Own C=Verbose'
+            & $script:LogOf | Should -Be @("Enable${Name}Logging|EX1\Own A|OK", "Enable${Name}Logging|EX1\Own C|OK")
+            & $script:Act 'BtnDisableLogging'
+            $null = & $script:RunJob "Disable $Name"
+            ($script:Receive | ForEach-Object { "$($_.Name)=$($_.ProtocolLoggingLevel)" }) -join ',' | Should -Be 'Other=None,Own A=None,Own B=None,Own C=None,Other on=Verbose'
+        }
+
+        It 'a server with connectors of one service only: the other type has none, and says which' {
+            $script:Receive = @(& $script:NewConnector 'Front=None=FrontendTransport')
+            & $script:Type 'Receive Protocol'
+            & $script:Act
+            "$($script:Tab.LblLoggingOn.Text)|$($script:Tab.LblAction.Text)" | Should -Match '^There are no transport service receive connectors\|.*nothing was changed, there are no transport service receive connectors$'
+            $script:Asked.Count | Should -Be 0
+        }
+
+        It 'Frontend Send Protocol: the level of the service is shown, Enable and Disable are off for this type only' {
+            & $script:Type 'Frontend Send Protocol'
+            $script:Tab.LblLogging.Text | Should -Be 'State of the Front End service not read yet'
+            "$($script:Tab.BtnCheckLogging.IsEnabled) $($script:Tab.BtnEnableLogging.IsEnabled) $($script:Tab.BtnDisableLogging.IsEnabled)" | Should -Be 'True False False'
+            & $script:Click 'BtnCheckLogging'
+            $null = & $script:RunJob 'CheckLogging'
+            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)" | Should -Be 'Ok Front End service on EX1, to the mailbox servers: Verbose (IntraOrgConnectorProtocolLoggingLevel)'
+            $script:Tab.LblLoggingOff.Text | Should -Match '^No connector sets this, so Enable and Disable are off'
+            $script:FrontLevel = 'None'
+            & $script:Click 'BtnCheckLogging'
+            $null = & $script:RunJob 'CheckLogging'
+            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)" | Should -Match '^Warning .*: None \('
+            "$($script:Tab.BtnEnableLogging.IsEnabled) $($script:Tab.BtnDisableLogging.IsEnabled)" | Should -Be 'False False'
+            & $script:Type 'Frontend Receive Protocol'
+            "$($script:Tab.BtnEnableLogging.IsEnabled) $($script:Tab.BtnDisableLogging.IsEnabled)" | Should -Be 'True True'
+        }
+
+        It 'the Front End service that was not read is unknown, and does not hide the connectors' {
+            $script:FrontFails = 'front denied'
+            & $script:Type 'Frontend Send Protocol'
+            & $script:Click 'BtnCheckLogging'
+            $null = & $script:RunJob 'CheckLogging'
+            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)$($script:Tab.LblLoggingOff.Text)" | Should -Be 'Error Front End service NOT READ: front denied'
+            & $script:Type 'Send Protocol'
+            $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 send): Internet'
+        }
+
+        It '<Type>, a connector with the role "<Role>": the list is unknown, and nothing is asked' -TestCases @(
+            foreach ($role in '', ' ', '16384', 'Mailbox') {
+                @{ Role = $role; Type = 'Frontend Receive Protocol'; Kind = 'Frontend receive' }
+                @{ Role = $role; Type = 'Receive Protocol'; Kind = 'Transport service receive' }
+            }
+        ) {
+            $script:Receive = @((& $script:NewConnector 'Front=None=FrontendTransport'), (& $script:NewConnector 'Hub=None'), (& $script:NewConnector "Odd=None=$Role"))
+            & $script:Type $Type
+            & $script:Act
+            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)" | Should -Be "Error $Kind connectors NOT READ: the transport role was not read for Odd"
+            $script:Asked.Count | Should -Be 0
+            $script:Tab.LblAction.Text | Should -Match 'nothing was changed, the transport role was not read for Odd'
+        }
+
+        It 'only roles that are bare numbers: unknown, not "there are no connectors"' {
+            $script:Receive = @((& $script:NewConnector 'A=None=16384'), (& $script:NewConnector 'B=None=32'))
+            & $script:Type 'Frontend Receive Protocol'
+            & $script:Click 'BtnCheckLogging'
+            $null = & $script:RunJob 'CheckLogging'
+            $script:Tab.LblLoggingOn.Text | Should -Be 'Frontend receive connectors NOT READ: the transport role was not read for A, B'
+        }
+
+        It '<Type>, a connector whose role becomes "<Then>" under the open question: none is changed' -TestCases @(
+            @{ Type = 'Frontend Receive Protocol'; Own = 'FrontendTransport'; Then = 'HubTransport'; Service = 'Front End' }
+            @{ Type = 'Receive Protocol'; Own = 'HubTransport'; Then = 'FrontendTransport'; Service = 'Transport service' }
+            @{ Type = 'Receive Protocol'; Own = 'HubTransport'; Then = ''; Service = 'Transport service' }
+        ) {
+            $script:Receive = @((& $script:NewConnector "A=None=$Own"), (& $script:NewConnector "B=None=$Own"))
+            & $script:Type $Type
+            $script:WhileOpen = { $script:WhileOpen = $null; $script:Receive[1].TransportRole = $Then }
+            & $script:Act
+            & $script:Named | Should -Be 'A: None -> Verbose,B: None -> Verbose'
+            $null = & $script:RunJob "Enable $($Type -replace ' ')"
+            $script:Sets.Count | Should -Be 0
+            $log = @(& $script:LogOf)
+            $log.Count | Should -Be 2
+            foreach ($line in $log) { $line | Should -Match "FAILED: connector\(s\) not found among the $Service connectors any more, or its role was not read: B; nothing was changed" }
+        }
+
+        It '<From>, then <To> before the question: the request is for the type of the click' -TestCases @(
+            @{ From = 'Frontend Receive Protocol'; To = 'Receive Protocol'; Want = 'FrontendReceiveProtocol True Front' }
+            @{ From = 'Receive Protocol'; To = 'Frontend Receive Protocol'; Want = 'ReceiveProtocol True Default' }
+        ) {
+            $script:Receive = @((& $script:NewConnector 'Default=None'), (& $script:NewConnector 'Front=None=FrontendTransport'))
+            & $script:Type $From
+            & $script:Click 'BtnEnableLogging'
+            & $script:Type $To
+            $null = & $script:RunJob 'CheckLogging'
+            & $script:RunLater
+            $p = $script:Jobs[-1].Parameters
+            "$($p.LogType) $($p.Enabled) $($p.Connector -join ',')" | Should -Be $Want
         }
 
         It 'the question is not asked from the callback, and No changes nothing' {
@@ -1279,13 +1434,23 @@ Describe 'Changing connectors one by one' {
         $script:Say = { param($Result) @($Result | ForEach-Object { "$($_.Identity) $($_.Success) $($_.Error)".Trim() }) -join '; ' }
     }
     BeforeEach {
-        $script:Both = @(foreach ($s in 'EX1', 'EX2') { foreach ($n in 'Default', 'Relay') { [PSCustomObject]@{ Identity = "$s\$n"; Name = $n; Server = $s } } })
+        $script:Both = @(foreach ($s in 'EX1', 'EX2') { foreach ($n in 'Default', 'Relay') { [PSCustomObject]@{ Identity = "$s\$n"; Name = $n; Server = $s; TransportRole = 'HubTransport' } } })
         $script:Touched = @(); $script:Refuse = ''; $script:Silent = $false; $script:ReadStops = ''
     }
 
     It 'receive connectors of the same name on another server are left alone' {
         & $script:Say (& $script:Set 'ReceiveProtocol' 'Default', 'Relay') | Should -Be 'Default True; Relay True'
         $script:Touched -join ',' | Should -Be 'EX2\Default,EX2\Relay'
+    }
+
+    It 'a connector that left the Front End service since the question: none is changed' {
+        foreach ($c in $script:Both) { if ($c.Name -eq 'Default') { $c.TransportRole = 'FrontendTransport' } }
+        & $script:Say (& $script:Set 'FrontendReceiveProtocol' 'Default', 'Relay') | Should -Match '^Default False connector\(s\) not found among the Front End connectors any more, or its role was not read: Relay; nothing was changed; Relay False'
+        $script:Touched.Count | Should -Be 0
+        & $script:Say (& $script:Set 'FrontendReceiveProtocol' 'Default') | Should -Be 'Default True'
+        $script:Touched -join ',' | Should -Be 'EX2\Default'
+        # Send connectors have no role
+        & $script:Say (& $script:Set 'SendProtocol' 'Old') | Should -Be 'Old False connector(s) not found any more: Old; nothing was changed'
     }
 
     It '<LogType>: one that fails without ending the call has failed, the other is done; no text: <Quiet>' -TestCases @(
@@ -1316,6 +1481,66 @@ Describe 'Changing connectors one by one' {
     ) {
         { Set-TransportLogging -Server 'EX2' -Enabled $true -ErrorAction Stop @With } | Should -Throw "*'$Bad'*"
         $script:Touched.Count | Should -Be 0
+    }
+}
+
+Describe 'Log paths of a server' {
+    BeforeAll {
+        function Get-TransportService { [CmdletBinding()] param($Identity) [PSCustomObject]@{ Name = $script:Host1; SendProtocolLogPath = 'C:\Logs\Hub\Send'; ReceiveProtocolLogPath = 'D:\Hub\Receive'; ConnectivityLogPath = 'C:\Logs\Hub\Conn' } }
+        function Get-FrontendTransportService { [CmdletBinding()] param($Identity) $script:AskedFront += "$Identity"; & $script:Front }
+        $script:Path3 = { param($p) "$($p.FrontendSendProtocolLog)|$($p.FrontendReceiveProtocolLog)|$($p.FrontendConnectivityLog)|$($p.FrontendError)" }
+    }
+    BeforeEach {
+        $script:Host1 = 'EX1'; $script:AskedFront = @()
+        $script:Front = { [PSCustomObject]@{ Name = 'EX1'; SendProtocolLogPath = 'C:\Logs\Front\Send'; ReceiveProtocolLogPath = 'E:\Front\Receive'; ConnectivityLogPath = 'C:\Logs\Front\Conn' } }
+    }
+
+    It 'the Frontend paths are those of the Front End service of the same server, as a share' {
+        $p = Get-TransportLogPaths -Server 'ex1.lab'
+        & $script:Path3 $p | Should -Be '\\EX1\C$\Logs\Front\Send|\\EX1\E$\Front\Receive|\\EX1\C$\Logs\Front\Conn|'
+        "$($p.SendProtocolLog)|$($p.ReceiveProtocolLog)|$($p.ConnectivityLog)" | Should -Be '\\EX1\C$\Logs\Hub\Send|\\EX1\D$\Hub\Receive|\\EX1\C$\Logs\Hub\Conn'
+        $script:AskedFront -join ',' | Should -Be 'EX1'
+    }
+
+    It 'on the server itself they stay local' {
+        $script:Host1 = 'localhost'
+        (Get-TransportLogPaths -Server 'localhost').FrontendReceiveProtocolLog | Should -Be 'E:\Front\Receive'
+    }
+
+    It 'a path the server does not have is empty, without a reason' {
+        $script:Front = { [PSCustomObject]@{ Name = 'EX1'; SendProtocolLogPath = $null; ReceiveProtocolLogPath = 'E:\R'; ConnectivityLogPath = $null } }
+        & $script:Path3 (Get-TransportLogPaths -Server 'EX1') | Should -Be '|\\EX1\E$\R||'
+    }
+
+    It 'a Front End service that <What>: the reason, and the other paths all the same' -TestCases @(
+        @{ What = 'cannot be read'; Front = { throw 'denied' }; Reason = 'denied' }
+        @{ What = 'reports an error only'; Front = { Write-Error 'not found' }; Reason = 'not found' }
+        @{ What = 'answers nothing'; Front = {}; Reason = 'EX1 returned no Front End Transport service' }
+        @{ What = 'fails without a text'; Front = { throw [System.Exception]::new('') }; Reason = '' }
+    ) {
+        $script:Front = $Front
+        $p = Get-TransportLogPaths -Server 'EX1'
+        # 5.1 shows the type of an exception without a text, 7 shows nothing
+        & $script:Path3 $p | Should -Match "^\|\|\|$(if ($Reason) { $Reason } else { '(no reason given|System\.Exception)' })$"
+        $p.SendProtocolLog | Should -Be '\\EX1\C$\Logs\Hub\Send'
+    }
+
+    It 'the logging level is that of the Front End service of the server that answered' {
+        $script:Front = { [PSCustomObject]@{ IntraOrgConnectorProtocolLoggingLevel = 'Verbose' } }
+        $s = Get-TransportLoggingStatus -Server 'ex1.lab'
+        "$($s.FrontendIntraOrgLevel)|$($s.FrontendError)|$($script:AskedFront -join ',')" | Should -Be 'Verbose||EX1'
+    }
+
+    It 'a logging level that <What>: the reason, and the rest of the state all the same' -TestCases @(
+        @{ What = 'cannot be read'; Front = { throw 'denied' }; Reason = 'denied' }
+        @{ What = 'comes with an error only'; Front = { Write-Error 'not found' }; Reason = 'not found' }
+        @{ What = 'is missing'; Front = { [PSCustomObject]@{ Name = 'EX1' } }; Reason = 'the server returned no logging level' }
+        @{ What = 'gets no answer'; Front = {}; Reason = 'the server returned no logging level' }
+        @{ What = 'fails without a text'; Front = { throw [System.Exception]::new('') }; Reason = '(no reason given|System\.Exception)' }
+    ) {
+        $script:Front = $Front
+        $s = Get-TransportLoggingStatus -Server 'EX1'
+        "$($s.ServerName)|$($s.FrontendIntraOrgLevel)|$($s.FrontendError)" | Should -Match "^EX1\|\|$Reason$"
     }
 }
 

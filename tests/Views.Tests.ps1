@@ -415,12 +415,16 @@ Describe 'Log views' {
     BeforeAll {
         $script:Paths = ConvertTo-LogPathTable -Paths ([PSCustomObject]@{
             SendProtocolLog = 'send'; ReceiveProtocolLog = 'recv'; MessageTrackingLog = 'track'; ConnectivityLog = 'conn'
-            RoutingTableLog = 'route'; PipelineTracingPath = $null; ServerName = 'EX01' })
+            RoutingTableLog = 'route'; PipelineTracingPath = $null; ServerName = 'EX01'
+            FrontendSendProtocolLog = 'fsend'; FrontendReceiveProtocolLog = 'frecv'; FrontendConnectivityLog = 'fconn' })
     }
 
     It '<Type> has the path <Path>' -TestCases @(
         @{ Type = 'Send Protocol'; Path = 'send' }
         @{ Type = 'Receive Protocol'; Path = 'recv' }
+        @{ Type = 'Frontend Send Protocol'; Path = 'fsend' }
+        @{ Type = 'Frontend Receive Protocol'; Path = 'frecv' }
+        @{ Type = 'Frontend Connectivity'; Path = 'fconn' }
         @{ Type = 'Message Tracking'; Path = 'track' }
         @{ Type = 'Connectivity'; Path = 'conn' }
         @{ Type = 'Routing Table'; Path = 'route' }
@@ -441,6 +445,11 @@ Describe 'Log views' {
         }
     }
 
+    It 'the types of a mode, those of the Transport service first' {
+        (Get-LogTypeName -Mode Protocol) -join ',' | Should -Be 'Send Protocol,Receive Protocol,Frontend Send Protocol,Frontend Receive Protocol'
+        (Get-LogTypeName -Mode Connectivity) -join ',' | Should -Be 'Connectivity,Frontend Connectivity'
+    }
+
     It 'without paths there is no path' {
         Get-LogTypePath -Paths $null -LogType 'Send Protocol' | Should -Be ''
     }
@@ -448,10 +457,12 @@ Describe 'Log views' {
     It 'the logging line shows connectors that log out of all, and ? when they were not read' {
         $status = [PSCustomObject]@{
             SendConnectors = @([PSCustomObject]@{ Name = 's1'; ProtocolLoggingLevel = 'Verbose' }, [PSCustomObject]@{ Name = 's2'; ProtocolLoggingLevel = 'None' })
-            ReceiveConnectors = @(); ConnectivityLogEnabled = $true; MessageTrackingLogEnabled = $true; PipelineTracingEnabled = $false
+            ReceiveConnectors = @(foreach ($r in 'HubTransport=None', 'HubTransport=None', 'FrontendTransport=Verbose', 'FrontendTransport=None', 'FrontendTransport=Verbose') { $role, $level = $r -split '='; [PSCustomObject]@{ Name = 'r'; ProtocolLoggingLevel = $level; TransportRole = $role } })
+            ConnectivityLogEnabled = $true; MessageTrackingLogEnabled = $true; PipelineTracingEnabled = $false
         }
-        $known = { param($t) $v = Get-ProtocolLoggingView -Status $status -LogType $t; if ($v.Known) { "$($v.On)/$($v.Total)" } else { '?' } }
-        Format-LoggingState -Status $status | Should -Be "Send: $(& $known 'SendProtocol') | Recv: $(& $known 'ReceiveProtocol') | Conn:ON | Track:ON | Pipe:OFF"
+        Format-LoggingState -Status $status | Should -Be 'Send: 1/2 | Recv: 0/2 | Frontend recv: 2/3 | Conn:ON | Track:ON | Pipe:OFF'
+        $status.ReceiveConnectors[0].TransportRole = '16384'
+        Format-LoggingState -Status $status | Should -Be 'Send: 1/2 | Recv: ? | Frontend recv: ? | Conn:ON | Track:ON | Pipe:OFF'
     }
 }
 

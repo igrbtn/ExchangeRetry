@@ -269,11 +269,15 @@ Describe 'Actions cut off by a silent server' {
         @{ Name = 'Remove-Message'; Code = { Remove-QueueMessages -MessageIdentities 'EX1\3\1' } }
         @{ Name = 'Set-SendConnector'; Code = { Set-TransportLogging -Server EX1 -LogType SendProtocol -Enabled $true -Connector 'C1' } }
         @{ Name = 'Set-ReceiveConnector'; Code = { Set-TransportLogging -Server EX1 -LogType ReceiveProtocol -Enabled $true -Connector 'C1' } }
+        @{ Name = 'Set-ReceiveConnector'; Code = { Set-TransportLogging -Server EX1 -LogType FrontendReceiveProtocol -Enabled $true -Connector 'F1' } }
     ) {
         function script:Get-Queue { [PSCustomObject]@{ Status = 'Ready' } }
         function script:Get-Message { [PSCustomObject]@{ Status = 'Suspended' } }
         function script:Get-SendConnector { [PSCustomObject]@{ Name = 'C1'; Identity = 'C1' } }
-        function script:Get-ReceiveConnector { [PSCustomObject]@{ Name = 'C1'; Identity = 'EX1\C1' } }
+        function script:Get-ReceiveConnector {
+            [PSCustomObject]@{ Name = 'C1'; Identity = 'EX1\C1'; TransportRole = 'HubTransport' }
+            [PSCustomObject]@{ Name = 'F1'; Identity = 'EX1\F1'; TransportRole = 'FrontendTransport' }
+        }
         Set-Item "function:script:$Name" { throw $script:Error1 }
         try {
             $script:Error1 = New-Object System.Management.Automation.Remoting.PSRemotingTransportException 'cut'
