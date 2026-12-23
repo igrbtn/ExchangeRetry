@@ -3508,6 +3508,43 @@ function Get-DashboardData {
 # Export
 # ------------------------------------------------------------------------------
 
+function Protect-CsvText {
+    <#
+    .SYNOPSIS
+        Rows for a CSV file: a text that begins with = + - @, a tab or a carriage return gets
+        an apostrophe before it, or Excel takes it for a formula, and the sender of a mail
+        writes its subject. Numbers and dates stay, and so do the rows that were handed over.
+    #>
+    [CmdletBinding()]
+    param([Parameter(ValueFromPipeline)]$InputObject)
+    begin { $marks = "=+-@`t`r" }
+    process {
+        if ($null -eq $InputObject) { return }
+        $changed = $null
+        foreach ($p in $InputObject.PSObject.Properties) {
+            $v = $p.Value
+            if ($null -eq $v -or ($v -is [ValueType] -and $v -isnot [char])) { continue }
+            # As Export-Csv writes it
+            $text = $v.ToString()
+            if ($text -and $marks.IndexOf($text[0]) -ge 0) {
+                if (-not $changed) { $changed = @{} }
+                $changed[$p.Name] = "'$text"
+            }
+        }
+        if (-not $changed) { return $InputObject }
+        $row = [ordered]@{}
+        foreach ($p in $InputObject.PSObject.Properties) { $row[$p.Name] = if ($changed.ContainsKey($p.Name)) { $changed[$p.Name] } else { $p.Value } }
+        [PSCustomObject]$row
+    }
+}
+
+function Export-CsvFile {
+    # The only way to a CSV file, for the window and for the command line
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Data, [Parameter(Mandatory)][string]$Path)
+    $Data | Protect-CsvText | Export-Csv -Path $Path -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+}
+
 function Export-ResultsToFile {
     [CmdletBinding()]
     param(
@@ -3534,7 +3571,7 @@ function Export-ResultsToFile {
 
         switch ($Format) {
             'CSV' {
-                $Data | Export-Csv -Path $FilePath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+                Export-CsvFile -Data $Data -Path $FilePath
             }
             'JSON' {
                 $Data | ConvertTo-Json -Depth 10 -ErrorAction Stop |

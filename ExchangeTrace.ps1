@@ -486,7 +486,7 @@ function Export-Results {
         return
     }
     switch ($Format) {
-        'CSV'  { $items | Export-Csv -Path $FilePath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop }
+        'CSV'  { Export-CsvFile -Data $items -Path $FilePath }
         'JSON' { ConvertTo-Json -InputObject $items -Depth 5 | Set-Content -Path $FilePath -Encoding UTF8 -ErrorAction Stop }
         default { $items | Out-File -FilePath $FilePath -Encoding UTF8 -ErrorAction Stop }
     }

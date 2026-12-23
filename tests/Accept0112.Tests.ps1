@@ -210,6 +210,7 @@ Describe 'N4: logs of a server that does not answer' {
 
 Describe 'N5: the connected server goes silent' {
     BeforeAll {
+        $script:KeepLog = ${function:Get-MessageTrackingLog}
         $script:Gone = 'no connection to the server: Connecting to remote server ex1 failed'
         $script:Told = { param([string]$Tab) @(Get-AppProblem -Tab $Tab | ForEach-Object { "$($_.Server)|$($_.Reason)|$($_.Tables -join ' + ')" }) }
         # What a command to a server does: cut (breaks while it runs), lost (no session), down (Exchange says so), ok
@@ -233,6 +234,7 @@ Describe 'N5: the connected server goes silent' {
         # The problem a tab reports for a read, as it does it
         $script:Report = { param([scriptblock]$Do, [string]$Table) $p = try { Get-ReadProblem -Errors (& $Do).Errors } catch { New-Problem -Kind Failed -Text "$_" }; Set-AppProblem -Tab 'T' -Table $Table -Problem @($p) -At $script:T0 }
     }
+    AfterAll { Set-Item function:script:Get-MessageTrackingLog $script:KeepLog }
     BeforeEach { Reset-AppState; Set-AppConnected -Server 'ex1.lab.test' -TransportServers $script:All }
 
     It 'one entry for the one connection, whatever was asked and in how many tables' {
@@ -292,5 +294,77 @@ Describe 'N5: the connected server goes silent' {
         Get-TransportReportData -ReportType BackPressure -Server $script:All | Should -Match "diagnostics \(EX1\): $cut"
         $d = Get-DashboardData -Server 'EX3'
         "$($d.SendConnectors.Error)|$($d.ReceiveConnectors.Error)" | Should -Be "$cut|$cut"
+    }
+}
+
+Describe 'N10: CSV files and formulas' {
+    BeforeAll {
+        $script:Rows = @(
+            [PSCustomObject]@{ Subject = 'plain'; Number = 5; When = $script:T0; Span = [timespan]::FromSeconds(1); None = $null; Mid = 'a=b' }
+            [PSCustomObject]@{ Subject = '=1+1'; Number = -5; When = $script:T0; Span = [timespan]::FromSeconds(-1); None = ''; Mid = "'=x" }
+            [PSCustomObject]@{ Subject = '+1'; Number = -2.5; When = $script:T0; Span = $null; None = $null; Mid = ' =x' }
+            [PSCustomObject]@{ Subject = '-1'; Number = [long]-7; When = $script:T0; Span = $null; None = $null; Mid = [char]'=' }
+            [PSCustomObject]@{ Subject = '@SUM(A1)'; Number = [decimal]-1; When = $script:T0; Span = $null; None = $null; Mid = [uri]'-x' }
+            [PSCustomObject]@{ Subject = "`tx"; Number = 0; When = $script:T0; Span = $null; None = $null; Mid = '' }
+            [PSCustomObject]@{ Subject = "`rx"; Number = 0; When = $script:T0; Span = $null; None = $null; Mid = '' }
+        )
+        $script:Subjects = 'plain', "'=1+1", "'+1", "'-1", "'@SUM(A1)", "'`tx", "'`rx"
+        # A mail with such a subject; the CLI finds the command by name
+        $script:Logged = @(& $script:NewLogged 'EX1' 1 'RECEIVE' '<f1>' 'EX1' '=cmd@x' '+7@x')
+        $script:Logged[0].MessageSubject = '=1+1'
+        $script:Logged[0].TotalBytes = -3
+    }
+
+    It 'the window: a text gets the apostrophe, a number, a date and the row itself stay' {
+        $file = Join-Path $TestDrive 'w.csv'
+        $null = Export-ResultsToFile -Data $script:Rows -FilePath $file -Format CSV
+        $back = @(Import-Csv $file)
+        @($back.Subject) | Should -Be $script:Subjects
+        # The comma is the decimal mark in some cultures
+        @($back.Number -replace ',', '.') | Should -Be @('5', '-5', '-2.5', '-7', '-1', '0', '0')
+        @($back.Mid) | Should -Be @('a=b', "'=x", ' =x', "'=", "'-x", '', '')
+        $back[1].Span | Should -Be '-00:00:01'
+        "$($back[1].None)$($back[0].None)" | Should -Be ''
+        $script:Rows[1].Subject | Should -Be '=1+1'
+        @($back[0].PSObject.Properties.Name) | Should -Be @($script:Rows[0].PSObject.Properties.Name)
+    }
+
+    It 'a file without such texts is the same as before, byte by byte' {
+        $data = @($script:Rows[0], $script:Rows[0])
+        $null = Export-ResultsToFile -Data $data -FilePath (Join-Path $TestDrive 'a.csv') -Format CSV
+        $data | Export-Csv (Join-Path $TestDrive 'b.csv') -NoTypeInformation -Encoding UTF8
+        (Get-FileHash (Join-Path $TestDrive 'a.csv')).Hash | Should -Be (Get-FileHash (Join-Path $TestDrive 'b.csv')).Hash
+    }
+
+    It 'chosen columns as well, and JSON has the data as they are' {
+        $file = Join-Path $TestDrive 'c.csv'
+        $null = Export-ResultsToFile -Data $script:Rows -FilePath $file -Format CSV -Columns 'Number', 'Subject'
+        @((Import-Csv $file).Subject) | Should -Be $script:Subjects
+        $null = Export-ResultsToFile -Data $script:Rows -FilePath (Join-Path $TestDrive 'c.json') -Format JSON
+        @((Get-Content (Join-Path $TestDrive 'c.json') -Raw | ConvertFrom-Json) | ForEach-Object { $_.Subject }) | Should -Be @($script:Rows.Subject)
+    }
+
+    It 'the command line: CSV with it, JSON and the screen without' {
+        function script:Get-ExchangeServer { [CmdletBinding()] param() }
+        $cli = Join-Path $script:RepoRoot 'ExchangeTrace.ps1'
+        $file = Join-Path $TestDrive 'cli'
+        $out = & $cli -MessageId '<f1>' -Server 'EX1' -OutputFile "$file.csv" -OutputFormat CSV 6>&1 | Out-String -Width 1000
+        $null = & $cli -MessageId '<f1>' -Server 'EX1' -OutputFile "$file.json" -OutputFormat JSON 6>&1
+        $out | Should -Match 'Subject    : =1\+1'
+        $c = Import-Csv "$file.csv"
+        "$($c.Subject)|$($c.Sender)|$($c.Recipients)|$($c.TotalBytes)" | Should -Be "'=1+1|'=cmd@x|'+7@x|-3"
+        $j = @(Get-Content "$file.json" -Raw | ConvertFrom-Json)[0]
+        "$($j.Subject)|$($j.Sender)|$($j.Recipients)|$($j.TotalBytes)" | Should -Be '=1+1|=cmd@x|+7@x|-3'
+    }
+
+    It 'the tables of the window show the text as it is' {
+        $t = ConvertTo-TrackingTable (Get-MessageTrackingRead -Server 'EX1').Events
+        "$($t.Rows[0].Subject)|$($t.Rows[0].Sender)" | Should -Be '=1+1|=cmd@x'
+    }
+
+    It 'no other place writes a CSV file but the operator log' {
+        $all = @(Get-ChildItem $script:RepoRoot -Filter *.ps1 -File) + @(foreach ($d in 'lib', 'gui') { Get-ChildItem (Join-Path $script:RepoRoot $d) -Filter *.ps1 -File -Recurse })
+        $found = @($all | Select-String -Pattern 'Export-Csv\b|ConvertTo-Csv\b' | Where-Object { $_.Line -notmatch '^\s*#' } | ForEach-Object { $_.Filename })
+        ($found | Group-Object | ForEach-Object { "$($_.Name) $($_.Count)" } | Sort-Object) -join ', ' | Should -Be 'Core.ps1 1, Monitoring.ps1 3'
     }
 }
