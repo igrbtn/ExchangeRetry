@@ -105,7 +105,8 @@ Describe 'The store' {
 Describe 'Texts' {
     It 'the empty area says when nothing was read, or not everything of nothing' {
         Get-ProblemTableText -State (& $script:State 'Failed' 'x') | Should -Be 'Not read at 10:20:30, see Problems'
-        Get-ProblemTableText -State (& $script:State 'Incomplete' 'x') -Total 0 | Should -Be 'Nothing found at 10:20:30, but not everything was read, see Problems'
+        # A limit too: the newest files had nothing, the older ones were not opened
+        foreach ($k in 'Incomplete', 'Limit') { Get-ProblemTableText -State (& $script:State $k 'x') -Total 0 | Should -Be 'Nothing found at 10:20:30, but not everything was read, see Problems' }
         Get-ProblemTableText -State (& $script:State 'Incomplete' 'x') -Total 3 | Should -Be ''
         Get-ProblemTableText -State (& $script:State 'Limit' 'x') -Total 3 | Should -Be ''
         Get-ProblemTableText -State $script:Good -Total 0 | Should -Be ''

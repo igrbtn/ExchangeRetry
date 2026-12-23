@@ -199,7 +199,7 @@ function Get-ProblemTableText {
     param([Parameter(Mandatory)]$State, $Total)
     $kinds = @($State.Problems | Where-Object { $_ } | ForEach-Object { $_.Kind })
     if ($kinds -contains 'Failed') { "Not read at $($State.At.ToString('HH:mm:ss')), see Problems" }
-    elseif ($kinds -contains 'Incomplete' -and $null -ne $Total -and [int]$Total -eq 0) { "Nothing found at $($State.At.ToString('HH:mm:ss')), but not everything was read, see Problems" }
+    elseif (($kinds -contains 'Incomplete' -or $kinds -contains 'Limit') -and $null -ne $Total -and [int]$Total -eq 0) { "Nothing found at $($State.At.ToString('HH:mm:ss')), but not everything was read, see Problems" }
     else { '' }
 }
 
