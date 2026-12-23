@@ -778,10 +778,10 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 send): Internet'
             $script:Tab.LblLoggingOff.Text | Should -Be 'Not logging (2 of 3 send): Partner, Fax'
             "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOff.Tag)" | Should -Be 'Ok Warning'
-            $script:Tab.LblLogging.Text | Should -Match '^Send: 1/3 \| Recv: 0/2 \| Conn:ON \| Track:ON \| Pipe:OFF \(as of '
+            $script:Tab.LblLogging.Text | Should -Match '^Send: 1/3 \| Recv: 0/2 \| Frontend recv: 0/0 \| Conn:ON \| Track:ON \| Pipe:OFF \(as of '
             & $script:Type 'Receive Protocol'
-            $script:Tab.LblLoggingOff.Text | Should -Be 'Not logging (2 of 2 receive): Default, Relay'
-            $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (0 of 2 receive): none'
+            $script:Tab.LblLoggingOff.Text | Should -Be 'Not logging (2 of 2 transport service receive): Default, Relay'
+            $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (0 of 2 transport service receive): none'
             $script:Asked.Count | Should -Be 0
         }
 
@@ -825,40 +825,41 @@ Describe 'Handlers of the Logs tab' {
             & $script:Type 'Receive Protocol'
             $script:Receive = @(& $script:NewConnector 'Only=None')
             & $script:Act
-            $script:Asked[0] | Should -Match 'Enable protocol logging for 1 of 1 receive connector\(s\) on EX1\?'
+            $script:Asked[0] | Should -Match 'Enable protocol logging for 1 of 1 transport service receive connector\(s\) on EX1\?'
             $script:Asked[0] | Should -Not -Match 'organization'
             $null = & $script:RunJob 'Enable ReceiveProtocol'
             "$($script:Sets)|$(& $script:LogOf)" | Should -Be 'Only=Verbose|EnableReceiveProtocolLogging|EX1\Only|OK'
         }
 
-        It 'Frontend Receive Protocol: lists, question, change and log are of the Frontend connectors only' {
-            $script:Receive = @((& $script:NewConnector 'Default=None'), (& $script:NewConnector 'Front A=None=FrontendTransport'), (& $script:NewConnector 'Front B=Verbose=FrontendTransport'), (& $script:NewConnector 'Front C=None=FrontendTransport'))
-            & $script:Type 'Frontend Receive Protocol'
+        It '<Type>: lists, question, change and log are of the connectors of its service only' -TestCases @(
+            @{ Type = 'Frontend Receive Protocol'; Own = 'FrontendTransport'; Other = 'HubTransport'; Kind = 'frontend receive'; Name = 'FrontendReceiveProtocol'; Hint = $false }
+            @{ Type = 'Receive Protocol'; Own = 'HubTransport'; Other = 'FrontendTransport'; Kind = 'transport service receive'; Name = 'ReceiveProtocol'; Hint = $true }
+        ) {
+            $script:Receive = @((& $script:NewConnector "Other=None=$Other"), (& $script:NewConnector "Own A=None=$Own"), (& $script:NewConnector "Own B=Verbose=$Own"), (& $script:NewConnector "Own C=None=$Own"), (& $script:NewConnector "Other on=Verbose=$Other"))
+            & $script:Type $Type
             & $script:Click 'BtnCheckLogging'
             $null = & $script:RunJob 'CheckLogging'
-            $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 frontend receive): Front B'
-            $script:Tab.LblLoggingOff.Text | Should -Be 'Not logging (2 of 3 frontend receive): Front A, Front C'
+            $script:Tab.LblLoggingOn.Text | Should -Be "Logging now (1 of 3 $Kind): Own B"
+            $script:Tab.LblLoggingOff.Text | Should -Be "Not logging (2 of 3 $Kind): Own A, Own C"
             & $script:Act
-            $script:Asked[0] | Should -Match '^Enable protocol logging for 2 of 3 frontend receive connector\(s\) on EX1\?'
-            & $script:Named | Should -Be 'Front A: None -> Verbose,Front C: None -> Verbose'
-            $script:Asked[0] | Should -Not -Match 'Default|organization'
-            $null = & $script:RunJob 'Enable FrontendReceiveProtocol'
-            $script:Sets -join ',' | Should -Be 'Front A=Verbose,Front C=Verbose'
-            & $script:LogOf | Should -Be @('EnableFrontendReceiveProtocolLogging|EX1\Front A|OK', 'EnableFrontendReceiveProtocolLogging|EX1\Front C|OK')
+            $script:Asked[0] | Should -Match "^Enable protocol logging for 2 of 3 $Kind connector\(s\) on EX1\?"
+            & $script:Named | Should -Be 'Own A: None -> Verbose,Own C: None -> Verbose'
+            $script:Asked[0] | Should -Not -Match 'Other|organization'
+            $script:Asked[0] -match 'Frontend connectors are not part of this' | Should -Be $Hint
+            $null = & $script:RunJob "Enable $Name"
+            $script:Sets -join ',' | Should -Be 'Own A=Verbose,Own C=Verbose'
+            & $script:LogOf | Should -Be @("Enable${Name}Logging|EX1\Own A|OK", "Enable${Name}Logging|EX1\Own C|OK")
             & $script:Act 'BtnDisableLogging'
-            $null = & $script:RunJob 'Disable FrontendReceiveProtocol'
-            ($script:Receive | ForEach-Object { "$($_.Name)=$($_.ProtocolLoggingLevel)" }) -join ',' | Should -Be 'Default=None,Front A=None,Front B=None,Front C=None'
+            $null = & $script:RunJob "Disable $Name"
+            ($script:Receive | ForEach-Object { "$($_.Name)=$($_.ProtocolLoggingLevel)" }) -join ',' | Should -Be 'Other=None,Own A=None,Own B=None,Own C=None,Other on=Verbose'
         }
 
-        It 'Receive Protocol still names the receive connectors of both services' {
-            $script:Receive = @((& $script:NewConnector 'Default=None'), (& $script:NewConnector 'Front=None=FrontendTransport'))
+        It 'a server with connectors of one service only: the other type has none, and says which' {
+            $script:Receive = @(& $script:NewConnector 'Front=None=FrontendTransport')
             & $script:Type 'Receive Protocol'
             & $script:Act
-            & $script:Named | Should -Be 'Default: None -> Verbose,Front: None -> Verbose'
-            # The type of the click counts, not the one chosen while the question was on its way
-            & $script:Type 'Frontend Receive Protocol'
-            $null = & $script:RunJob 'Enable ReceiveProtocol'
-            $script:Sets -join ',' | Should -Be 'Default=Verbose,Front=Verbose'
+            "$($script:Tab.LblLoggingOn.Text)|$($script:Tab.LblAction.Text)" | Should -Match '^There are no transport service receive connectors\|.*nothing was changed, there are no transport service receive connectors$'
+            $script:Asked.Count | Should -Be 0
         }
 
         It 'Frontend Send Protocol: the level of the service is shown, Enable and Disable are off for this type only' {
@@ -888,11 +889,16 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 send): Internet'
         }
 
-        It 'a connector with the role "<Role>": the Frontend list is unknown, and nothing is asked' -TestCases @(@{ Role = '' }, @{ Role = ' ' }, @{ Role = '16384' }, @{ Role = 'Mailbox' }) {
-            $script:Receive = @((& $script:NewConnector 'Front=None=FrontendTransport'), (& $script:NewConnector "Odd=None=$Role"))
-            & $script:Type 'Frontend Receive Protocol'
+        It '<Type>, a connector with the role "<Role>": the list is unknown, and nothing is asked' -TestCases @(
+            foreach ($role in '', ' ', '16384', 'Mailbox') {
+                @{ Role = $role; Type = 'Frontend Receive Protocol'; Kind = 'Frontend receive' }
+                @{ Role = $role; Type = 'Receive Protocol'; Kind = 'Transport service receive' }
+            }
+        ) {
+            $script:Receive = @((& $script:NewConnector 'Front=None=FrontendTransport'), (& $script:NewConnector 'Hub=None'), (& $script:NewConnector "Odd=None=$Role"))
+            & $script:Type $Type
             & $script:Act
-            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)" | Should -Be 'Error Frontend receive connectors NOT READ: the transport role was not read for Odd'
+            "$($script:Tab.LblLoggingOn.Tag) $($script:Tab.LblLoggingOn.Text)" | Should -Be "Error $Kind connectors NOT READ: the transport role was not read for Odd"
             $script:Asked.Count | Should -Be 0
             $script:Tab.LblAction.Text | Should -Match 'nothing was changed, the transport role was not read for Odd'
         }
@@ -905,22 +911,26 @@ Describe 'Handlers of the Logs tab' {
             $script:Tab.LblLoggingOn.Text | Should -Be 'Frontend receive connectors NOT READ: the transport role was not read for A, B'
         }
 
-        It 'a Frontend connector that becomes HubTransport under the open question: none is changed' {
-            $script:Receive = @((& $script:NewConnector 'Front A=None=FrontendTransport'), (& $script:NewConnector 'Front B=None=FrontendTransport'))
-            & $script:Type 'Frontend Receive Protocol'
-            $script:WhileOpen = { $script:WhileOpen = $null; $script:Receive[1].TransportRole = 'HubTransport' }
+        It '<Type>, a connector whose role becomes "<Then>" under the open question: none is changed' -TestCases @(
+            @{ Type = 'Frontend Receive Protocol'; Own = 'FrontendTransport'; Then = 'HubTransport'; Service = 'Front End' }
+            @{ Type = 'Receive Protocol'; Own = 'HubTransport'; Then = 'FrontendTransport'; Service = 'Transport service' }
+            @{ Type = 'Receive Protocol'; Own = 'HubTransport'; Then = ''; Service = 'Transport service' }
+        ) {
+            $script:Receive = @((& $script:NewConnector "A=None=$Own"), (& $script:NewConnector "B=None=$Own"))
+            & $script:Type $Type
+            $script:WhileOpen = { $script:WhileOpen = $null; $script:Receive[1].TransportRole = $Then }
             & $script:Act
-            & $script:Named | Should -Be 'Front A: None -> Verbose,Front B: None -> Verbose'
-            $null = & $script:RunJob 'Enable FrontendReceiveProtocol'
+            & $script:Named | Should -Be 'A: None -> Verbose,B: None -> Verbose'
+            $null = & $script:RunJob "Enable $($Type -replace ' ')"
             $script:Sets.Count | Should -Be 0
             $log = @(& $script:LogOf)
             $log.Count | Should -Be 2
-            foreach ($line in $log) { $line | Should -Match 'FAILED: connector\(s\) not found among the Front End connectors any more, or its role was not read: Front B; nothing was changed' }
+            foreach ($line in $log) { $line | Should -Match "FAILED: connector\(s\) not found among the $Service connectors any more, or its role was not read: B; nothing was changed" }
         }
 
         It '<From>, then <To> before the question: the request is for the type of the click' -TestCases @(
             @{ From = 'Frontend Receive Protocol'; To = 'Receive Protocol'; Want = 'FrontendReceiveProtocol True Front' }
-            @{ From = 'Receive Protocol'; To = 'Frontend Receive Protocol'; Want = 'ReceiveProtocol True Default,Front' }
+            @{ From = 'Receive Protocol'; To = 'Frontend Receive Protocol'; Want = 'ReceiveProtocol True Default' }
         ) {
             $script:Receive = @((& $script:NewConnector 'Default=None'), (& $script:NewConnector 'Front=None=FrontendTransport'))
             & $script:Type $From
@@ -1424,7 +1434,7 @@ Describe 'Changing connectors one by one' {
         $script:Say = { param($Result) @($Result | ForEach-Object { "$($_.Identity) $($_.Success) $($_.Error)".Trim() }) -join '; ' }
     }
     BeforeEach {
-        $script:Both = @(foreach ($s in 'EX1', 'EX2') { foreach ($n in 'Default', 'Relay') { [PSCustomObject]@{ Identity = "$s\$n"; Name = $n; Server = $s } } })
+        $script:Both = @(foreach ($s in 'EX1', 'EX2') { foreach ($n in 'Default', 'Relay') { [PSCustomObject]@{ Identity = "$s\$n"; Name = $n; Server = $s; TransportRole = 'HubTransport' } } })
         $script:Touched = @(); $script:Refuse = ''; $script:Silent = $false; $script:ReadStops = ''
     }
 
@@ -1434,13 +1444,13 @@ Describe 'Changing connectors one by one' {
     }
 
     It 'a connector that left the Front End service since the question: none is changed' {
-        foreach ($c in $script:Both) { $c | Add-Member NoteProperty TransportRole $(if ($c.Name -eq 'Relay') { 'HubTransport' } else { 'FrontendTransport' }) }
+        foreach ($c in $script:Both) { if ($c.Name -eq 'Default') { $c.TransportRole = 'FrontendTransport' } }
         & $script:Say (& $script:Set 'FrontendReceiveProtocol' 'Default', 'Relay') | Should -Match '^Default False connector\(s\) not found among the Front End connectors any more, or its role was not read: Relay; nothing was changed; Relay False'
         $script:Touched.Count | Should -Be 0
         & $script:Say (& $script:Set 'FrontendReceiveProtocol' 'Default') | Should -Be 'Default True'
         $script:Touched -join ',' | Should -Be 'EX2\Default'
-        # The other types know no roles
-        & $script:Say (& $script:Set 'ReceiveProtocol' 'Old') | Should -Be 'Old False connector(s) not found any more: Old; nothing was changed'
+        # Send connectors have no role
+        & $script:Say (& $script:Set 'SendProtocol' 'Old') | Should -Be 'Old False connector(s) not found any more: Old; nothing was changed'
     }
 
     It '<LogType>: one that fails without ending the call has failed, the other is done; no text: <Quiet>' -TestCases @(

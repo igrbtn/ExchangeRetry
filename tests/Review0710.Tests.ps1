@@ -317,7 +317,7 @@ Describe 'S2: replaced addresses with nobody behind them' {
 
 Describe 'S3: protocol logging changes only what was confirmed' {
     BeforeAll {
-        function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) 'A', 'B', 'New' | ForEach-Object { [PSCustomObject]@{ Name = $_; Identity = "EX1\$_" } } }
+        function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) 'A', 'B', 'New' | ForEach-Object { [PSCustomObject]@{ Name = $_; Identity = "EX1\$_"; TransportRole = 'HubTransport' } } }
         function script:Get-SendConnector { [CmdletBinding()] param() 'Out', 'Out2' | ForEach-Object { [PSCustomObject]@{ Name = $_; Identity = $_ } } }
         function script:Set-ReceiveConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) $script:Changed += "$Identity=$ProtocolLoggingLevel" }
         function script:Set-SendConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) $script:Changed += "$Identity=$ProtocolLoggingLevel" }

@@ -627,13 +627,33 @@ function Get-TransportLoggingStatus {
     }
 }
 
+function Get-ServiceReceiveConnector {
+    <#
+    .SYNOPSIS
+        The receive connectors whose log a type shows: ReceiveProtocol those of the
+        Transport service, FrontendReceiveProtocol those of the Front End service. Unread
+        are the names of those whose role is not known by name (none, a bare number): they
+        may belong here or not.
+    #>
+    [CmdletBinding()]
+    param([array]$Connector = @(), [Parameter(Mandatory)][ValidateSet('ReceiveProtocol', 'FrontendReceiveProtocol')][string]$LogType)
+
+    $role, $kind, $service = if ($LogType -eq 'ReceiveProtocol') { 'HubTransport', 'Transport service receive', 'Transport service' } else { 'FrontendTransport', 'Frontend receive', 'Front End' }
+    [PSCustomObject]@{
+        Kind       = $kind
+        Service    = $service
+        Connectors = @($Connector | Where-Object { "$($_.TransportRole)" -match $role })
+        Unread     = @($Connector | Where-Object { "$($_.TransportRole)" -notmatch 'HubTransport|FrontendTransport' } | ForEach-Object { "$($_.Name)" })
+    }
+}
+
 function Get-ProtocolLoggingView {
     <#
     .SYNOPSIS
         Protocol logging of one connector type as Get-TransportLoggingStatus read
         it. Logging and Silent are the names of the connectors that log now and that do
-        not. Known is $false when the state could not be read. FrontendReceiveProtocol:
-        only the receive connectors of the Front End service.
+        not. Known is $false when the state could not be read. Receive
+        connectors are those of one service (Get-ServiceReceiveConnector).
     .PARAMETER Action
         Enable changes those that do not log, Disable those that do: Connectors.
     #>
@@ -645,9 +665,10 @@ function Get-ProtocolLoggingView {
     )
 
     $kind = if ($LogType -eq 'SendProtocol') { 'Send' } else { 'Receive' }
-    $front = $LogType -eq 'FrontendReceiveProtocol'
+    $all = @($Status."${kind}Connectors" | Where-Object { $_ })
+    $part = if ($kind -eq 'Receive') { Get-ServiceReceiveConnector -Connector $all -LogType $LogType }
     $view = [PSCustomObject]@{
-        LogType = $LogType; Kind = $(if ($front) { 'Frontend receive' } else { $kind }); Known = $false; On = 0; Total = 0
+        LogType = $LogType; Kind = $(if ($part) { $part.Kind } else { $kind }); Known = $false; On = 0; Total = 0
         Action = $null; NewState = $false; Connectors = @(); Reason = $null
         Logging = @(); Silent = @()
     }
@@ -656,13 +677,10 @@ function Get-ProtocolLoggingView {
         $view.Reason = "$($kind.ToLowerInvariant()) connectors could not be read: $($Status.ConnectorErrors[$kind])"
         return $view
     }
-    $all = @($Status."${kind}Connectors" | Where-Object { $_ })
-    if ($front) {
-        # A role that is not known by name (none, a bare number) may belong here or not: the
-        # list would claim to be complete
-        $odd = @($all | Where-Object { "$($_.TransportRole)" -notmatch 'HubTransport|FrontendTransport' } | ForEach-Object { "$($_.Name)" })
-        if ($odd.Count -gt 0) { $view.Reason = "the transport role was not read for $($odd -join ', ')"; return $view }
-        $all = @($all | Where-Object { "$($_.TransportRole)" -match 'FrontendTransport' })
+    if ($part) {
+        # The list would claim to be complete
+        if ($part.Unread.Count -gt 0) { $view.Reason = "the transport role was not read for $($part.Unread -join ', ')"; return $view }
+        $all = $part.Connectors
     }
     $on = @($all | Where-Object { "$($_.ProtocolLoggingLevel)" -eq 'Verbose' })
     $view.Known = $true
@@ -697,6 +715,7 @@ function Format-ProtocolLoggingPrompt {
     else { $lines += "${change}: $($View.Connectors -join '; ')" }
     $rest = @(if ($View.NewState) { $View.Logging } else { $View.Silent })
     if ($rest.Count -gt 0) { $lines += '', "Not changed, $(if ($View.NewState) { 'logging already' } else { 'not logging' }): $($rest -join '; ')" }
+    if ($View.LogType -eq 'ReceiveProtocol') { $lines += '', 'Frontend connectors are not part of this: see Frontend Receive Protocol.' }
     $lines += '', "Connected to: $Server"
     if ($View.Kind -eq 'Send') { $lines += 'Every server that sends through these connectors is affected.' }
     $lines -join "`r`n"
@@ -727,9 +746,13 @@ function Set-TransportLogging {
     $stop = ''
     try {
         $found = @(if ($send) { Get-SendConnector -ErrorAction Stop } else { Get-ReceiveConnector -Server $Server -ErrorAction Stop })
-        if ($LogType -eq 'FrontendReceiveProtocol') { $found = @($found | Where-Object { "$($_.TransportRole)" -match 'FrontendTransport' }) }
+        $where = 'any more'
+        if (-not $send) {
+            $part = Get-ServiceReceiveConnector -Connector $found -LogType $LogType
+            $found = $part.Connectors
+            $where = "among the $($part.Service) connectors any more, or its role was not read"
+        }
         $gone = @($Connector | Where-Object { @($found | ForEach-Object { "$($_.Name)" }) -notcontains $_ })
-        $where = if ($LogType -eq 'FrontendReceiveProtocol') { 'among the Front End connectors any more, or its role was not read' } else { 'any more' }
         if ($gone.Count -gt 0) { $stop = "connector(s) not found ${where}: $($gone -join '; '); nothing was changed" }
     } catch { $stop = "connectors not read, nothing was changed: $(& $say $_)" }
     if ($stop) {

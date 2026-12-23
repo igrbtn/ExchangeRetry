@@ -417,7 +417,7 @@ GPT смотрел четыре старых экрана: Dashboard, Queues, Me
 | Statistics | Период, Load, пять таблиц, Export текущей, пометка о неполных данных | Reports, раздел Statistics; F5 и Ctrl+E |
 | Reports | Девять отчётов, Run Report, Save to File, запись в журнал оператора | Reports, раздел Reports; F5 и Ctrl+E |
 
-**Типы Frontend (v0.9.3).** В старом окне их не было. Поле Log type: в режиме Protocol еще Frontend Send Protocol и Frontend Receive Protocol, в Connectivity - Frontend Connectivity, в Text search все три. Пути дает `Get-FrontendTransportService`; если служба не прочитана, причина видна у этих типов, остальные пути действуют. Панель логирования у Frontend Receive Protocol показывает и меняет только коннекторы с ролью FrontendTransport; у Frontend Send Protocol показан уровень службы, Enable и Disable недоступны.
+**Типы Frontend (v0.9.3).** В старом окне их не было. Поле Log type: в режиме Protocol еще Frontend Send Protocol и Frontend Receive Protocol, в Connectivity - Frontend Connectivity, в Text search все три. Пути дает `Get-FrontendTransportService`; если служба не прочитана, причина видна у этих типов, остальные пути действуют. Панель логирования у Frontend Receive Protocol показывает и меняет только коннекторы с ролью FrontendTransport, у Receive Protocol - только с ролью HubTransport (решение владельца, 2026-12-23; раньше менялись те и другие); в строке состояния у них отдельные счетчики, Recv и Frontend recv; у Frontend Send Protocol показан уровень службы, Enable и Disable недоступны.
 
 **Функции старых вкладок после шага 12.** Все они на вкладке Logs. Проверено по коду старого окна:
 

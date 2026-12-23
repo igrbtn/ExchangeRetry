@@ -743,15 +743,15 @@ function Format-LoggingState {
     <#
     .SYNOPSIS
         One line about the logs of a server: protocol logging per connector type
-        (on/total), connectivity, tracking, pipeline tracing.
+        (on/total, receive connectors per service), connectivity, tracking, pipeline tracing.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Status)
 
     $parts = @()
-    foreach ($t in 'SendProtocol', 'ReceiveProtocol') {
+    foreach ($t in 'SendProtocol', 'ReceiveProtocol', 'FrontendReceiveProtocol') {
         $v = Get-ProtocolLoggingView -Status $Status -LogType $t
-        $name = if ($t -eq 'SendProtocol') { 'Send' } else { 'Recv' }
+        $name = switch ($t) { 'SendProtocol' { 'Send' } 'ReceiveProtocol' { 'Recv' } default { 'Frontend recv' } }
         $parts += if ($v.Known) { "${name}: $($v.On)/$($v.Total)" } else { "${name}: ?" }
     }
     $parts += if ($Status.ConnectivityLogEnabled) { 'Conn:ON' } else { 'Conn:OFF' }

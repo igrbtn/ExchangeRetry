@@ -348,7 +348,7 @@ Describe 'B6: a change of protocol logging' {
             param($Send, $Receive, $SendErr, $RecvErr)
             [PSCustomObject]@{ SendConnectors = $Send; ReceiveConnectors = $Receive; ConnectorErrors = @{ Send = $SendErr; Receive = $RecvErr } }
         }
-        $script:C = { param($n, $l) [PSCustomObject]@{ Name = $n; ProtocolLoggingLevel = $l } }
+        $script:C = { param($n, $l) [PSCustomObject]@{ Name = $n; ProtocolLoggingLevel = $l; TransportRole = 'HubTransport' } }
     }
 
     It 'judges the selected type only and lists what the action changes' {
@@ -373,7 +373,7 @@ Describe 'B6: a change of protocol logging' {
     It 'the prompt names the server and connectors, or the organization for send connectors' {
         $st = & $script:NewStatus @((& $script:C 'Out' 'None')) @((& $script:C 'EX01\In' 'None'))
         $t = Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol -Action Enable) -Server 'EX01'
-        $t | Should -Match 'Enable protocol logging for 1 of 1 receive connector\(s\) on EX01\?'
+        $t | Should -Match 'Enable protocol logging for 1 of 1 transport service receive connector\(s\) on EX01\?'
         $t | Should -Match 'EX01\\In'
         Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType SendProtocol -Action Enable) -Server 'EX01' | Should -Match 'whole organization'
     }

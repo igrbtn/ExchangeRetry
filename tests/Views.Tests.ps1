@@ -452,10 +452,12 @@ Describe 'Log views' {
     It 'the logging line shows connectors that log out of all, and ? when they were not read' {
         $status = [PSCustomObject]@{
             SendConnectors = @([PSCustomObject]@{ Name = 's1'; ProtocolLoggingLevel = 'Verbose' }, [PSCustomObject]@{ Name = 's2'; ProtocolLoggingLevel = 'None' })
-            ReceiveConnectors = @(); ConnectivityLogEnabled = $true; MessageTrackingLogEnabled = $true; PipelineTracingEnabled = $false
+            ReceiveConnectors = @(foreach ($r in 'HubTransport=None', 'HubTransport=None', 'FrontendTransport=Verbose', 'FrontendTransport=None', 'FrontendTransport=Verbose') { $role, $level = $r -split '='; [PSCustomObject]@{ Name = 'r'; ProtocolLoggingLevel = $level; TransportRole = $role } })
+            ConnectivityLogEnabled = $true; MessageTrackingLogEnabled = $true; PipelineTracingEnabled = $false
         }
-        $known = { param($t) $v = Get-ProtocolLoggingView -Status $status -LogType $t; if ($v.Known) { "$($v.On)/$($v.Total)" } else { '?' } }
-        Format-LoggingState -Status $status | Should -Be "Send: $(& $known 'SendProtocol') | Recv: $(& $known 'ReceiveProtocol') | Conn:ON | Track:ON | Pipe:OFF"
+        Format-LoggingState -Status $status | Should -Be 'Send: 1/2 | Recv: 0/2 | Frontend recv: 2/3 | Conn:ON | Track:ON | Pipe:OFF'
+        $status.ReceiveConnectors[0].TransportRole = '16384'
+        Format-LoggingState -Status $status | Should -Be 'Send: 1/2 | Recv: ? | Frontend recv: ? | Conn:ON | Track:ON | Pipe:OFF'
     }
 }
 
