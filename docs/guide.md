@@ -26,7 +26,7 @@ The window has seven tabs. The nine tabs of the window before 0.9.0 are all in t
 |-----|-------------|
 | **Dashboard** | Transport health at a glance: alerts, delivery rates (1h/24h), queues, connectors. Covers **all transport servers** in scope |
 | **Queues** | Queues with retry/suspend/resume, their messages with retry/suspend/remove and an outcome per message, filtering, auto-refresh, and **recent errors** (FAIL/DEFER/DSN) |
-| **Message Tracking** | Search `Get-MessageTrackingLog` with filters across **one or all servers**. **Color-coded EventId** (failed, deferred, DSN, delivered), all events of the selected message highlighted, **column chooser**, **CSV export**, Show Message Path, Cross-Server Trace |
+| **Message Tracking** | Search `Get-MessageTrackingLog` with filters across **one or all servers**. **Color-coded EventId** (failed, deferred, DSN, delivered), all events of the selected message highlighted, **column chooser**, **CSV export**, Show Message Path, Cross-Server Trace. **LoggedBy** is the server whose log has the event; `ServerHostname` is the field of Exchange, for SEND it names the next hop and for some events nothing |
 | **Logs** | Three modes. **Protocol**: SMTP Send/Receive logs, protocol logging on and off. **Connectivity**: connectivity logs. **Text search**: regex search in any transport log. The **Frontend** types are the logs of the Front End Transport service (`Default Frontend ...` and the other connectors that clients and other mail servers reach first). Paths come **from the Exchange configuration**, UNC paths work, and the **active .LOG held open by the transport service** is read too |
 | **Header Analyzer** | Received hops with delay highlighting, SPF/DKIM/DMARC results, **ARC chain**, **multiple DKIM signatures**, TLS detection, X-Headers and notable headers. Needs no connection |
 | **Diagnostics** | **DNS**: MX/SPF/DKIM/DMARC and **Autodiscover** with **internal (system DNS) and external (public resolver) views** side by side, needs no connection. **Transport Rules**. **Certificates** and the connectors that use them |
@@ -38,6 +38,7 @@ The window has seven tabs. The nine tabs of the window before 0.9.0 are all in t
 - **Locked-Log Reading** - log parsers open files with `FileShare.ReadWrite`, so the current .LOG being written by the transport service is readable; unreadable files are skipped with a warning
 - **Async Architecture** - all Exchange operations run in PowerShell runspaces. The tab says that it is reading, the status line how many jobs run, and **Jobs** there opens the job console
 - **Export** - Queues, recent errors, Message Tracking, Logs, the hops of Header Analyzer and the statistics tables to CSV or JSON, a report to a text file. **Export CSV** in Message Tracking writes only the columns chosen there. Dashboard and Diagnostics have no export
+- **CSV and Excel** - a text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front in every CSV file, or Excel would take it for a formula, and the sender of a mail writes its subject. The window shows the text as it is. Numbers and dates are not changed. Values such as `+` and `-` in the column `event` of a protocol log get the apostrophe too. **JSON** has the data exactly as they are: take it for scripts
 - **Exchange Compatibility** - cmdlet usage verified against on-prem Exchange 2013/2016/2019/SE (no cloud-only parameters)
 
 ## Requirements
@@ -102,6 +103,7 @@ What a tab could not read is not written over its tables. **Problems: N** in red
 
 
 - One entry per server and reason, with the tables it concerns and the time of the last try. The same reason in three tables is one entry.
+- A lost connection is one entry of the server the window is connected to: the others are asked through it, so nothing is known about them. The entry names the servers whose data is missing. What Exchange itself says about another server stays with that server.
 - A reached limit of rows, a part that was not read, and a warning of Exchange about a damaged server object are entries too.
 - **Copy all** puts the list on the clipboard. While it is open the auto-refresh goes on, and the list follows it.
 - An entry goes away when the same table is read well, and with Disconnect or another connection. A warning about a damaged server object stays until then: it comes from the list of servers, which is read only when connecting. DNS and Header Analyzer need no connection: their entries stay with their result.
@@ -129,6 +131,7 @@ When the connection to the server is lost without an answer (a dropped VPN, a se
 
 - **The mark** beside Connect turns red: `No connection: <server> (since 10:15:02)`, also when the server is there but refuses the session; the status line gives the reason. It turns green again with the first read that was started after that and got an answer: the next auto-refresh, or F5. Without either it stays red also when the server is back.
 - **The status line** says what was not read; `Dashboard refreshed` appears only when everything was.
+- **The Logs tab** reads the files of a server directly. A server that does not answer there is `no connection to the server`, with the text of Windows; `Log path not found` means that the server answered and the folder is not there.
 - **An action** (Suspend, Resume, Remove, Retry, protocol logging) that is cut off while the command runs is `UNKNOWN` in the operator log: the server may have done it, look at the queue when it is back. `FAILED: no connection to the server` means that nothing was sent.
 - **Closing the window** does not wait. The process ends a little later, without a window: about a second normally, about 16 seconds in the test with a silent server, longer while a call cannot be interrupted.
 - Finished jobs close their connection in the background, which takes 20 to 40 seconds each while the server is silent. From 10 of them on, auto-refresh pauses; at 30, reads and actions are refused with that reason until some are done. Connect and the DNS check always work.
@@ -160,6 +163,7 @@ Dashboard, Summary report, Statistics and the CLI summary read every tracking ev
   - **Partial** - some recipients delivered, the others failed.
 - Delivery rate is over **recipients**: delivered / (delivered + failed) recipients; pending recipients are not in the rate. A message to 10 recipients with 1 failure gives 9 of 10 = 90% and one Partial message. The text always says so: `90.0% of recipients (9 of 10 recipients with an outcome delivered, 0 pending)`.
 - The Critical alert (default threshold 95%) uses this per-recipient rate.
+- The Summary report uses the same rules: **Top 20 Senders** counts messages like By Sender, **By Server** counts the events that each server logged. An NDR has no sender and stands in neither list of senders.
 - Statistics show the counts by status in the status line and a Partial column in By Sender and By Hour; the rate in By Hour is per recipient as well.
 
 ## Message Tracking EventId Colors
@@ -315,6 +319,8 @@ ExchangeRetry/
 |   +-- Requests.Tests.ps1      # Every request against the real function signatures
 |   +-- AppState.Tests.ps1      # Connect, Disconnect, failure; late answers are dropped
 |   +-- Start.Tests.ps1         # Every way to start ExchangeRetry.ps1, and what it says when it cannot
+|   +-- Isolation.Tests.ps1     # No test file touches the real settings and operator log
+|   +-- Accept0112.Tests.ps1    # Findings of the acceptance of 0.11.1
 |   +-- Wpf.Tests.ps1           # The real handlers of the window, its XAML files
 |   +-- Dashboard.Tests.ps1     # The Dashboard tab: handlers, bindings
 |   +-- QueueTables.Tests.ps1   # Tables, texts and operator log behind the Queues tab

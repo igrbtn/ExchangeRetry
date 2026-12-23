@@ -8,7 +8,7 @@
     again after the answer: rows, selection and connection may be others by then.
     The table of messages belongs to the selected queue or is empty.
 .NOTES
-    Version: 0.11.1
+    Version: 0.11.2
 #>
 
 function Initialize-QueuesTab {

@@ -9,7 +9,7 @@
     come with the next read.
     A position is never changed in place, for the same reason.
 .NOTES
-    Version: 0.11.1
+    Version: 0.11.2
 #>
 
 # Rows a followed table keeps

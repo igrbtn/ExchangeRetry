@@ -2,6 +2,18 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.11.2 (T-53)
+
+- Owner decision: a text in a CSV that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front. One function, `Export-CsvFile`, writes every CSV export of the window and the command line; a test fails when another place does. Texts are changed, values of a type (numbers, dates, periods) are not. A log column is a text, so `-` in the column `event` of a protocol log is changed too: a rule by column would have to know every table.
+- `operator-log.csv` is written as before: it is a log, not an export, and the program reads it back.
+- Summary: "Top 20 Senders" comes from `Get-SenderStatistics`, the function of the table By Sender, over one folding of the events; "By Server" from the reads themselves, one per server. Equal numbers are sorted by the name of the sender.
+- `LoggedBy` is a field of its own, always the last. `ServerHostname` is not corrected: it is a field of Exchange, and scripts read it. The server an event was asked from is known for sure, so nothing is guessed. Follow has the field too and compares 20 fields now instead of 19; the added one is the same for all events of a server.
+- A share is asked for its attributes before a log is read. `Test-Path` answers no to every failure, so a dead server looked like a wrong path. Windows error 67 (no such share) stays "not found": it is also what a mistyped name gives.
+- "No connection" belongs to the connected server because every command goes through its session. The names of the servers asked are kept as "no data from ...". An error that Exchange reports about another server, while the session is good, stays with that server.
+- The protocol of a hop is everything after `with` up to the next keyword (`id`, `for`, `via`, `tls`, `from`, `by`) or `;`, without comments, because mail systems put comments and several words there.
+- The folder of settings and operator log is set in a test file in the line after the load, and `tests/Isolation.Tests.ps1` reads all test files for it. A switch in `lib/Monitoring.ps1` for the tests would have changed the program for their sake.
+- The speed of Follow in the real window is compared with work of the test itself on the same number of rows, before and after. The time by the clock is kept, not that of the processor, or waiting would not be seen.
+
 ## 2026-12-23, v0.11.1 (T-52)
 
 - Owner decision: a red icon in the head of every table and panel with problems. This replaces two entries of v0.10.0: "only the badge beside Jobs, no marks in the headings" and "the Dashboard keeps its texts on the page". The badge with the number stays.
