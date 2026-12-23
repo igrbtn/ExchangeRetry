@@ -5,8 +5,6 @@
 <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <UserControl.Resources>
-    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
-
     <!-- Columns take no DynamicResource, so their styles are here. The code adds to the
          first two that a tooltip comes only when it says more than the cell -->
     <Style x:Key="CellText" TargetType="TextBlock">
@@ -87,30 +85,31 @@
                   <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}"/>
                 </DockPanel>
               </Border>
-              <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                         Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
-            <DataGrid x:Name="GridQueues" SelectionMode="Single" BorderThickness="0,1,0,0"
-                      Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Queues">
-              <DataGrid.ContextMenu>
-                <ContextMenu Style="{DynamicResource Menu}">
-                  <MenuItem x:Name="MnuRetryQueue" Header="Retry Queue" IsEnabled="False"/>
-                  <MenuItem x:Name="MnuSuspendQueue" Header="Suspend Queue" IsEnabled="False"/>
-                  <MenuItem x:Name="MnuResumeQueue" Header="Resume Queue" IsEnabled="False"/>
-                  <Separator/>
-                  <MenuItem x:Name="MnuCopyQueue" Header="Copy Identity" IsEnabled="False"/>
-                </ContextMenu>
-              </DataGrid.ContextMenu>
-              <DataGrid.Columns>
-                <DataGridTextColumn Header="Identity" Binding="{Binding Identity}" Width="190" MinWidth="120" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Messages" Binding="{Binding MessageCount}" Width="88" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
-                <DataGridTextColumn Header="Next hop" Binding="{Binding NextHopDomain}" Width="190" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Delivery type" Binding="{Binding DeliveryType}" Width="210" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Next retry" Binding="{Binding NextRetryTime, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Last error" Binding="{Binding LastError}" Width="*" MinWidth="220" ElementStyle="{StaticResource CellError}"/>
-              </DataGrid.Columns>
-            </DataGrid>
+            <Grid>
+              <DataGrid x:Name="GridQueues" SelectionMode="Single" BorderThickness="0,1,0,0"
+                        Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Queues">
+                <DataGrid.ContextMenu>
+                  <ContextMenu Style="{DynamicResource Menu}">
+                    <MenuItem x:Name="MnuRetryQueue" Header="Retry Queue" IsEnabled="False"/>
+                    <MenuItem x:Name="MnuSuspendQueue" Header="Suspend Queue" IsEnabled="False"/>
+                    <MenuItem x:Name="MnuResumeQueue" Header="Resume Queue" IsEnabled="False"/>
+                    <Separator/>
+                    <MenuItem x:Name="MnuCopyQueue" Header="Copy Identity" IsEnabled="False"/>
+                  </ContextMenu>
+                </DataGrid.ContextMenu>
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Identity" Binding="{Binding Identity}" Width="190" MinWidth="120" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Messages" Binding="{Binding MessageCount}" Width="88" MinWidth="70" ElementStyle="{StaticResource CellNumber}"/>
+                  <DataGridTextColumn Header="Next hop" Binding="{Binding NextHopDomain}" Width="190" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Delivery type" Binding="{Binding DeliveryType}" Width="210" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Next retry" Binding="{Binding NextRetryTime, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Last error" Binding="{Binding LastError}" Width="*" MinWidth="220" ElementStyle="{StaticResource CellError}"/>
+                </DataGrid.Columns>
+              </DataGrid>
+              <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadQueues}" Style="{DynamicResource EmptyNote}"/>
+            </Grid>
           </DockPanel>
         </Border>
 
@@ -134,31 +133,32 @@
                   <TextBlock Text="{Binding Info}" Tag="{Binding Level}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
                 </DockPanel>
               </Border>
-              <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                         Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
-            <DataGrid x:Name="GridMessages" BorderThickness="0,1,0,0"
-                      Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Messages">
-              <DataGrid.ContextMenu>
-                <ContextMenu Style="{DynamicResource Menu}">
-                  <MenuItem x:Name="MnuRetryMsg" Header="Resume" IsEnabled="False"/>
-                  <MenuItem x:Name="MnuSuspendMsg" Header="Suspend" IsEnabled="False"/>
-                  <MenuItem x:Name="MnuTrackMsg" Header="Track in Message Tracking" IsEnabled="False"/>
-                  <MenuItem x:Name="MnuCopyMsg" Header="Copy MessageId" IsEnabled="False"/>
-                  <Separator/>
-                  <MenuItem x:Name="MnuRemoveMsg" Header="Remove" IsEnabled="False"/>
-                </ContextMenu>
-              </DataGrid.ContextMenu>
-              <DataGrid.Columns>
-                <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellRow}"/>
-                <DataGridTextColumn Header="From" Binding="{Binding FromAddress}" Width="210" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Size" Binding="{Binding Size}" SortMemberPath="SizeBytes" Width="84" MinWidth="60" ElementStyle="{StaticResource CellNumber}"/>
-                <DataGridTextColumn Header="Received" Binding="{Binding DateReceived, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Retries" Binding="{Binding RetryCount}" Width="70" MinWidth="60" ElementStyle="{StaticResource CellNumber}"/>
-                <DataGridTextColumn Header="Last error" Binding="{Binding LastError}" Width="1.4*" MinWidth="220" ElementStyle="{StaticResource CellError}"/>
-              </DataGrid.Columns>
-            </DataGrid>
+            <Grid>
+              <DataGrid x:Name="GridMessages" BorderThickness="0,1,0,0"
+                        Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Messages">
+                <DataGrid.ContextMenu>
+                  <ContextMenu Style="{DynamicResource Menu}">
+                    <MenuItem x:Name="MnuRetryMsg" Header="Resume" IsEnabled="False"/>
+                    <MenuItem x:Name="MnuSuspendMsg" Header="Suspend" IsEnabled="False"/>
+                    <MenuItem x:Name="MnuTrackMsg" Header="Track in Message Tracking" IsEnabled="False"/>
+                    <MenuItem x:Name="MnuCopyMsg" Header="Copy MessageId" IsEnabled="False"/>
+                    <Separator/>
+                    <MenuItem x:Name="MnuRemoveMsg" Header="Remove" IsEnabled="False"/>
+                  </ContextMenu>
+                </DataGrid.ContextMenu>
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellRow}"/>
+                  <DataGridTextColumn Header="From" Binding="{Binding FromAddress}" Width="210" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" MinWidth="80" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Size" Binding="{Binding Size}" SortMemberPath="SizeBytes" Width="84" MinWidth="60" ElementStyle="{StaticResource CellNumber}"/>
+                  <DataGridTextColumn Header="Received" Binding="{Binding DateReceived, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Retries" Binding="{Binding RetryCount}" Width="70" MinWidth="60" ElementStyle="{StaticResource CellNumber}"/>
+                  <DataGridTextColumn Header="Last error" Binding="{Binding LastError}" Width="1.4*" MinWidth="220" ElementStyle="{StaticResource CellError}"/>
+                </DataGrid.Columns>
+              </DataGrid>
+              <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadMessages}" Style="{DynamicResource EmptyNote}"/>
+            </Grid>
           </DockPanel>
         </Border>
 
@@ -177,20 +177,21 @@
                   <TextBlock Text="{Binding Info}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
                 </DockPanel>
               </Border>
-              <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                         Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
-            <DataGrid x:Name="GridErrors" BorderThickness="0,1,0,0"
-                      Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Recent errors">
-              <DataGrid.Columns>
-                <DataGridTextColumn Header="Time" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Event" Binding="{Binding EventId}" Width="84" MinWidth="60" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Subject" Binding="{Binding MessageSubject}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellRow}"/>
-                <DataGridTextColumn Header="Error" Binding="{Binding RecipientStatus}" Width="1.6*" MinWidth="240" ElementStyle="{StaticResource CellError}"/>
-              </DataGrid.Columns>
-            </DataGrid>
+            <Grid>
+              <DataGrid x:Name="GridErrors" BorderThickness="0,1,0,0"
+                        Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Recent errors">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Time" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Event" Binding="{Binding EventId}" Width="84" MinWidth="60" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
+                  <DataGridTextColumn Header="Subject" Binding="{Binding MessageSubject}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellRow}"/>
+                  <DataGridTextColumn Header="Error" Binding="{Binding RecipientStatus}" Width="1.6*" MinWidth="240" ElementStyle="{StaticResource CellError}"/>
+                </DataGrid.Columns>
+              </DataGrid>
+              <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadErrors}" Style="{DynamicResource EmptyNote}"/>
+            </Grid>
           </DockPanel>
         </Border>
       </Grid>

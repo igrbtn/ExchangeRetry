@@ -77,7 +77,7 @@
     <Setter Property="Margin" Value="24"/>
   </Style>
 
-  <!-- In the empty area of a table that was not read; Text is the Tag of the table -->
+  <!-- In the empty area of a table that was not read; Text is Empty of Get-TablePanelView -->
   <Style x:Key="EmptyNote" TargetType="TextBlock" BasedOn="{StaticResource NoteText}">
     <Setter Property="Foreground" Value="{DynamicResource BrushTextError}"/>
     <Setter Property="IsHitTestVisible" Value="False"/>

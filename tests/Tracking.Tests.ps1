@@ -119,7 +119,7 @@ Describe 'Handlers of the Message Tracking tab' {
         }
         $script:Connect = { & $script:Click 'BtnConnect'; & $script:Answer }
         $script:Open = { & $script:Connect; & $script:Click 'BtnSearch'; & $script:Reply1 'MessageTracking' (& $script:NewRead) }
-        $script:Head = { $v = $script:Tab.HeadResults.DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$($v.Note)" }
+        $script:Head = { $v = $script:Tab.HeadResults.DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$(& $script:Told 'Message Tracking' 'Results' $v.Empty)" }
         $script:Asked = { (& $script:Reads 'MessageTracking')[-1].Request.Parameters.Params }
         $script:Same = { @($script:Tab.GridTracking.Items | ForEach-Object { [int]$_['SameMessage'] }) -join '' }
         $script:Enabled = { @(foreach ($n in 'BtnPath', 'BtnTrace', 'MnuPath', 'MnuCopyId', 'MnuCopySender', 'MnuExport') { [int]$script:Tab[$n].IsEnabled }) -join '' }
@@ -173,14 +173,14 @@ Describe 'Handlers of the Message Tracking tab' {
         }
 
         It 'what is missing stands over the rows and in the status line: <Case>' -TestCases @(
-            @{ Case = 'silent server'; Errors = @('EX2: down'); Limited = @(); Note = 'INCOMPLETE, servers not read: EX2\. EX2: down' }
-            @{ Case = 'limit'; Errors = @(); Limited = @('EX1'); Note = 'LIMIT REACHED: only 1000 events were read from EX1, more may exist - narrow the period or the filter' }
-            @{ Case = 'both'; Errors = @('EX2: down'); Limited = @('EX1'); Note = 'LIMIT REACHED: .* \| INCOMPLETE, servers not read: EX2\. EX2: down' }
+            @{ Case = 'silent server'; Errors = @('EX2: down'); Limited = @(); Note = 'INCOMPLETE, servers not read: EX2\. EX2: down'; Told = 'Incomplete EX2: down' }
+            @{ Case = 'limit'; Errors = @(); Limited = @('EX1'); Note = 'LIMIT REACHED: only 1000 events were read from EX1, more may exist - narrow the period or the filter'; Told = 'Limit EX1: Only the first 1000 events were read, more may exist: narrow the period or the filter' }
+            @{ Case = 'both'; Errors = @('EX2: down'); Limited = @('EX1'); Note = 'LIMIT REACHED: .* \| INCOMPLETE, servers not read: EX2\. EX2: down'; Told = 'Incomplete EX2: down; Limit EX1: Only .*' }
         ) {
             & $script:Connect
             & $script:Click 'BtnSearch'
             & $script:Reply1 'MessageTracking' (& $script:NewRead -Errors $Errors -Limited $Limited)
-            & $script:Head | Should -Match "^Results \(5\)\|20.*\|Error\|$Note$"
+            & $script:Head | Should -Match "^Results \(5\)\|20.*\|\|$Told$"
             $script:Ui.LblStatus.Text | Should -Match "^Tracking: 5 results \| $Note$"
         }
 
@@ -205,7 +205,7 @@ Describe 'Handlers of the Message Tracking tab' {
                 'no answer' { & $script:Click 'BtnSearch'; & $script:Reply1 'MessageTracking' $null }
                 'cannot start' { $script:StartFails = 'no runspace'; & $script:Click 'BtnSearch' }
             }
-            & $script:Head | Should -Match '^Results\|\|Error\|SEARCH FAILED at \S+: (service stopped|the read returned no data|no runspace)$'
+            & $script:Head | Should -Match '^Results\|\|\|!Failed EX1: (service stopped|the read returned no data|no runspace)$'
             "$($script:Tab.GridTracking.Items.Count) $($script:App.Tracking.Events.Count) $($script:Tab.LblBusy.Visibility) $(& $script:Enabled)" | Should -Be '0 0 Collapsed 000000'
         }
 
@@ -214,7 +214,7 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Click 'BtnSearch'
             $script:StartFails = 'no runspace'
             & $script:Click 'BtnSearch'
-            & $script:Head | Should -Match 'SEARCH FAILED.*no runspace'
+            & $script:Head | Should -Match '!Failed EX1: no runspace'
             $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
             & $script:Refuse 'MessageTracking' 'down'
             $script:Tab.LblBusy.Visibility | Should -Be 'Collapsed'

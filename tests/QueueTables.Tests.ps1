@@ -89,20 +89,20 @@ Describe 'The filter finds a part of any value, literally and without regard to 
 }
 
 Describe 'Head of a panel' {
-    It 'counts, and says what is wrong in a line of its own' {
+    It 'counts, and leaves what is wrong to the window of Problems' {
         $v = Get-TablePanelView -Title 'Queues' -Total 5 -Shown 2 -State ([PSCustomObject]@{ Text = 'As of 1'; Level = '' })
-        "$($v.Title)|$($v.Info)|$($v.Note)|$($v.HasNote)" | Should -Be 'Queues (2 of 5)|As of 1||False'
-        $v = Get-TablePanelView -Title 'Queues' -Total $null -State ([PSCustomObject]@{ Text = 'UNAVAILABLE'; Level = 'Error' })
-        "$($v.Title)|$($v.Info)|$($v.Note)|$($v.HasNote)" | Should -Be 'Queues||UNAVAILABLE|True'
+        "$($v.Title)|$($v.Info)|$($v.Empty)" | Should -Be 'Queues (2 of 5)|As of 1|'
+        $v = Get-TablePanelView -Title 'Queues' -Total $null -State (Get-ReadFailureView -Label 'UNAVAILABLE' -Reason 'x' -At ([datetime]'2026-12-22T10:20:30'))
+        "$($v.Title)|$($v.Info)|$($v.Level)$($v.Empty)" | Should -Be 'Queues||Not read at 10:20:30, see Problems'
         (Get-TablePanelView -Title 'Recent errors' -Total 1 -State ([PSCustomObject]@{ Text = 'INCOMPLETE'; Level = 'Error' }) -Info 'FAIL: 1').Info | Should -Be 'FAIL: 1'
     }
 
-    It 'a full page of messages is a warning' {
+    It 'a full page of messages is a limit, not a mark in the head' {
         $at = [datetime]'2026-12-22T10:20:30'
         $v = Get-MessageLimitView -Count 499 -ResultSize 500 -At $at
         "$($v.Level)|$($v.Text)" | Should -Be '|As of 10:20:30'
         $v = Get-MessageLimitView -Count 500 -ResultSize 500 -At $at
-        "$($v.Level)|$($v.Text)" | Should -Be 'Warning|First 500 only, limit reached. As of 10:20:30'
+        "$($v.Level)|$($v.Text)|$($v.Problems[0].Kind) $($v.Problems[0].Text)" | Should -Be '|As of 10:20:30|Limit Only the first 500 messages of the queue were read, there may be more'
     }
 }
 

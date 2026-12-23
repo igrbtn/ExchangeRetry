@@ -126,7 +126,7 @@ Describe 'Handlers of the Queues tab' {
             & $script:Tick
             & $script:Reply1 'Messages' (& $script:NewMessages)
         }
-        $script:Head = { param($Name) $v = $script:Tab["Head$Name"].DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$($v.Note)" }
+        $script:Head = { param($Name) $v = $script:Tab["Head$Name"].DataContext; "$($v.Title)|$($v.Info)|$($v.Level)|$(& $script:Told 'Queues' $(if ($Name -eq 'Errors') { 'Recent errors' } else { $Name }) $v.Empty)" }
         $script:Keys = { param($Grid) @($script:Tab[$Grid].Items | ForEach-Object { $_['RowKey'] }) -join ' ' }
         $script:Enabled = { param([string]$Of) @('Btn', 'Mnu' | ForEach-Object { foreach ($v in 'Retry', 'Suspend', $(if ($Of -eq 'Queue') { 'Resume' } else { 'Remove' })) { $script:Tab["$_$v$Of"].IsEnabled } }) + $script:Tab["MnuCopy$Of"].IsEnabled | Select-Object -Unique }
     }
@@ -166,8 +166,8 @@ Describe 'Handlers of the Queues tab' {
             & $script:Connect
             & $script:Reply1 'Queues' (& $script:NewQueues -Errors @('EX2: silent'))
             & $script:Reply1 'RecentErrors' (& $script:NewErrors -Errors @('EX2: silent'))
-            & $script:Head 'Queues' | Should -Match '^Queues \(3\)\|\|Error\|INCOMPLETE at .*EX2: silent'
-            & $script:Head 'Errors' | Should -Match '^Recent errors \(2\)\|FAIL: 2 \| DEFER: 0 \| DSN: 0 \| As of \S+\|Error\|INCOMPLETE, not read: EX2: silent$'
+            & $script:Head 'Queues' | Should -Match '^Queues \(3\)\|As of \S+\|\|Incomplete EX2: silent$'
+            & $script:Head 'Errors' | Should -Match '^Recent errors \(2\)\|FAIL: 2 \| DEFER: 0 \| DSN: 0 \| As of \S+\|\|Incomplete EX2: silent$'
             $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, INCOMPLETE, not read: EX2: silent'
         }
 
@@ -207,7 +207,7 @@ Describe 'Handlers of the Queues tab' {
             & $script:Click 'BtnRefresh'
             & $script:Refuse 'Queues' 'no answer'
             "$(& $script:Keys 'GridQueues')$(& $script:Keys 'GridMessages')" | Should -Be ''
-            & $script:Head 'Queues' | Should -Match '^Queues\|\|Error\|QUEUES UNAVAILABLE at .*last good read.*no answer$'
+            & $script:Head 'Queues' | Should -Match '^Queues\|\|\|!Failed EX1: no answer \(last good read \S+\)$'
             & $script:Head 'Messages' | Should -Be 'Messages|Select a queue||'
             & $script:Enabled 'Queue' | Should -Be $false
             & $script:Enabled 'Msg' | Should -Be $false
@@ -219,20 +219,20 @@ Describe 'Handlers of the Queues tab' {
             & $script:Click 'BtnRefreshErrors'
             & $script:Refuse 'RecentErrors' 'no answer'
             & $script:Keys 'GridErrors' | Should -Be ''
-            & $script:Head 'Errors' | Should -Match '^Recent errors\|\|Error\|ERRORS UNAVAILABLE at .*no answer$'
+            & $script:Head 'Errors' | Should -Match '^Recent errors\|\|\|!Failed EX1: no answer$'
             $script:App.Queues.Events.Count | Should -Be 0
         }
 
         It 'no answer, and a job that cannot start, are failures too' {
             & $script:Open
             foreach ($slot in 'Queues', 'RecentErrors') { $null = & $script:Press 'F5'; & $script:Reply1 $slot $null }
-            & $script:Head 'Queues' | Should -Match 'QUEUES UNAVAILABLE'
-            & $script:Head 'Errors' | Should -Match 'ERRORS UNAVAILABLE'
+            & $script:Head 'Queues' | Should -Match '!Failed EX1: '
+            & $script:Head 'Errors' | Should -Match '!Failed EX1: '
             & $script:Open
             $script:StartFails = 'no runspace'
             $null = & $script:Press 'F5'
-            & $script:Head 'Queues' | Should -Match 'QUEUES UNAVAILABLE.*no runspace'
-            & $script:Head 'Errors' | Should -Match 'ERRORS UNAVAILABLE.*no runspace'
+            & $script:Head 'Queues' | Should -Match '!Failed EX1: no runspace'
+            & $script:Head 'Errors' | Should -Match '!Failed EX1: no runspace'
             "$($script:Tab.LblQueuesBusy.Visibility) $($script:Tab.LblErrorsBusy.Visibility)" | Should -Be 'Collapsed Collapsed'
         }
 
@@ -244,7 +244,7 @@ Describe 'Handlers of the Queues tab' {
             $script:StartFails = 'no runspace'
             # Alone: with F5 the failed read of the queues takes the selection, and with it the messages
             Update-QueueMessages
-            & $script:Head 'Messages' | Should -Match 'MESSAGES UNAVAILABLE.*no runspace'
+            & $script:Head 'Messages' | Should -Match '!Failed EX1: no runspace'
             & $marks | Should -Be 'Visible Visible Visible'
             $null = & $script:Press 'F5'
             & $marks | Should -Be 'Visible Collapsed Visible'
@@ -338,7 +338,7 @@ Describe 'Handlers of the Queues tab' {
         It 'a full page says that there may be more' {
             & $script:Open
             & $script:Reply1 'Messages' (& $script:NewMessages 'EX1\3' 1, 2, 3 3)
-            & $script:Head 'Messages' | Should -Match '^Messages in EX1\\3 \(3\)\|First 3 only, limit reached\. As of \S+\|Warning\|$'
+            & $script:Head 'Messages' | Should -Match '^Messages in EX1\\3 \(3\)\|As of \S+\|\|Limit EX1: Only the first 3 messages of the queue were read, there may be more$'
         }
 
         It 'a failed read keeps the name of the queue and no rows' {
@@ -346,7 +346,7 @@ Describe 'Handlers of the Queues tab' {
             & $script:Click 'BtnRefresh'
             & $script:Refuse 'Messages' 'no answer'
             & $script:Keys 'GridMessages' | Should -Be ''
-            & $script:Head 'Messages' | Should -Match '^Messages in EX1\\3\|\|Error\|MESSAGES UNAVAILABLE at .*no answer$'
+            & $script:Head 'Messages' | Should -Match '^Messages in EX1\\3\|\|\|!Failed EX1: no answer$'
         }
     }
 
@@ -688,12 +688,12 @@ Describe 'Queues.xaml' {
         if ($Grid -eq 'GridMessages') { @($columns | Where-Object { $_.GetAttribute('Header') -eq 'Size' })[0].GetAttribute('SortMemberPath') | Should -Be 'SizeBytes' }
     }
 
-    It 'every head shows title, info and note of its view' {
+    It 'every head shows title and info of its view, its table the text for the empty area' {
         $members = (Get-TablePanelView -Title 'x' -State ([PSCustomObject]@{ Text = ''; Level = '' })).PSObject.Properties.Name
         foreach ($head in 'HeadQueues', 'HeadMessages', 'HeadErrors') {
             $bound = @($script:Xml.SelectNodes("//*[@*[local-name()='Name']='$head']//@*") | ForEach-Object { if ($_.Value -match '^\{Binding (\w+)[,}]') { $Matches[1] } } | Select-Object -Unique)
             foreach ($b in $bound) { $members | Should -Contain $b }
-            foreach ($b in 'Title', 'Info', 'Note', 'HasNote') { $bound | Should -Contain $b }
+            foreach ($b in 'Title', 'Info') { $bound | Should -Contain $b }
         }
     }
 

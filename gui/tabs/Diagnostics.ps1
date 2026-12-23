@@ -93,8 +93,8 @@ function Set-DnsDomains {
         if ($domain.Default -and -not $text) { $text = $name }
     }
     $ui.CmbDomain.Text = $text
-    $ui.LblDomains.Text = if ($Reason) { "Accepted domains not read: $(ConvertTo-ShellLine $Reason)" } else { '' }
-    $ui.LblDomains.Tag = if ($Reason) { 'Error' } else { '' }
+    $ui.LblDomains.Text = if ($Reason) { 'Accepted domains not read, see Problems' } else { '' }
+    Set-ShellProblem -Tab 'Diagnostics' -Table 'Accepted domains' -State $(if ($Reason) { Get-ReadFailureView -Label 'ACCEPTED DOMAINS UNAVAILABLE' -Reason $Reason } else { [PSCustomObject]@{} })
 }
 
 function Set-DnsResult {
@@ -104,6 +104,7 @@ function Set-DnsResult {
     $ui.LblDnsBusy.Visibility = 'Collapsed'
     $ui.TxtDns.Text = $Text
     $ui.HeadDns.DataContext = Get-TablePanelView -Title $Title -State $State -Info $Info
+    Set-ShellProblem -Tab 'Diagnostics' -Table 'DNS' -State $State -AnyConnection
 }
 
 function Start-DnsCheck {
@@ -141,7 +142,7 @@ function Start-DnsCheck {
 function Show-DnsFailure {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Domain, [string]$Reason)
-    Set-DnsResult -Title "DNS of $Domain" -State (Get-ReadFailureView -Label 'DNS CHECK FAILED' -Reason $Reason)
+    Set-DnsResult -Title "DNS of $Domain" -State (Get-ReadFailureView -Label 'DNS CHECK FAILED' -Reason $Reason -Server 'DNS check')
     Set-ShellStatus "DNS error: $Reason"
 }
 
@@ -156,6 +157,7 @@ function Set-Rules {
     $ui.LblRulesBusy.Visibility = 'Collapsed'
     Set-GridTable -Grid $ui.GridRules -Table $Table
     $ui.HeadRules.DataContext = Get-TablePanelView -Title 'Transport rules' -Total $Total -State $State -Info $Info
+    Set-ShellProblem -Tab 'Diagnostics' -Table 'Transport rules' -State $State
 }
 
 function Update-Rules {
@@ -212,6 +214,7 @@ function Set-Certificates {
     Set-GridTable -Grid $ui.GridCerts -Table $Table
     $ui.TxtBindings.Text = $Bindings
     $ui.HeadCerts.DataContext = Get-TablePanelView -Title 'Certificates' -Total $Total -State $State -Info $Info
+    Set-ShellProblem -Tab 'Diagnostics' -Table 'Certificates' -State $State
 }
 
 function Update-Certificates {
@@ -230,7 +233,7 @@ function Update-Certificates {
                 if (-not $read) { throw 'the read returned no data' }
                 $count = @($read.Certs | Where-Object { $_ }).Count
                 $failed = @($read.Failures | Where-Object { $_ })
-                $view = Get-ServerReadView -Server $state.Server -Missing $(if ($failed) { "connector bindings not read: $(Format-MissingPart -Errors $failed)" })
+                $view = Get-ServerReadView -Server $state.Server -Missing $(if ($failed) { "connector bindings not read: $(Format-MissingPart -Errors $failed)" }) -Failures $failed -Part 'connector bindings'
                 $bindings = Format-CertificateBindings -Bindings $read.Bindings -Failures $read.Failures
                 Set-Certificates -Table $read.Table -Total $count -Bindings $bindings -Info $view.Info -State $view
                 Set-ShellStatus "Certificates: $count loaded$(if ($failed) { ', connector bindings INCOMPLETE' })"

@@ -47,6 +47,7 @@ function Set-HeaderResult {
     $ui.LblHops.Text = "Hops$(if ($View) { " ($($script:App.Headers.Hops.Count))" })"
     $ui.LblHeaders.Text = "X-Headers and authentication$(if ($View) { " ($($View.HeaderCount))" })"
     $ui.HeadResult.DataContext = Get-TablePanelView -Title 'Header Analyzer' -State $State
+    Set-ShellProblem -Tab 'Header Analyzer' -Table 'Header Analyzer' -State $State -AnyConnection
 }
 
 function Clear-HeaderResult {
@@ -58,7 +59,7 @@ function Clear-HeaderResult {
 function Show-HeaderFailure {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Label, [string]$Reason)
-    Set-HeaderResult -State (Get-ReadFailureView -Label $Label -Reason $Reason)
+    Set-HeaderResult -State (Get-ReadFailureView -Label $Label -Reason $Reason -Server 'This computer')
     Set-ShellStatus "Header Analyzer: $Reason"
 }
 

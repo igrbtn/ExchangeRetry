@@ -122,6 +122,48 @@ Describe 'Texts' {
     }
 }
 
+Describe 'Every tab reports the same way' {
+    It 'a table without an answer says so in its own area: <Table>' -TestCases @(
+        @{ File = 'Queues'; Table = 'GridQueues'; Head = 'HeadQueues' }, @{ File = 'Queues'; Table = 'GridMessages'; Head = 'HeadMessages' }, @{ File = 'Queues'; Table = 'GridErrors'; Head = 'HeadErrors' }
+        @{ File = 'Tracking'; Table = 'GridTracking'; Head = 'HeadResults' }
+        @{ File = 'Logs'; Table = 'GridProtocol'; Head = 'HeadLogs' }, @{ File = 'Logs'; Table = 'GridConnectivity'; Head = 'HeadLogs' }, @{ File = 'Logs'; Table = 'GridSearch'; Head = 'HeadLogs' }
+        @{ File = 'Diagnostics'; Table = 'TxtDns'; Head = 'HeadDns' }, @{ File = 'Diagnostics'; Table = 'GridRules'; Head = 'HeadRules' }, @{ File = 'Diagnostics'; Table = 'GridCerts'; Head = 'HeadCerts' }, @{ File = 'Diagnostics'; Table = 'TxtBindings'; Head = 'HeadCerts' }
+        @{ File = 'Reports'; Table = 'TxtReport'; Head = 'HeadReport' }, @{ File = 'Reports'; Table = 'GridSender'; Head = 'HeadReport' }, @{ File = 'Reports'; Table = 'GridConnector'; Head = 'HeadReport' }
+        @{ File = 'Headers'; Table = 'GridHops'; Head = 'HeadResult' }, @{ File = 'Headers'; Table = 'GridHeaders'; Head = 'HeadResult' }, @{ File = 'Headers'; Table = 'TxtSummary'; Head = 'HeadResult' }
+    ) {
+        $xml = [xml][System.IO.File]::ReadAllText((Join-Path $script:GuiRoot "xaml/$File.xaml"))
+        $at = $xml.SelectSingleNode("//*[@*[local-name()='Name']='$Table']")
+        # In the same cell of the same Grid, after the table so that it is over it
+        $note = @($at.SelectNodes("following-sibling::*[local-name()='TextBlock']") | Where-Object { $_.GetAttribute('Text') -eq "{Binding DataContext.Empty, ElementName=$Head}" -and $_.GetAttribute('Grid.Row') -eq $at.GetAttribute('Grid.Row') })
+        $note.Count | Should -Be 1
+        $note[0].GetAttribute('Style') | Should -Be '{DynamicResource EmptyNote}'
+        $at.ParentNode.LocalName | Should -Be 'Grid'
+        $xml.SelectNodes("//*[@*[local-name()='Name']='$Head']").Count | Should -Be 1
+    }
+
+    It 'only the Dashboard has red lines of its own, and every red state carries its problems' {
+        foreach ($f in Get-ChildItem (Join-Path $script:GuiRoot 'xaml') -Filter '*.xaml') {
+            if ($f.Name -in 'Dashboard.xaml', 'Theme.xaml') { continue }
+            [System.IO.File]::ReadAllText($f.FullName) | Should -Not -Match 'PanelNote|Binding (Has)?Note[,}].*PanelNote|HasNote' -Because $f.Name
+        }
+        $read = [PSCustomObject]@{ Errors = @('EX1: a'); LimitedServers = @('EX1 (FAIL)', 'local'); ResultSize = 5 }
+        $states = @(
+            Get-ReadFailureView -Label 'x' -Reason 'a'
+            Get-QueueStateView -Errors 'EX1: a'
+            Get-QueuesUnavailableView -Reason 'a'
+            Get-TrackingResultView -Read $read
+            Get-ServerReadView -Server 'EX1' -Missing 'x' -Failures 'a'
+            Get-StatisticsStateView -Data ([PSCustomObject]@{ Complete = $false; Errors = @('EX1: a') })
+            Get-ReportStateView -Failures 'S: a'
+        )
+        foreach ($s in $states) { "$($s.Level) $(@($s.Problems).Count -gt 0) $($s.At -is [datetime])" | Should -Be 'Error True True' }
+        @((Get-TrackingResultView -Read $read).Problems | ForEach-Object { "$($_.Kind)|$($_.Server)|$($_.Text)" }) | Should -Be @(
+            'Incomplete||EX1: a'
+            'Limit|EX1|Only the first 5 FAIL events were read, more may exist: narrow the period or the filter'
+            'Limit||Only the first 5 events were read, more may exist: narrow the period or the filter')
+    }
+}
+
 Describe 'Badge and window' {
     BeforeEach {
         & $script:Reset
@@ -129,13 +171,11 @@ Describe 'Badge and window' {
         $script:Ui.Tabs.SelectedIndex = 0
         Set-AppConnected -Server 'EX1' -TransportServers 'EX1', 'EX2'
         $script:Badge = { "$($script:Ui.BtnProblems.Visibility)|$($script:Ui.BtnProblems.Content)|$($script:Ui.BtnProblems.Tag)" }
-        $script:Grid = [PSCustomObject]@{ Tag = '' }
     }
 
     It 'the badge is of the open tab, and hidden without a problem' {
-        Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State (& $script:State 'Failed' 'EX1: a; EX2: b') -Element $script:Grid
+        Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State (& $script:State 'Failed' 'EX1: a; EX2: b')
         & $script:Badge | Should -Be 'Visible|_Problems: 2|2 problems on the Queues tab'
-        $script:Grid.Tag | Should -Be 'Not read at 10:20:30, see Problems'
         Set-ShellProblem -Tab 'Logs' -Table 'Matches' -State (& $script:State 'Limit' 'more rows')
         & $script:Badge | Should -Match '^Visible\|_Problems: 2\|'
         $script:Ui.Tabs.SelectedIndex = 1
@@ -144,8 +184,8 @@ Describe 'Badge and window' {
         Set-ShellProblem -Tab 'Logs' -Table 'Matches' -State $script:Good
         & $script:Badge | Should -Match '^Collapsed'
         $script:Ui.Tabs.SelectedIndex = 0
-        Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State $script:Good -Element $script:Grid -Total 5
-        "$(& $script:Badge)$($script:Grid.Tag)" | Should -Be 'Collapsed|_Problems: 0|0 problems on the Queues tab'
+        Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State $script:Good
+        & $script:Badge | Should -Be 'Collapsed|_Problems: 0|0 problems on the Queues tab'
     }
 
     It 'Disconnect hides it, also when a tab cannot be cleared' {

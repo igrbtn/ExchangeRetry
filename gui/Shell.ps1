@@ -137,16 +137,11 @@ function Set-ShellProblem {
         problem, and to take it back: every state goes through here, good ones too.
     .PARAMETER State
         View of a read: Problems (New-Problem) and At, both missing for a plain text.
-    .PARAMETER Element
-        Control of the table. Its Tag gets the text for the empty area (EmptyNote in the XAML).
-    .PARAMETER Total
-        Rows of the table, or nothing when there is no answer.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Tab, [Parameter(Mandatory)][string]$Table, [Parameter(Mandatory)]$State, $Element, $Total, [switch]$AnyConnection)
+    param([Parameter(Mandatory)][string]$Tab, [Parameter(Mandatory)][string]$Table, [Parameter(Mandatory)]$State, [switch]$AnyConnection)
     $at = if ($State.At) { $State.At } else { Get-Date }
     Set-AppProblem -Tab $Tab -Table $Table -Problem @($State.Problems) -At $at -AnyConnection:$AnyConnection
-    if ($Element) { $Element.Tag = Get-ProblemTableText -State $State -Total $Total }
     Show-ShellProblems
 }
 

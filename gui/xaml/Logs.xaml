@@ -4,8 +4,6 @@
 <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <UserControl.Resources>
-    <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
-
     <!-- Columns take no DynamicResource, so their styles are here (see Queues.xaml) -->
     <Style x:Key="CellText" TargetType="TextBlock">
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -58,6 +56,7 @@
         <DockPanel>
           <TextBlock x:Name="LblFilter" Text="Filter:" Style="{DynamicResource LabelText}"/>
           <TextBox x:Name="TxtFilter" Width="320" Style="{DynamicResource TextField}" Margin="0,3,16,3" AutomationProperties.Name="Filter or pattern"/>
+          <TextBlock x:Name="LblPattern" Tag="Error" MaxWidth="260" Style="{DynamicResource StateText}" Margin="-8,0,16,0"/>
           <TextBlock Text="Max files:" Style="{DynamicResource LabelText}"/>
           <TextBox x:Name="TxtMaxFiles" Text="50" Width="60" Style="{DynamicResource TextField}" ToolTip="Only the newest files, 1 to 500" AutomationProperties.Name="Max files"/>
           <Button x:Name="BtnLoad" Content="Load &amp; Parse" Style="{DynamicResource BtnPrimary}"/>
@@ -99,8 +98,6 @@
               <TextBlock Text="{Binding Info}" Style="{DynamicResource StateText}" Margin="8,0,0,0"/>
             </DockPanel>
           </Border>
-          <TextBlock Text="{Binding Note}" Style="{DynamicResource PanelNote}"
-                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}"/>
         </StackPanel>
         <Grid>
           <Grid.RowDefinitions><RowDefinition Height="3*" MinHeight="136"/><RowDefinition Height="8"/><RowDefinition Height="*" MinHeight="60"/></Grid.RowDefinitions>
@@ -110,6 +107,7 @@
                     Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Connectivity log entries"/>
           <DataGrid x:Name="GridSearch" BorderThickness="0,1,0,0" Visibility="Collapsed"
                     Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Matches"/>
+                    <TextBlock Text="{Binding DataContext.Empty, ElementName=HeadLogs}" Style="{DynamicResource EmptyNote}"/>
           <GridSplitter Grid.Row="1" Style="{DynamicResource SplitterRows}"/>
           <TextBox x:Name="TxtDetail" Grid.Row="2" Style="{DynamicResource LogBox}" BorderThickness="0" Padding="8" AutomationProperties.Name="Selected entry"/>
         </Grid>
