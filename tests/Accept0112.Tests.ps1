@@ -126,3 +126,32 @@ Describe 'N3: which server logged an event' {
         & $script:Tell (Import-Csv $file) | Should -Be $script:Want[0..2]
     }
 }
+
+Describe 'N6: the protocol of a hop' {
+    It '<From>: <With>' -TestCases @(
+        @{ From = 'Exchange with TLS'; With = 'Microsoft SMTP Server'; Text = 'from A.lab (10.0.0.1) by B.lab (10.0.0.2) with Microsoft SMTP Server (version=TLS1_2, cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id 15.2.1544.4 via Mailbox Transport; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'Exchange 2010, TLS as a word'; With = 'Microsoft SMTP Server'; Text = 'from A.lab (10.0.0.1) by B.lab (10.0.0.2) with Microsoft SMTP Server (TLS) id 14.3.123.3; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'Exchange without TLS'; With = 'Microsoft SMTP Server'; Text = 'from A.lab (10.0.0.1) by B.lab (10.0.0.2) with Microsoft SMTP Server id 15.2.1544.4 via Frontend Transport; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'Exchange, mailbox'; With = 'mapi'; Text = 'from A.lab ([::1]) by A.lab ([::1]) with mapi id 15.02.1544.004; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'IIS SMTP'; With = 'Microsoft SMTPSVC'; Text = 'from web ([10.0.0.5]) by relay.lab with Microsoft SMTPSVC(8.5.9600.16384); Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'Postfix with TLS'; With = 'ESMTPS'; Text = 'from mx.x.test (mx.x.test [192.0.2.1]) (using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits) key-exchange X25519 server-signature RSA-PSS (2048 bits)) (No client certificate requested) by mail.y.test (Postfix) with ESMTPS id 4XyZ1 for <r@y.test>; Mon, 21 Dec 2026 10:00:15 +0500 (UZT)' }
+        @{ From = 'Postfix, local'; With = 'ESMTP'; Text = 'from localhost (localhost [127.0.0.1]) by mail.y.test (Postfix) with ESMTP id 4XyZ2 for <r@y.test>; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'Google'; With = 'ESMTPS'; Text = 'from mail-a1.google.com (mail-a1.google.com. [209.85.220.41]) by mx.google.com with ESMTPS id a1sor123.4.2026.12.21 for <r@y.test> (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Mon, 21 Dec 2026 10:00:15 -0800 (PST)' }
+        @{ From = 'Google, inside'; With = 'SMTP'; Text = 'by 2002:a05:6512:abc with SMTP id x1csp123; Mon, 21 Dec 2026 10:00:15 -0800 (PST)' }
+        @{ From = 'Exim'; With = 'esmtps'; Text = 'from [192.0.2.1] (helo=mx) by mail.z.test with esmtps (TLS1.3) tls TLS_AES_256_GCM_SHA384 (Exim 4.96) (envelope-from <s@x>) id 1abc for r@z.test; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'nothing after it'; With = 'SMTP'; Text = 'from a by b with SMTP; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'no protocol, only a cipher in a comment'; With = $null; Text = 'from a (using TLSv1.2 with cipher X (128/128 bits)) by b id 1; Mon, 21 Dec 2026 10:00:15 +0500' }
+        @{ From = 'a comment that never ends'; With = 'Microsoft SMTP Server'; Text = 'from a by b with Microsoft SMTP Server (version=TLS1_2' }
+    ) {
+        $folded = $Text -replace ' (with|id|for) ', "`r`n`t`$1 "
+        foreach ($raw in $Text, $folded) { (Parse-EmailHeaders -RawHeaders "Received: $raw`r`nSubject: x").Hops[0].With | Should -BeExactly $With }
+    }
+
+    It 'the window and the command line show it whole' {
+        $file = Join-Path $script:RepoRoot 'tests/fixtures/t38-headers.txt'
+        $hops = (Parse-EmailHeaders -RawHeaders ([System.IO.File]::ReadAllText($file))).Hops
+        @(Get-HopRows -Hops $hops | ForEach-Object { $_.With }) | Should -Be @('ESMTPS', 'Microsoft SMTP Server', 'Microsoft SMTP Server')
+        $out = & (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') -HeaderFile $file 6>&1 | Out-String -Width 1000
+        [regex]::Matches(($out -replace '\r?\n'), '\(Microsoft SMTP Server\)').Count | Should -Be 2
+    }
+}

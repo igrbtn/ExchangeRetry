@@ -2367,8 +2367,12 @@ function Parse-EmailHeaders {
             if ($rec -match 'by\s+(\S+)') {
                 $hop['By'] = $Matches[1]
             }
-            if ($rec -match 'with\s+([A-Za-z0-9]+)') {
-                $hop['With'] = $Matches[1]
+            # The protocol may have several words. Comments go first, they nest: Postfix has
+            # '(using TLSv1.3 with cipher ... (256/256 bits))' before its own 'with'
+            $bare = $rec
+            while ($bare -match '\([^()]*\)') { $bare = $bare -replace '\([^()]*\)', ' ' }
+            if ($bare -match '(?:^|\s)with\s+([^\s;()]+(?:\s+(?!(?:id|for|via|tls|from|by)\s)[^\s;()]+)*)') {
+                $hop['With'] = $Matches[1] -replace '\s+', ' '
             }
             if ($rec -match 'for\s+(<[^>]+>|\S+)') {
                 $hop['For'] = $Matches[1]
