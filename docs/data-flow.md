@@ -245,7 +245,8 @@ Enable | Disable click -> connection and type of the click are kept -> read the 
 
 ```
 User selects log directory
-  (SendProtocolLog / ReceiveProtocolLog)
+  (SendProtocolLog / ReceiveProtocolLog of Get-TransportService,
+   Frontend types: of Get-FrontendTransportService)
         |
         v
 Get-ChildItem *.LOG

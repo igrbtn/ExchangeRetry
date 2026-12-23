@@ -449,7 +449,7 @@ Describe 'Remote mode: Exchange cmdlets in background jobs' {
             $first = Get-ExchangeRemoteModule
             $first.Error | Should -BeNullOrEmpty
             Split-Path $first.Path -Leaf | Should -Match "^ExchangeRetryRemote-$PID-$(Get-ProcessStartStamp -Id $PID)-[0-9a-f]{12}$"
-            Should -Invoke Export-PSSession -Times 1 -ParameterFilter { $CommandName -contains 'Get-Queue' }
+            Should -Invoke Export-PSSession -Times 1 -ParameterFilter { $CommandName -contains 'Get-Queue' -and $CommandName -contains 'Get-FrontendTransportService' }
 
             $null = Connect-ExchangeRemote -Server 'ex02.contoso.com'
             (Get-ExchangeRemoteModule).Path | Should -Not -Be $first.Path

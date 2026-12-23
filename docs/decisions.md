@@ -2,6 +2,17 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.9.3 (T-48)
+
+- Owner decision: the logs of the Frontend connectors get a log type of their own. The source of the folders is `Get-FrontendTransportService` (`ReceiveProtocolLogPath`, `SendProtocolLogPath`, `ConnectivityLogPath`; Microsoft Learn, "Set-FrontendTransportService" and "Configure protocol logging"), confirmed in the lab. This replaces the entry of v0.8.5 that such a path is entered by hand.
+- The names are the existing ones with `Frontend` before them, because Exchange calls its connectors "Default Frontend ..." and the role `FrontendTransport`. The existing types keep their names and stand first.
+- Send has a Frontend type too: the folder is written by default on every server, and it is where one sees what the Front End service passed on to a mailbox server. Connectivity as well, in its own mode and in the text search: same format, one more path. The Routing folder of that service and the logs of the Mailbox Transport services are not offered.
+- The Front End service is read for the server the transport service has named. When this fails, the other paths stay good; the reason stands beside the Frontend types only. A service without a path is "has no path", as with the other types.
+- Frontend Receive Protocol: state, question and change are of the receive connectors with the role `FrontendTransport`. A connector whose role was not read makes the list unknown instead of short. The change looks at the role again: when a named connector has left the service, none is changed.
+- Receive Protocol names and changes the receive connectors of both services, as in 0.9.1, although the Frontend ones write into the other folder. Whether it should be narrowed is a question for the owner.
+- Frontend Send Protocol has no Enable and Disable. That log follows `IntraOrgConnectorProtocolLoggingLevel` of the Front End service, a setting of the server and not of a connector; the panel shows the level. Changing it would be a new kind of change. Send connectors that go through the Front End service follow their own level (Send Protocol).
+- `Get-FrontendTransportService` is in the list of commands exported for the background jobs. A command that the server does not offer is left out by `Export-PSSession` without an error (tried in the lab), so the connection does not depend on it.
+
 ## 2026-12-23, v0.9.1 (T-47)
 
 - The old window (`ExchangeRetry.WinForms.ps1`, `lib/AsyncRunnerWinForms.ps1`) is removed; 0.9.0 is the last version that has it. The entries below about "the old window" and "both windows" describe the versions of their time.

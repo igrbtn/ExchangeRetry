@@ -13,7 +13,7 @@
     an action: it changes something on the server, so its outcome always reaches
     the callbacks, and it runs only on the connection it was confirmed for.
 .NOTES
-    Version: 0.9.1
+    Version: 0.9.3
 #>
 
 function Start-Request {
@@ -410,7 +410,7 @@ function New-LoggingChangeRequest {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Server,
-        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType,
+        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol', 'FrontendReceiveProtocol')][string]$LogType,
         [Parameter(Mandatory)]$View
     )
 

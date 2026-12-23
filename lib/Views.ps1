@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.9.1
+    Version: 0.9.3
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -699,7 +699,8 @@ function ConvertTo-LogPathTable {
     param($Paths)
 
     $table = @{}
-    foreach ($key in 'SendProtocolLog', 'ReceiveProtocolLog', 'MessageTrackingLog', 'ConnectivityLog', 'RoutingTableLog', 'PipelineTracingPath', 'ServerName') {
+    foreach ($key in 'SendProtocolLog', 'ReceiveProtocolLog', 'MessageTrackingLog', 'ConnectivityLog', 'RoutingTableLog', 'PipelineTracingPath', 'ServerName',
+        'FrontendSendProtocolLog', 'FrontendReceiveProtocolLog', 'FrontendConnectivityLog', 'FrontendError') {
         $table[$key] = "$($Paths.$key)"
     }
     $table
@@ -717,12 +718,25 @@ function Get-LogTypePath {
     $key = switch ($LogType) {
         'Send Protocol'    { 'SendProtocolLog' }
         'Receive Protocol' { 'ReceiveProtocolLog' }
+        'Frontend Send Protocol'    { 'FrontendSendProtocolLog' }
+        'Frontend Receive Protocol' { 'FrontendReceiveProtocolLog' }
+        'Frontend Connectivity'     { 'FrontendConnectivityLog' }
         'Message Tracking' { 'MessageTrackingLog' }
         'Connectivity'     { 'ConnectivityLog' }
         'Routing Table'    { 'RoutingTableLog' }
         'Pipeline Tracing' { 'PipelineTracingPath' }
     }
     if ($Paths -and $key) { "$($Paths[$key])" } else { '' }
+}
+
+function Get-LogPathProblem {
+    # Why a type has no path although the server gave its paths, or ''
+    [CmdletBinding()]
+    param([hashtable]$Paths, [string]$LogType)
+
+    if (-not $Paths -or $LogType -eq 'Custom...' -or (Get-LogTypePath -Paths $Paths -LogType $LogType)) { return '' }
+    if ($LogType -like 'Frontend *' -and $Paths['FrontendError']) { return "FRONTEND LOG PATHS UNAVAILABLE: $($Paths['FrontendError'])" }
+    "$($Paths['ServerName']) has no path for $LogType"
 }
 
 function Format-LoggingState {
@@ -751,16 +765,30 @@ function Get-LoggingPanelView {
     .SYNOPSIS
         Protocol logging of one connector type for the window: Summary, and the
         connectors that log now (On) and that do not (Off), both also when only some
-        of them do.
+        of them do. FrontendSendProtocol has no connectors: On is the level of the
+        service, Off says what sets it.
     .PARAMETER Status
         Of Get-TransportLoggingStatus, or nothing when it was not read.
     #>
     [CmdletBinding()]
-    param($Status, [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType, [datetime]$At = (Get-Date))
+    param($Status, [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol', 'FrontendSendProtocol', 'FrontendReceiveProtocol')][string]$LogType, [datetime]$At = (Get-Date))
 
+    $panel = [PSCustomObject]@{ Summary = ''; SummaryLevel = ''; On = ''; OnLevel = ''; Off = ''; OffLevel = '' }
+    if ($LogType -eq 'FrontendSendProtocol') {
+        if (-not $Status) { $panel.Summary = 'State of the Front End service not read yet'; return $panel }
+        $panel.Summary = "$(Format-LoggingState -Status $Status) (as of $($At.ToString('HH:mm:ss')))"
+        if (-not $Status.FrontendIntraOrgLevel) {
+            $panel.On = "Front End service NOT READ: $($Status.FrontendError)"
+            $panel.OnLevel = 'Error'
+            return $panel
+        }
+        $panel.On = "Front End service on $($Status.ServerName), to the mailbox servers: $($Status.FrontendIntraOrgLevel) (IntraOrgConnectorProtocolLoggingLevel)"
+        $panel.OnLevel = if ($Status.FrontendIntraOrgLevel -eq 'Verbose') { 'Ok' } else { 'Warning' }
+        $panel.Off = 'No connector sets this, so Enable and Disable are off. Send connectors that go through the Front End service: see Send Protocol'
+        return $panel
+    }
     $view = Get-ProtocolLoggingView -Status $Status -LogType $LogType
     $kind = $view.Kind.ToLowerInvariant()
-    $panel = [PSCustomObject]@{ Summary = ''; SummaryLevel = ''; On = ''; OnLevel = ''; Off = ''; OffLevel = '' }
     if (-not $Status) { $panel.Summary = "State of the $kind connectors not read yet"; return $panel }
     $panel.Summary = "$(Format-LoggingState -Status $Status) (as of $($At.ToString('HH:mm:ss')))"
     if (-not $view.Known) {
@@ -784,9 +812,12 @@ function Get-LogTypeName {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidateSet('Protocol', 'Connectivity', 'Search')][string]$Mode)
     switch ($Mode) {
-        'Protocol'     { 'Send Protocol', 'Receive Protocol' }
-        'Connectivity' { 'Connectivity' }
-        'Search'       { 'Send Protocol', 'Receive Protocol', 'Message Tracking', 'Connectivity', 'Routing Table', 'Pipeline Tracing', 'Custom...' }
+        'Protocol'     { 'Send Protocol', 'Receive Protocol', 'Frontend Send Protocol', 'Frontend Receive Protocol' }
+        'Connectivity' { 'Connectivity', 'Frontend Connectivity' }
+        'Search'       {
+            'Send Protocol', 'Receive Protocol', 'Frontend Send Protocol', 'Frontend Receive Protocol', 'Message Tracking',
+            'Connectivity', 'Frontend Connectivity', 'Routing Table', 'Pipeline Tracing', 'Custom...'
+        }
     }
 }
 

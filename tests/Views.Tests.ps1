@@ -410,12 +410,16 @@ Describe 'Log views' {
     BeforeAll {
         $script:Paths = ConvertTo-LogPathTable -Paths ([PSCustomObject]@{
             SendProtocolLog = 'send'; ReceiveProtocolLog = 'recv'; MessageTrackingLog = 'track'; ConnectivityLog = 'conn'
-            RoutingTableLog = 'route'; PipelineTracingPath = $null; ServerName = 'EX01' })
+            RoutingTableLog = 'route'; PipelineTracingPath = $null; ServerName = 'EX01'
+            FrontendSendProtocolLog = 'fsend'; FrontendReceiveProtocolLog = 'frecv'; FrontendConnectivityLog = 'fconn' })
     }
 
     It '<Type> has the path <Path>' -TestCases @(
         @{ Type = 'Send Protocol'; Path = 'send' }
         @{ Type = 'Receive Protocol'; Path = 'recv' }
+        @{ Type = 'Frontend Send Protocol'; Path = 'fsend' }
+        @{ Type = 'Frontend Receive Protocol'; Path = 'frecv' }
+        @{ Type = 'Frontend Connectivity'; Path = 'fconn' }
         @{ Type = 'Message Tracking'; Path = 'track' }
         @{ Type = 'Connectivity'; Path = 'conn' }
         @{ Type = 'Routing Table'; Path = 'route' }

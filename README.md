@@ -11,7 +11,7 @@ The window has seven tabs. The nine tabs of the window before 0.9.0 are all in t
 | **Dashboard** | Transport health at a glance: alerts, delivery rates (1h/24h), queues, connectors. Covers **all transport servers** in scope |
 | **Queues** | Queues with retry/suspend/resume, their messages with retry/suspend/remove and an outcome per message, filtering, auto-refresh, and **recent errors** (FAIL/DEFER/DSN) |
 | **Message Tracking** | Search `Get-MessageTrackingLog` with filters across **one or all servers**. **Color-coded EventId** (failed, deferred, DSN, delivered), all events of the selected message highlighted, **column chooser**, **CSV export**, Show Message Path, Cross-Server Trace |
-| **Logs** | Three modes. **Protocol**: SMTP Send/Receive logs, protocol logging on and off. **Connectivity**: connectivity logs. **Text search**: regex search in any transport log. Paths come **from the Exchange configuration**, UNC paths work, and the **active .LOG held open by the transport service** is read too |
+| **Logs** | Three modes. **Protocol**: SMTP Send/Receive logs, protocol logging on and off. **Connectivity**: connectivity logs. **Text search**: regex search in any transport log. The **Frontend** types are the logs of the Front End Transport service (`Default Frontend ...` and the other connectors that clients and other mail servers reach first). Paths come **from the Exchange configuration**, UNC paths work, and the **active .LOG held open by the transport service** is read too |
 | **Header Analyzer** | Received hops with delay highlighting, SPF/DKIM/DMARC results, **ARC chain**, **multiple DKIM signatures**, TLS detection, X-Headers and notable headers. Needs no connection |
 | **Diagnostics** | **DNS**: MX/SPF/DKIM/DMARC and **Autodiscover** with **internal (system DNS) and external (public resolver) views** side by side, needs no connection. **Transport Rules**. **Certificates** and the connectors that use them |
 | **Reports** | 9 reports: Full, Queues, Connectors, AgentLog, RoutingTable, DSN, Summary, Pipeline, BackPressure. 5 statistics tables: by sender, recipient, domain, hour, connector. Counts are messages, not tracking events (By Connector also shows events); sizes in **MB** |
@@ -326,6 +326,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.9.3** - Log types of their own for the Front End Transport service on the Logs tab (T-48): **Frontend Receive Protocol**, **Frontend Send Protocol** and **Frontend Connectivity**, also in the text search. Their folders come from `Get-FrontendTransportService`; until now they had to be typed. When that service cannot be read, the reason stands beside these types and the other paths work as before. With Frontend Receive Protocol the logging panel shows, and Enable and Disable change, only the receive connectors of the Front End service. The send log of that service is not set by a connector: its level is shown, Enable and Disable are off. The existing types and the command line work as before.
 
 **0.9.1** - The old window is gone (T-47); 0.9.0 is the last version that has it. Nothing else changes in the window and in the CLI. A start that cannot work no longer points to the old window: it names the reason and what to do, and says when the command line can help meanwhile. Settings of 0.9.0 are read. Files to delete when this version is copied over an older folder: `ExchangeRetry.WinForms.ps1`, `lib/AsyncRunnerWinForms.ps1` and `ExchangeRetry.Wpf.ps1`; the old window does not work with the new `lib`.
 

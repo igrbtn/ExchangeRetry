@@ -87,7 +87,7 @@ The command line loads `lib/Core.ps1` only. How the window is built and why: `do
 | Dashboard | Alerts, delivery, queues, connectors, a panel each | `Dashboard` |
 | Queues | Queues, messages of the selected queue, recent errors; actions for a queue and for messages | `Queues` |
 | Message Tracking | Search, events, Message Path and Cross-Server Trace in windows of their own | `Tracking` |
-| Logs | Modes Protocol, Connectivity and Text search; protocol logging on and off | `Logs` |
+| Logs | Modes Protocol, Connectivity and Text search, for the logs of the Transport and of the Front End Transport service (`Frontend ...`); protocol logging on and off | `Logs` |
 | Header Analyzer | Hops, delays, authentication, X-headers; needs no connection | `Headers` |
 | Diagnostics | DNS, Transport Rules, Certificates, a page each | `Diagnostics` |
 | Reports | Five statistics tables and nine reports in one list | `Reports` |

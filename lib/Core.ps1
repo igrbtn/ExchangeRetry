@@ -116,7 +116,7 @@ function Connect-ExchangeRemote {
         $modPath = New-ExchangeRemoteModulePath
         try {
             $cmdNames = @(
-                'Get-ExchangeServer', 'Get-TransportService', 'Set-TransportService',
+                'Get-ExchangeServer', 'Get-TransportService', 'Set-TransportService', 'Get-FrontendTransportService',
                 'Get-Queue', 'Get-Message', 'Retry-Queue', 'Suspend-Queue', 'Resume-Queue',
                 'Resume-Message', 'Suspend-Message', 'Remove-Message',
                 'Get-MessageTrackingLog', 'Get-SendConnector', 'Set-SendConnector',
@@ -491,7 +491,8 @@ function Get-ExchangeAcceptedDomains {
 function Get-TransportLogPaths {
     <#
     .SYNOPSIS
-        Get configured log paths from Exchange transport service.
+        Get configured log paths from Exchange transport service, and those of the Front
+        End Transport service of the same server. FrontendError: why the latter are not known.
         Converts local paths to UNC when querying a remote server.
         Returns PSCustomObject for reliable cross-runspace serialization.
     #>
@@ -514,6 +515,16 @@ function Get-TransportLogPaths {
         $pipeline     = if ($ts.PipelineTracingPath)    { $ts.PipelineTracingPath.ToString() } else { '' }
         $serverName   = "$($ts.Name)"
 
+        # The paths above are good also without these
+        $front = @{ Send = ''; Receive = ''; Connectivity = ''; Error = '' }
+        try {
+            $fs = Get-FrontendTransportService -Identity $serverName -ErrorAction Stop | Select-Object -First 1
+            if (-not $fs) { throw "$serverName returned no Front End Transport service" }
+            $front.Send         = "$($fs.SendProtocolLogPath)"
+            $front.Receive      = "$($fs.ReceiveProtocolLogPath)"
+            $front.Connectivity = "$($fs.ConnectivityLogPath)"
+        } catch { $front.Error = if ("$_".Trim()) { "$_" } else { 'no reason given' } }
+
         # Convert local paths (C:\...) to UNC (\\server\C$\...) for remote access
         $isLocal = ($serverName -eq $env:COMPUTERNAME) -or ($serverName -eq 'localhost')
 
@@ -531,6 +542,7 @@ function Get-TransportLogPaths {
             $connectivity = & $toUNC $connectivity
             $routingTable = & $toUNC $routingTable
             $pipeline     = & $toUNC $pipeline
+            foreach ($key in 'Send', 'Receive', 'Connectivity') { $front[$key] = & $toUNC $front[$key] }
         }
 
         # Return as PSCustomObject (serializes reliably across runspaces)
@@ -542,6 +554,10 @@ function Get-TransportLogPaths {
             RoutingTableLog    = [string]$routingTable
             PipelineTracingPath = [string]$pipeline
             ServerName         = [string]$serverName
+            FrontendSendProtocolLog    = [string]$front.Send
+            FrontendReceiveProtocolLog = [string]$front.Receive
+            FrontendConnectivityLog    = [string]$front.Connectivity
+            FrontendError              = [string]$front.Error
         }
     }
     catch {
@@ -563,10 +579,18 @@ function Get-TransportLoggingStatus {
         $ts = Get-TransportService @params | Select-Object -First 1
         # A connector list that cannot be read is not 'no connectors' (B6)
         $connectorErrors = @{ Send = $null; Receive = $null }
+        # The send log of the Front End service has a setting of its own, not a connector
+        $front = @{ Level = ''; Error = '' }
+        try {
+            $front.Level = "$((Get-FrontendTransportService -Identity "$($ts.Name)" -ErrorAction Stop | Select-Object -First 1).IntraOrgConnectorProtocolLoggingLevel)"
+            if (-not $front.Level) { throw 'the server returned no logging level' }
+        } catch { $front.Error = if ("$_".Trim()) { "$_" } else { 'no reason given' } }
 
         return [PSCustomObject]@{
             ServerName                  = "$($ts.Name)"
             IntraOrgProtocolLoggingLevel = "$($ts.IntraOrgConnectorProtocolLoggingLevel)"
+            FrontendIntraOrgLevel       = $front.Level
+            FrontendError               = $front.Error
             ConnectivityLogEnabled      = [bool]$ts.ConnectivityLogEnabled
             MessageTrackingLogEnabled   = [bool]$ts.MessageTrackingLogEnabled
             PipelineTracingEnabled      = [bool]$ts.PipelineTracingEnabled
@@ -589,6 +613,7 @@ function Get-TransportLoggingStatus {
                     Get-ReceiveConnector @srvParam | ForEach-Object {
                         [PSCustomObject]@{
                             Name = $_.Name
+                            TransportRole = "$($_.TransportRole)"
                             ProtocolLoggingLevel = "$($_.ProtocolLoggingLevel)"
                         }
                     }
@@ -607,20 +632,22 @@ function Get-ProtocolLoggingView {
     .SYNOPSIS
         Protocol logging of one connector type as Get-TransportLoggingStatus read
         it. Logging and Silent are the names of the connectors that log now and that do
-        not. Known is $false when the state could not be read.
+        not. Known is $false when the state could not be read. FrontendReceiveProtocol:
+        only the receive connectors of the Front End service.
     .PARAMETER Action
         Enable changes those that do not log, Disable those that do: Connectors.
     #>
     [CmdletBinding()]
     param(
         $Status,
-        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType,
+        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol', 'FrontendReceiveProtocol')][string]$LogType,
         [ValidateSet('Enable', 'Disable')][string]$Action
     )
 
     $kind = if ($LogType -eq 'SendProtocol') { 'Send' } else { 'Receive' }
+    $front = $LogType -eq 'FrontendReceiveProtocol'
     $view = [PSCustomObject]@{
-        LogType = $LogType; Kind = $kind; Known = $false; On = 0; Total = 0
+        LogType = $LogType; Kind = $(if ($front) { 'Frontend receive' } else { $kind }); Known = $false; On = 0; Total = 0
         Action = $null; NewState = $false; Connectors = @(); Reason = $null
         Logging = @(); Silent = @()
     }
@@ -630,6 +657,12 @@ function Get-ProtocolLoggingView {
         return $view
     }
     $all = @($Status."${kind}Connectors" | Where-Object { $_ })
+    if ($front) {
+        # One without a role may belong here or not: the list would claim to be complete
+        $odd = @($all | Where-Object { -not "$($_.TransportRole)".Trim() } | ForEach-Object { "$($_.Name)" })
+        if ($odd.Count -gt 0) { $view.Reason = "the transport role was not read for $($odd -join ', ')"; return $view }
+        $all = @($all | Where-Object { "$($_.TransportRole)" -match 'FrontendTransport' })
+    }
     $on = @($all | Where-Object { "$($_.ProtocolLoggingLevel)" -eq 'Verbose' })
     $view.Known = $true
     $view.On = $on.Count
@@ -680,7 +713,7 @@ function Set-TransportLogging {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Server,
-        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType,
+        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol', 'FrontendReceiveProtocol')][string]$LogType,
         [Parameter(Mandatory)][bool]$Enabled,
         [Parameter(Mandatory)][string[]]$Connector
     )
@@ -693,6 +726,7 @@ function Set-TransportLogging {
     $stop = ''
     try {
         $found = @(if ($send) { Get-SendConnector -ErrorAction Stop } else { Get-ReceiveConnector -Server $Server -ErrorAction Stop })
+        if ($LogType -eq 'FrontendReceiveProtocol') { $found = @($found | Where-Object { "$($_.TransportRole)" -match 'FrontendTransport' }) }
         $gone = @($Connector | Where-Object { @($found | ForEach-Object { "$($_.Name)" }) -notcontains $_ })
         if ($gone.Count -gt 0) { $stop = "connector(s) not found any more: $($gone -join '; '); nothing was changed" }
     } catch { $stop = "connectors not read, nothing was changed: $(& $say $_)" }
