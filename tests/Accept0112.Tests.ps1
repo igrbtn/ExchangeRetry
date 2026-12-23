@@ -202,7 +202,7 @@ Describe 'N4: logs of a server that does not answer' {
         )
     }
 
-    It 'Windows error <Code>: no connection, in every reader' -TestCases @(51, 53, 59, 64, 121, 1203, 1222, 1225, 1231, 1232, 1236 | ForEach-Object { @{ Code = $_ } }) {
+    It 'Windows error <Code>: no connection, in every reader' -TestCases @(51, 53, 59, 64, 121, 1203, 1222, 1225, 1231, 1232, 1236, 1256 | ForEach-Object { @{ Code = $_ } }) {
         $script:Code = $Code
         Mock Get-PathAttribute { throw (& $script:NetError $script:Code) }
         Mock Test-Path { $false }
@@ -215,6 +215,8 @@ Describe 'N4: logs of a server that does not answer' {
         @{ What = 'no such folder'; Thrown = { New-Object System.IO.DirectoryNotFoundException 'gone' } }
         @{ What = 'no such file'; Thrown = { New-Object System.IO.FileNotFoundException 'gone' } }
         @{ What = 'no such share'; Thrown = { & $script:NetError 67 } }
+        @{ What = 'a name with a wrong character'; Thrown = { & $script:NetError 123 } }
+        @{ What = 'a path Windows does not take'; Thrown = { & $script:NetError 161 } }
         @{ What = 'not a path'; Thrown = { New-Object System.ArgumentException 'illegal' } }
     ) {
         $script:Thrown = $Thrown
@@ -372,11 +374,27 @@ Describe 'N5: the connected server goes silent' {
         @(Get-AppProblem -Tab 'T' | ForEach-Object { "$($_.Server)|$($_.Reason)" }) | Should -Be 'EX1|no connection to the server: Processing data from remote server ex1 failed'
     }
 
+    It 'a part that fails alone says it too: <Part>' -TestCases @(
+        @{ Part = 'paths, Front End'; Do = { (Get-TransportLogPaths -Server 'EX1').FrontendError } }
+        @{ Part = 'logging, Front End'; Do = { (Get-TransportLoggingStatus -Server 'EX1').FrontendError } }
+        @{ Part = 'logging, send connectors'; Do = { (Get-TransportLoggingStatus -Server 'EX1').ConnectorErrors.Send } }
+        @{ Part = 'logging, receive connectors'; Do = { (Get-TransportLoggingStatus -Server 'EX1').ConnectorErrors.Receive } }
+        @{ Part = 'bindings, certificates'; Do = { & $script:Bound 0 } }
+        @{ Part = 'bindings, send connectors'; Do = { & $script:Bound 1 } }
+        @{ Part = 'bindings, receive connectors'; Do = { & $script:Bound 2 } }
+    ) {
+        $script:Play = @{ EX1 = 'cut' }
+        function script:Get-TransportService { [CmdletBinding()] param($Identity) [PSCustomObject]@{ Name = 'EX1' } }
+        foreach ($name in 'Get-FrontendTransportService', 'Get-SendConnector', 'Get-ReceiveConnector', 'Get-ExchangeCertificate') { Set-Item "function:script:$name" { & $script:Ask 'EX1' } }
+        $script:Bound = { param($At) $f = [System.Collections.ArrayList]::new(); $null = Get-ConnectorCertificateBindings -Failures $f -WarningAction SilentlyContinue; $f[$At] -replace '^Failed to get [\w ]+: ' }
+        & $Do | Should -Be 'no connection to the server: Processing data from remote server ex1 failed'
+    }
+
     It 'so do paths, logging, messages of a queue, rules and certificates' {
         $script:Play = @{ EX1 = 'cut' }
-        foreach ($name in 'Get-TransportService', 'Get-Message', 'Get-TransportRule', 'Get-ExchangeCertificate', 'Get-SendConnector', 'Get-ReceiveConnector') { Set-Item "function:script:$name" { & $script:Ask 'EX1' } }
+        foreach ($name in 'Get-TransportService', 'Get-Message', 'Get-TransportRule', 'Get-ExchangeCertificate', 'Get-AcceptedDomain', 'Get-SendConnector', 'Get-ReceiveConnector') { Set-Item "function:script:$name" { & $script:Ask 'EX1' } }
         $n = 0
-        foreach ($do in { Get-TransportLogPaths -Server 'EX1' }, { Get-TransportLoggingStatus -Server 'EX1' }, { Get-QueueMessages -QueueIdentity 'EX1\1' }, { Get-ExchangeTransportRules }, { Get-ExchangeCertificates }) {
+        foreach ($do in { Get-TransportLogPaths -Server 'EX1' }, { Get-TransportLoggingStatus -Server 'EX1' }, { Get-QueueMessages -QueueIdentity 'EX1\1' }, { Get-ExchangeTransportRules }, { Get-ExchangeAcceptedDomains }, { Get-ExchangeCertificates }) {
             $n++
             $said = try { & $do; 'nothing' } catch { "$_" }
             Set-AppProblem -Tab 'T' -Table "T$n" -At $script:T0 -Problem @(New-Problem -Kind Failed -Text $said)
@@ -436,6 +454,12 @@ Describe 'N10: CSV files and formulas' {
             $after.Count | Should -Be $data.Count
             $wrong -join "`n" | Should -BeNullOrEmpty
         }
+    }
+
+    It 'a row with a text of its own is looked at as well' {
+        $row = [PSCustomObject]@{ a = '=1'; b = 'x' } | Add-Member -MemberType ScriptMethod -Name ToString -Value { 'a row' } -Force -PassThru
+        Export-CsvFile -Data $row -Path (Join-Path $TestDrive 'g.csv')
+        (Import-Csv (Join-Path $TestDrive 'g.csv')).a | Should -Be "'=1"
     }
 
     It 'a file without such texts is the same as before, byte by byte' {

@@ -650,7 +650,7 @@ function Get-ExchangeAcceptedDomains {
         })
     }
     catch {
-        throw "Failed to get accepted domains: $_"
+        throw "Failed to get accepted domains: $(Get-FailureReason $_)"
     }
 }
 
@@ -2662,7 +2662,7 @@ function Assert-LogPath {
     # Not its children: they are 'no such file' and 'no such folder'
     $code = if ($why -and $why.GetType() -eq [System.IO.IOException]) { $why.HResult -band 0xFFFF }
     # Windows errors: no such computer, network name gone, timeout, no network, refused, unreachable, aborted
-    if ($server -and $code -in 51, 53, 59, 64, 121, 1203, 1222, 1225, 1231, 1232, 1236) { throw "no connection to the server ${server}: $($why.Message)" }
+    if ($server -and $code -in 51, 53, 59, 64, 121, 1203, 1222, 1225, 1231, 1232, 1236, 1256) { throw "no connection to the server ${server}: $($why.Message)" }
     if ($server -and (Test-Path $LogPath -ErrorAction SilentlyContinue)) { return }
     # 67 no such share, 123 and 161 not a path
     if ($why -is [System.UnauthorizedAccessException] -or ($code -and $code -notin 67, 123, 161)) { throw "Log path cannot be read: ${LogPath}: $($why.Message)" }
@@ -3551,8 +3551,10 @@ function Protect-CsvText {
         # A CSV has the columns of the first row
         if ($null -eq $plain) { $plain = @($item.PSObject.Properties | Where-Object { $_.Name -match '[=;]' }).Count -eq 0 }
         $custom = $item -is [System.Management.Automation.PSCustomObject]
-        if ($plain -and $custom) {
-            $m = $named.Match("$item")
+        # An object may have a text of its own
+        $said = if ($plain -and $custom) { "$item" } else { '' }
+        if ($said.StartsWith('@{')) {
+            $m = $named.Match($said)
             if (-not $m.Success) { $item; continue }
             $names = while ($m.Success) { $m.Groups[1].Value; $m = $m.NextMatch() }
         }
