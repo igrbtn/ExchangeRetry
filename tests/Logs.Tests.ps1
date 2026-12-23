@@ -1248,6 +1248,7 @@ Describe 'Handlers of the Logs tab' {
             & $script:Type 'Send Protocol'
             "$($script:Boxes.Count) $($script:Ui.LblStatus.Text)" | Should -Be "0 $status"
             & $script:Connect 'EX3'
+            & $script:Told 'Logs' 'Protocol logging' | Should -BeNullOrEmpty -Because 'that was the server before'
             $null = & $script:RunJob 'CheckLogging'
             $script:Tab.LblLoggingOn.Text | Should -Be 'Logging now (1 of 3 send): Internet'
         }

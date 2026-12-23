@@ -130,6 +130,11 @@ Describe 'Handlers of the Dashboard tab' {
         & $script:OnTab | Should -Be 'No data: the refresh failed|ALERTS: UNAVAILABLE|False|Collapsed'
         (& $script:View).Alerts.Rows[0].Message | Should -Be 'No alert was evaluated: no answer'
         $script:Ui.LblStatus.Text | Should -Be 'Dashboard error: no answer'
+        # The texts stay on the page, and the badge counts it too
+        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Server) $($_.Reason)" }) | Should -Be 'EX1 no answer'
+        & $script:Click 'BtnRefresh'
+        & $script:Reply1 $calm
+        @(Get-AppProblem -Tab 'Dashboard').Count | Should -Be 0
     }
 
     It 'an answer without data, one that cannot be shown and a job that cannot start are failures too' {

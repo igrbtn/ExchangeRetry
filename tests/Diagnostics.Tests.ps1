@@ -101,6 +101,16 @@ Describe 'Handlers of the Diagnostics tab' {
             $script:Tab.TxtDns.Text | Should -Match 'mx\.x\.test'
         }
 
+        It 'its problem stays with the result over Disconnect, those of the server go' {
+            Set-AppConnected -Server 'EX1'
+            Set-AppProblem -Tab 'Diagnostics' -Table 'Transport rules' -Problem @(New-Problem -Kind Failed -Text 'boom')
+            $script:Tab.CmbDomain.Text = 'x.test'
+            & $script:Click 'BtnCheck'
+            & $script:Bring 'Dns' (& $script:NewDns (& $script:NewHealth) $null -ExternalError 'timed out')
+            Set-AppDisconnected
+            @(Get-AppProblem -Tab 'Diagnostics' | ForEach-Object { "$($_.Server) $($_.Reason)" }) | Should -Be 'external (8.8.8.8) timed out'
+        }
+
         It 'a failure (<Way>) removes the result before it' -TestCases @(@{ Way = 'job' }, @{ Way = 'both silent' }, @{ Way = 'no data' }, @{ Way = 'start' }) {
             $script:Tab.CmbDomain.Text = 'x.test'
             & $script:Click 'BtnCheck'

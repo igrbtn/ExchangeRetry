@@ -104,6 +104,8 @@ Describe 'Handlers of the Header Analyzer tab' {
         & $script:Click 'BtnAnalyze'
         & $script:Rows | Should -Be '0 0 0 False'
         & $script:Head | Should -Be 'Header Analyzer|||!Failed This computer: broken'
+        Set-AppDisconnected
+        & $script:Head | Should -Be 'Header Analyzer|||!Failed This computer: broken' -Because 'the text needs no connection'
         $script:Tab.TxtInput.Text = 'x'
         & $script:Head | Should -Be $script:Start
     }

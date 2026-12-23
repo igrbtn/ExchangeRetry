@@ -99,7 +99,7 @@ function Split-ServerReason {
     $t = ($Text -replace '\s+', ' ').Trim()
     if ($t -match '^\((.*)\)$') { $t = $Matches[1] }
     $t = $t -replace '^ERROR: ' -replace '^INCOMPLETE, (servers )?not read: '
-    $names = @($Server | Where-Object { $_ } | Sort-Object Length -Descending | ForEach-Object { [regex]::Escape($_) })
+    $names = @($Server | Where-Object { $_ } | ForEach-Object { [regex]::Escape($_) })
     $names += 'local', 'internal \(system DNS\)', 'external \([^)]+\)'
     $any = $names -join '|'
     $one = "(?<name>$any)(?: ERROR)?: "

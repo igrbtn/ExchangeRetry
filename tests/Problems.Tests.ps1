@@ -75,6 +75,11 @@ Describe 'The store' {
         & $script:Said 'Logs' | Should -BeNullOrEmpty
     }
 
+    It 'the same reason of two servers is two entries; the same told twice is one line' {
+        Set-AppProblem -Tab 'T' -Table 'A' -At $script:At -Problem @(New-Problem -Kind Incomplete -Text 'EX1: silent; EX2: silent; EX1: silent')
+        & $script:Said 'T' | Should -Be 'EX1|silent|A: incomplete at 10:20:30', 'EX2|silent|A: incomplete at 10:20:30'
+    }
+
     It 'a read takes the place of the one before it, of its own table only' {
         Set-AppProblem -Tab 'T' -Table 'A' -Problem @(New-Problem -Kind Failed -Text 'one')
         Set-AppProblem -Tab 'T' -Table 'B' -Problem @(New-Problem -Kind Failed -Text 'two')
@@ -187,6 +192,14 @@ Describe 'Badge and window' {
         $script:Ui.Tabs.SelectedIndex = 0
         Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State $script:Good
         & $script:Badge | Should -Be 'Collapsed|_Problems: 0|0 problems on the Queues tab'
+    }
+
+    It 'what asked no Exchange server stays on the badge over Disconnect' {
+        Set-ShellProblem -Tab 'Queues' -Table 'Queues' -State (& $script:State 'Failed' 'a')
+        Set-ShellProblem -Tab 'Queues' -Table 'Dns' -State (& $script:State 'Failed' 'b') -AnyConnection
+        & $script:Click 'BtnDisconnect'
+        & $script:Badge | Should -Match '^Visible\|_Problems: 1\|'
+        @(Get-AppProblem -Tab 'Queues' | ForEach-Object { $_.Reason }) | Should -Be 'b'
     }
 
     It 'Disconnect hides it, also when a tab cannot be cleared' {
