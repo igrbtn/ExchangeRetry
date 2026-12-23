@@ -171,7 +171,8 @@ Describe 'N6: the protocol of a hop' {
     }
 
     It 'a header with 20000 comments in each other takes no time to speak of' {
-        $text = "Received: from a $('(' * 20000)$(')' * 20000) by b with ESMTP id 1`r`nSubject: x"
+        $text = 'Received: from a ' + ('(' * 20000) + (')' * 20000) + " by b with ESMTP id 1`r`nSubject: x"
+        $text.Length | Should -BeGreaterThan 40000
         # The measure is this computer: the same text, one character after the other
         $own = (Measure-Command { $b = New-Object System.Text.StringBuilder; foreach ($c in $text.ToCharArray()) { if ("$c" -match '[()]') { [void]$b.Append($c) } } }).TotalMilliseconds
         $took = (Measure-Command { $script:Hop = (Parse-EmailHeaders -RawHeaders $text).Hops[0] }).TotalMilliseconds
