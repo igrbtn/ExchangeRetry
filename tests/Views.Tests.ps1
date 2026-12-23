@@ -440,6 +440,11 @@ Describe 'Log views' {
         }
     }
 
+    It 'the types of a mode, those of the Transport service first' {
+        (Get-LogTypeName -Mode Protocol) -join ',' | Should -Be 'Send Protocol,Receive Protocol,Frontend Send Protocol,Frontend Receive Protocol'
+        (Get-LogTypeName -Mode Connectivity) -join ',' | Should -Be 'Connectivity,Frontend Connectivity'
+    }
+
     It 'without paths there is no path' {
         Get-LogTypePath -Paths $null -LogType 'Send Protocol' | Should -Be ''
     }
