@@ -66,6 +66,8 @@ function Add-Follow {
         Reason = ''
         Failures = 0
         Slow = $false
+        # No read could begin for a long time
+        Blocked = $false
     }
     $script:App.Follows[$Grid.Name] = $f
     Add-FollowScroll -Grid $Grid
@@ -105,7 +107,7 @@ function Start-Follow {
     $f.Offset = $f.Cut = $f.New = $f.Files = $f.Failures = 0
     $f.AsOf = $f.ReadAt = $null
     $f.AtEnd = $true
-    $f.More = $f.Slow = $false
+    $f.More = $f.Slow = $f.Blocked = $false
     $f.Problems = @()
     $f.Notes = @()
     $f.Reason = ''
@@ -117,6 +119,9 @@ function Start-Follow {
     Show-Follow -Follow $f
     Show-FollowMark
     Set-ShellStatus "$($f.Name): following, a read every $($script:App.FollowInterval.TotalSeconds) s"
+    # A search or load asked before must not land in this table, also when the first read has
+    # to wait for one that still runs
+    $null = New-RequestStamp -Slot (& $f.Actions.Request $f).Slot
     Update-Follow -Follow $f
 }
 
@@ -130,7 +135,7 @@ function Stop-Follow {
     if (-not $f.On) { return }
     $f.Run++
     $f.On = $false
-    $f.More = $false
+    $f.More = $f.Slow = $f.Blocked = $false
     $f.New = 0
     $f.NextAt = [datetime]::MaxValue
     Show-Follow -Follow $f
@@ -159,16 +164,23 @@ function Update-Follow {
     # The operator went back to the end, or took back the selection while the end was shown
     if ($f.New -gt 0 -and -not (Test-FollowHeld -Follow $f)) { $f.New = 0; Move-FollowEnd -Follow $f; Show-FollowControl -Follow $f }
     $now = Get-Date
+    $patience = [math]::Max(30, 3 * $script:App.FollowInterval.TotalSeconds)
     if ($f.Busy) {
-        if (-not $f.Slow -and $f.ReadAt -and ($now - $f.ReadAt).TotalSeconds -gt [math]::Max(30, 3 * $script:App.FollowInterval.TotalSeconds)) {
+        if (-not $f.Slow -and $f.ReadAt -and ($now - $f.ReadAt).TotalSeconds -gt $patience) {
             $f.Slow = $true
             Show-Follow -Follow $f
         }
         return
     }
-    if ($now -lt $f.NextAt) { return }
+    # Further ahead than any wait: the clock was set back
+    if ($now -lt $f.NextAt -and ($f.NextAt - $now).TotalSeconds -le 60 + $script:App.FollowInterval.TotalSeconds) { return }
     $f.NextAt = $now + $script:App.FollowInterval
-    if ((Get-AsyncCleanupCount) -ge 10) { return }
+    if ((Get-AsyncCleanupCount) -ge 10) {
+        $last = if ($f.ReadAt) { $f.ReadAt } else { $f.Began }
+        if (-not $f.Blocked -and ($now - $last).TotalSeconds -gt $patience) { $f.Blocked = $true; Show-Follow -Follow $f }
+        return
+    }
+    $f.Blocked = $false
     $f.ReadAt = $now
     $f.Slow = $false
     $f.Ticket++
@@ -252,6 +264,7 @@ function Show-Follow {
     param([Parameter(Mandatory)][hashtable]$Follow)
     $f = $Follow
     $reason = if ($f.Reason) { $f.Reason } elseif ($f.Slow) { "the read that began at $($f.ReadAt.ToString('HH:mm:ss')) has no answer yet" }
+        elseif ($f.Blocked) { 'no read can begin: too many earlier ones still wait for a silent server' }
     $state = Get-FollowState -Problem $f.Problems -Note $f.Notes -Reason $reason -Since $f.AsOf -Server $(if ($f.Actions.Server) { & $f.Actions.Server $f })
     $null = & $f.Actions.Show $f $state
     Show-FollowControl -Follow $f

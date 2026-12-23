@@ -32,6 +32,7 @@ BeforeAll {
         [CmdletBinding()]
         param($Server, $Start, $End, $ResultSize, $Sender, $MessageId, $Recipients, $EventId, $MessageSubject)
         $script:Asked += "$Server $($Start.ToString('HH:mm:ss')) $(if ($End) { $End.ToString('HH:mm:ss') } else { '-' }) $ResultSize"
+        if ($script:Broken) { $script:Log | Where-Object { $_.On -eq $Server -and $_.Timestamp -ge $Start } | Select-Object -First $script:Broken; throw "session of $Server broke off" }
         if ($script:Down -contains $Server) { throw "RPC to $Server failed" }
         $hit = @($script:Log | Where-Object { $_.On -eq $Server -and $_.Timestamp -ge $Start -and (-not $End -or $_.Timestamp -le $End) -and (-not $Sender -or $_.Sender -eq $Sender) })
         # In no order: a limited answer is any part of the whole one
@@ -119,6 +120,38 @@ Describe 'Follow: logs' {
         & $script:Read | Should -Be 'a4'
         & $script:Write 'RECV-1.LOG' "LO`r`n$(& $script:Line 'a' 5)"
         & $script:Read | Should -Be 'a5'
+    }
+
+    It 'waits for the end of a last line that is written after the newer file has appeared' {
+        $null = & $script:Read
+        & $script:Write 'RECV-1.LOG' '2026-12-23T09:00:00.000Z,a,4,EH'
+        & $script:Begin 'RECV-2.LOG'
+        & $script:Read | Should -Be ''
+        & $script:Write 'RECV-1.LOG' "LO`r`n"
+        & $script:Read | Should -Be 'a4'
+        $script:Last.Rows[0].data | Should -Be 'EHLO'
+    }
+
+    It 'a folder below that is gone is told once, not asked for with every read' {
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:Dir 'sub')
+        & $script:Begin 'sub/SEND-1.LOG'
+        & $script:Write 'sub/SEND-1.LOG' (& $script:Line 's' 1)
+        $null = & $script:Read
+        Remove-Item (Join-Path $script:Dir 'sub') -Recurse
+        $null = & $script:Read
+        "$($script:Last.Notes.Count) $($script:Last.Problems.Count)" | Should -Be '1 0'
+        $script:Last.Notes[0].Text | Should -BeLike '*SEND-1.LOG is gone'
+        $null = & $script:Read
+        "$($script:Last.Notes.Count) $($script:Last.Problems.Count)" | Should -Be '0 0'
+    }
+
+    It 'takes two fields that differ only in case for one column' {
+        $null = & $script:Read
+        & $script:Begin 'RECV-2.LOG'
+        & $script:Write 'RECV-2.LOG' "#Fields: date-time,Session-Id,sequence-number,data`r`n2026,b,1,d`r`n"
+        & $script:Read | Should -Be 'b1'
+        $table = New-LogFollowTable -Columns @(Get-LogColumn -Field $script:Last.Fields)
+        $script:Last.Values[0].Count | Should -Be $table.Columns.Count
     }
 
     It 'reads the rest of the old file first, then the new files by their age' {
@@ -301,7 +334,7 @@ Describe 'Follow: logs' {
 
 Describe 'Follow: message tracking' {
     BeforeEach {
-        $script:Log = @(); $script:Asked = @(); $script:Down = @(); $script:Pos = $null; $script:Servers = @('EX1')
+        $script:Log = @(); $script:Asked = @(); $script:Down = @(); $script:Broken = 0; $script:Pos = $null; $script:Servers = @('EX1')
     }
 
     It 'brings each event once, in the order of the time' {
@@ -463,6 +496,68 @@ Describe 'Follow: message tracking' {
         $script:Down = @()
         & $script:Track 90 | Should -Be 'b2'
         $script:Last.Problems.Count | Should -Be 0
+    }
+
+    It 'loses nothing when an answer breaks off in the middle after a long silence' {
+        $script:Servers = 'EX1', 'EX2'
+        $null = & $script:Track 1
+        foreach ($i in 1..200) { & $script:Event 'EX1' (6 * $i) "m$i" }
+        $script:Broken = 40
+        { $null = & $script:Track 1201 } | Should -Throw '*session of EX1 broke off*'
+        $script:Servers = @('EX1'); $script:Broken = 0
+        (& $script:Track 1270) -split ' ' | Should -HaveCount 200
+    }
+
+    It 'a server whose answer broke off is told, the events of the others are shown' {
+        $script:Servers = 'EX1', 'EX2'
+        $null = & $script:Track 1
+        & $script:Event 'EX1' 10 'a1'; & $script:Event 'EX1' 11 'a2'; & $script:Event 'EX2' 12 'b1'
+        $real = ${function:Get-MessageTrackingLog}
+        Mock Get-MessageTrackingLog { if ($Server -eq 'EX1') { $script:Log[0]; throw 'broke off' }; & $real @PesterBoundParameters }
+        & $script:Track 20 | Should -Be 'b1'
+        "$($script:Last.Problems[0].Server) $($script:Last.Problems[0].Text)" | Should -Be 'EX1 EX1: broke off'
+        $script:Pos.EX1.Through | Should -Be $script:T0
+    }
+
+    It 'goes on when the clock was set back by an hour, and says so once' {
+        & $script:Event 'EX1' 3500 'before'
+        & $script:Track 3600 | Should -Be 'before'
+        & $script:Event 'EX1' 60 'again'
+        & $script:Track 70 | Should -Be 'again'
+        & $script:Told $script:Last.Notes | Should -BeLike 'Incomplete: The clock went back (*'
+        & $script:Event 'EX1' 75 'next'
+        & $script:Track 80 | Should -Be 'next'
+        $script:Last.Notes.Count | Should -Be 0
+    }
+
+    It 'the clock of a server that is a few minutes ahead is no clock set back' {
+        & $script:Event 'EX1' 200 'ahead'
+        & $script:Track 10 | Should -Be 'ahead'
+        $null = & $script:Track 20
+        $script:Last.Notes.Count | Should -Be 0
+    }
+
+    It 'a silent server is asked again when the clock was set back' {
+        $script:Servers = 'EX1', 'EX2'
+        $null = & $script:Track 10
+        $script:Down = @('EX2'); $null = & $script:Track 20; $script:Down = @()
+        $script:Pos.EX2.Failed.Retry = $script:T0.AddSeconds(3600)
+        & $script:Event 'EX2' 25 'b1'
+        & $script:Track 30 | Should -Be 'b1'
+    }
+
+    It 'the second look for late events moves on with every read, however few questions there are' {
+        $null = & $script:Track 1
+        foreach ($i in 1..3000) { & $script:Event 'EX1' ($i / 10) "m$i" }
+        $reads = 0
+        do { $null = & $script:Track 301 @{ Limit = 15 }; $reads++ } while ($script:Last.More -and $reads -lt 200)
+        $script:Last.More | Should -BeFalse
+        $before = $script:Pos.EX1.Late
+        foreach ($at in 700, 710, 720, 730) {
+            $null = & $script:Track $at @{ Limit = 15; MaxQueries = 1 }
+            $script:Pos.EX1.Late | Should -BeGreaterThan $before
+            $before = $script:Pos.EX1.Late
+        }
     }
 
     It 'throws when no server could be read' {

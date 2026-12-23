@@ -277,7 +277,7 @@ function Read-LogFollow {
         catch {
             $x = $_.Exception.GetBaseException()
             $next[$p] = $before
-            if ($x -is [System.IO.FileNotFoundException]) {
+            if ($x -is [System.IO.FileNotFoundException] -or $x -is [System.IO.DirectoryNotFoundException]) {
                 $before.Remove('Failed')
                 $before.Gone = $true
                 $before.Live = $false
@@ -316,7 +316,9 @@ function Read-LogFollow {
     })
     $cut = [math]::Max(0, $rows.Count - $MaxRows)
     if ($cut -gt 0) { $rows.RemoveRange(0, $cut) }
-    $fields = [string[]]@($names + $info.Fields | Where-Object { $_ } | Select-Object -Unique)
+    # Without regard to case, as the columns of the table
+    $known = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $fields = [string[]]@($names + $info.Fields | Where-Object { $_ -and $known.Add($_) })
     [PSCustomObject]@{
         Rows = $rows; Values = ConvertTo-LogFollowValue -Rows $rows -Field $fields; Fields = $fields; Cut = $cut; More = $more
         Lag = $(if ($more) { "$([math]::Round($lag / 1MB, 1)) MB to read" })
@@ -511,6 +513,8 @@ function Read-FollowPeriod {
     }
     # Quieter again: try more at once
     elseif ($Record.Span -gt 0 -and $read.Events.Count -lt $Limit / 2) { $Record.Span = [math]::Min(86400, 2 * $Record.Span) }
+    # An answer that broke off comes with the events so far, and the position would pass the rest
+    if ($read.Errors.Count -gt 0) { throw ($read.Errors -join '; ') }
     $newest = $null
     # Equal events of one answer are different events, those of two answers the same ones
     $times = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
@@ -529,10 +533,24 @@ function Read-FollowPeriod {
     @{ Whole = $true; To = $To; Newest = $newest }
 }
 
+function Reset-FollowClock {
+    # The clock was set back, or the summer time has ended: positions ahead of it would skip
+    # everything up to the old time. True when that was so
+    param([hashtable]$Record, [datetime]$Now)
+    if ($Record.Failed -and $Record.Failed.Retry -gt $Now.AddMinutes(2)) { $Record.Failed.Retry = $Now }
+    # The clock of a server may be ahead by less than the overlap
+    if ($Record.Through -le $Now + $script:FollowOverlap) { return $false }
+    $Record.Through = $Record.Late = $Now - $script:FollowOverlap
+    $Record.Final = $null
+    $true
+}
+
 function Set-FollowThrough {
     # The present was reached. In a quiet hour the clock moves the position, else each read
     # would go back further
     param([hashtable]$Record, $Newest, [datetime]$Quiet)
+    # Far ahead of the clock: events from before it was set back
+    if ($Newest -and $Newest -gt $Quiet + $script:FollowOverlap + $script:FollowOverlap) { $Newest = $null }
     foreach ($t in $Newest, $Quiet) { if ($t -and $t -gt $Record.Through) { $Record.Through = $t } }
 }
 
@@ -566,6 +584,7 @@ function Read-TrackingFollow {
     $add = { param($e, $key) $new.Add([PSCustomObject]@{ Time = [datetime]$e.Timestamp; Event = $e; Key = $key }) }
     $next = @{}
     $problems = @()
+    $notes = @()
     $failures = @()
     $behind = @()
     foreach ($name in $Server) {
@@ -574,6 +593,10 @@ function Read-TrackingFollow {
         $r.Seen = New-Object 'System.Collections.Generic.Dictionary[string,datetime]' ([StringComparer]::Ordinal)
         if ($old) { foreach ($key in $old.Seen.Keys) { $r.Seen[$key] = $old.Seen[$key] } }
         $next[$name] = $r
+        if ($r.Failed) { $r.Failed = $r.Failed.Clone() }
+        if (Reset-FollowClock -Record $r -Now $Now) {
+            $notes += New-Problem -Kind Incomplete -Server $name -Text 'The clock went back' -Detail "read again from $($r.Through.ToString('HH:mm:ss')); events around that time may be missing or shown twice"
+        }
         # A silent server costs its timeout, and the others wait for it
         if (-not $r.Failed -or $Now -ge $r.Failed.Retry) {
             try {
@@ -607,6 +630,6 @@ function Read-TrackingFollow {
     [PSCustomObject]@{
         Rows = $rows; Values = ConvertTo-TrackingFollowValue -Events $rows.ToArray() -Key @($sorted | ForEach-Object { $_.Key }); Fields = @(); Cut = $cut
         More = $behind.Count -gt 0; Lag = $(if ($behind) { "read up to $((@($behind) | Sort-Object)[0].ToString('HH:mm:ss'))" })
-        Position = $next; Begin = @{}; Files = 0; Problems = $problems; Notes = @()
+        Position = $next; Begin = @{}; Files = 0; Problems = $problems; Notes = $notes
     }
 }

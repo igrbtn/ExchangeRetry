@@ -208,6 +208,26 @@ Describe 'Handlers of the Logs tab' {
             & $script:FollowJobs | Should -Be 3
         }
 
+        It 'an earlier load does not land in the table of Follow, also while a read before still runs' {
+            & $script:On
+            & $script:Due
+            $old = & $script:JobOf 'FollowProtocolLogs'
+            & $script:Tick 'ChkFollow'
+            & $script:Click 'BtnLoad'
+            $load = $script:Jobs[-1]
+            $load.Name | Should -Not -BeLike 'Follow*'
+            & $script:Tick 'ChkFollow'
+            & $script:FollowJobs | Should -Be 2
+            $p = $load.Parameters
+            & $script:Tell $load @(& $load.ScriptBlock @p) '' | Should -Be 'dropped'
+            $m = $script:App.Logs.Modes.Protocol
+            "$($m.Followed) $($m.Follow.On) $($m.Grid.Items.Count)" | Should -Be 'True True 0'
+            $null = & $script:Tell $old $null 'late'
+            $null = & $script:Next
+            & $script:Numbers | Should -Be '1 2'
+            & $script:HeadNow | Should -Match 'FOLLOWING since'
+        }
+
         It 'goes on at once when a read could not take everything' {
             & $script:On
             $script:FollowReadBytes = 10

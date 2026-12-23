@@ -633,6 +633,64 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Head | Should -Not -Match 'no session|denied'
         }
 
+        It 'reads on at once while more is waiting' {
+            & $script:Connect
+            & $script:On
+            $read = & $script:Brings @('SEND <n@x>'); $read.More = $true
+            $n = (& $script:Reads 'MessageTracking').Count
+            & $script:Next $read
+            Invoke-ShellTab -Action Tick
+            (& $script:Reads 'MessageTracking').Count | Should -Be ($n + 2)
+        }
+
+        It 'ends when rows could not be shown: another read would bring a part of them twice' {
+            & $script:Connect
+            & $script:On
+            & $script:Due
+            Mock Add-FollowRow { throw 'broken' }
+            { & $script:Reply1 'MessageTracking' (& $script:Brings @('SEND <n@x>')) } | Should -Throw 'broken'
+            "$((& $script:F).On)|$($script:Tab.ChkFollow.IsChecked)" | Should -Be 'False|False'
+            $script:Ui.LblStatus.Text | Should -BeLike '*the rows could not be shown: broken'
+        }
+
+        It 'tells that no read can begin while too many earlier ones wait, and goes on afterwards' {
+            & $script:Connect
+            & $script:On
+            Mock Get-AsyncCleanupCount { 10 }
+            & $script:Due
+            & $script:Head | Should -Not -Match 'no read can begin'
+            (& $script:F).ReadAt = (Get-Date).AddSeconds(-31)
+            & $script:Due
+            & $script:Head | Should -Match 'no read can begin.*no data since'
+            Mock Get-AsyncCleanupCount { 0 }
+            & $script:Next (& $script:Brings @('SEND <n@x>'))
+            & $script:Head | Should -Not -Match 'no read can begin'
+            & $script:Ids | Should -Be 'RECEIVE DELIVER SEND'
+        }
+
+        It 'a slow read is no problem any more once Follow is off' {
+            & $script:Connect
+            & $script:On
+            & $script:Due
+            (& $script:F).ReadAt = (Get-Date).AddSeconds(-31)
+            Invoke-ShellTab -Action Tick
+            & $script:Head | Should -Match 'has no answer yet'
+            & $script:Tick 'ChkFollow'
+            & $script:Head | Should -Not -Match 'has no answer yet'
+        }
+
+        It 'does not wait an hour when the clock was set back by one' {
+            & $script:Connect
+            & $script:On
+            $n = (& $script:Reads 'MessageTracking').Count
+            (& $script:F).NextAt = (Get-Date).AddSeconds(50)
+            Invoke-ShellTab -Action Tick
+            (& $script:Reads 'MessageTracking').Count | Should -Be $n
+            (& $script:F).NextAt = (Get-Date).AddMinutes(60)
+            Invoke-ShellTab -Action Tick
+            (& $script:Reads 'MessageTracking').Count | Should -Be ($n + 1)
+        }
+
         It 'a first read that fails is a failed search' {
             & $script:Connect
             & $script:Tick 'ChkFollow'
