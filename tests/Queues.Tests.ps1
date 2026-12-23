@@ -171,6 +171,14 @@ Describe 'Handlers of the Queues tab' {
             $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, 1 problem'
         }
 
+        It 'the status line counts the problems of the table that was read, not of the tab' {
+            & $script:Connect
+            & $script:Reply1 'Queues' (& $script:NewQueues -Errors @('EX1: slow', 'EX2: silent'))
+            $script:Ui.LblStatus.Text | Should -Be 'Queues: 3 loaded, 2 problems'
+            & $script:Reply1 'RecentErrors' (& $script:NewErrors -Errors @('EX2: denied'))
+            $script:Ui.LblStatus.Text | Should -Be 'Errors: 2 loaded, 1 problem'
+        }
+
         It '<Way> reads <Slots> again' -TestCases @(
             @{ Way = 'Refresh'; Slots = 'Queues Messages' }, @{ Way = 'F5'; Slots = 'Queues Messages RecentErrors' }
             @{ Way = 'auto-refresh'; Slots = 'Queues Messages RecentErrors' }, @{ Way = 'Refresh Errors'; Slots = 'RecentErrors' }

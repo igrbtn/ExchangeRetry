@@ -271,6 +271,15 @@ Describe 'Dashboard panels' {
         "$($q.HasStatuses) $($q.Empty)" | Should -Be "False Nothing found at $($d.Generated.ToString('HH:mm:ss')), but not everything was read, see Problems"
     }
 
+    It 'the last day alone was not read: no alert about that, and no All clear' {
+        $script:Queues = @($script:Queues[2])
+        $d = Get-DashboardData -Server 'EX01'
+        $d.DeliveryStats1h.DeliveryRate = 99.0
+        $d.DeliveryStats = @{ Error = 'timeout' }
+        $a = (Get-DashboardView -Data $d).Alerts
+        "$($a.Label)|$($a.Rows.Count)" | Should -Be 'ALERTS: none in what was read|0'
+    }
+
     It 'a period that alone was not read is named in the problems' {
         $d = Get-DashboardData -Server 'EX01'
         $d.DeliveryStats1h = @{ Error = 'timeout' }
