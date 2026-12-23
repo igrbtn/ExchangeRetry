@@ -34,6 +34,8 @@
     <Border DockPanel.Dock="Bottom" Background="{DynamicResource BrushPanel}" Padding="8,1">
       <DockPanel>
         <ToggleButton x:Name="BtnJobs" DockPanel.Dock="Right" Content="Jobs" Style="{DynamicResource BtnToggle}"/>
+        <Button x:Name="BtnProblems" DockPanel.Dock="Right" Visibility="Collapsed" Style="{DynamicResource BtnProblems}"
+                ToolTip="{Binding Tag, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <TextBlock x:Name="LblRunning" DockPanel.Dock="Right" Style="{DynamicResource RunningText}"/>
         <TextBlock x:Name="LblStatusTime" DockPanel.Dock="Right" Style="{DynamicResource MutedText}"/>
         <TextBlock x:Name="LblStatus" Text="Ready" Style="{DynamicResource StatusText}"/>

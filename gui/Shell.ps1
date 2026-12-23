@@ -128,6 +128,42 @@ function Set-ShellStatus {
     $script:App.Ui.Shell.LblStatusTime.Text = "Last: $(Get-Date -Format 'HH:mm:ss')"
 }
 
+# --- Problems ----------------------------------------------------------------
+
+function Set-ShellProblem {
+    <#
+    .SYNOPSIS
+        A tab tells how the last read of one table went. The only way of a tab to report a
+        problem, and to take it back: every state goes through here, good ones too.
+    .PARAMETER State
+        View of a read: Problems (New-Problem) and At, both missing for a plain text.
+    .PARAMETER Element
+        Control of the table. Its Tag gets the text for the empty area (EmptyNote in the XAML).
+    .PARAMETER Total
+        Rows of the table, or nothing when there is no answer.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Tab, [Parameter(Mandatory)][string]$Table, [Parameter(Mandatory)]$State, $Element, $Total, [switch]$AnyConnection)
+    $at = if ($State.At) { $State.At } else { Get-Date }
+    Set-AppProblem -Tab $Tab -Table $Table -Problem @($State.Problems) -At $at -AnyConnection:$AnyConnection
+    if ($Element) { $Element.Tag = Get-ProblemTableText -State $State -Total $Total }
+    Show-ShellProblems
+}
+
+function Show-ShellProblems {
+    # The badge counts the entries of the open tab, and the open window shows the same ones
+    [CmdletBinding()]
+    param()
+    $badge = $script:App.Ui.Shell.BtnProblems
+    $tab = "$(Get-ShellTabTitle)"
+    $view = Get-ProblemsView -Tab $tab -Entry @(Get-AppProblem -Tab $tab)
+    $badge.Content = $view.Badge
+    # Read out and shown as the tooltip
+    $badge.Tag = $view.Name
+    $badge.Visibility = if ($view.Count -gt 0) { 'Visible' } else { 'Collapsed' }
+    if ($script:App.Ui.Problems) { Show-ProblemsView -View $view }
+}
+
 function Connect-ShellJobs {
     # The job runner writes its log and the number of running jobs into this window
     [CmdletBinding()]
@@ -262,6 +298,8 @@ function Clear-ShellServer {
     param([Parameter(Mandatory)][string]$Text)
     $script:App.LogPaths = $null
     $script:App.AcceptedDomains = @()
+    # The store is empty already: also of a tab that cannot be cleared
+    Show-ShellProblems
     Invoke-ShellTab -Action Clear -Argument $Text
 }
 
@@ -508,6 +546,8 @@ function Initialize-ShellHandlers {
     $ui.BtnDisconnect.Add_Click({ Disconnect-Shell })
     $ui.ChkAuto.Add_Checked({ Set-ShellAutoRefresh -Enabled $true })
     $ui.ChkAuto.Add_Unchecked({ Set-ShellAutoRefresh -Enabled $false })
+    $ui.BtnProblems.Add_Click({ Show-ProblemsWindow })
+    $ui.Tabs.Add_SelectionChanged({ Show-ShellProblems })
     $ui.BtnJobsClear.Add_Click({
         $script:App.Ui.Shell.TxtJobs.Clear()
         Clear-CompletedJobs

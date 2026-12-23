@@ -36,7 +36,8 @@ $script:NewShell = {
         LblStatusTime = [PSCustomObject]@{ Text = '' }
         LblRunning    = [PSCustomObject]@{ Text = '' }
         LblNoTabs     = [PSCustomObject]@{ Visibility = 'Visible' }
-        Tabs          = [PSCustomObject]@{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' }
+        BtnProblems   = & $script:NewControl 'BtnProblems' @{ Content = ''; Tag = ''; Visibility = 'Collapsed' } 'Click'
+        Tabs          = & $script:NewControl 'Tabs' @{ Items = [System.Collections.ArrayList]@(); SelectedIndex = -1; Visibility = 'Collapsed' } 'SelectionChanged'
     }
     $script:App.Window = & $script:NewControl 'Window' @{ IsActive = $true; WindowState = 'Normal'; WindowStartupLocation = ''; Left = 10.5; Top = 20; Width = 1500; Height = 900; MinWidth = 0; MinHeight = 0; RestoreBounds = $null } 'PreviewKeyDown', 'ContentRendered', 'Closing'
     Set-ShellScope

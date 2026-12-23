@@ -60,7 +60,7 @@ if ("$([System.Threading.Thread]::CurrentThread.GetApartmentState())" -ne 'STA')
 $part = ''
 try {
     foreach ($part in 'lib/Core.ps1', 'lib/Diagnostics.ps1', 'lib/Monitoring.ps1', 'lib/Views.ps1', 'lib/AsyncRunner.ps1',
-        'lib/AppState.ps1', 'lib/Requests.ps1', 'lib/Connection.ps1', 'gui/XamlLoader.ps1', 'gui/Dialogs.ps1', 'gui/Tables.ps1', 'gui/ResultWindow.ps1', 'gui/Shell.ps1',
+        'lib/AppState.ps1', 'lib/Requests.ps1', 'lib/Connection.ps1', 'gui/XamlLoader.ps1', 'gui/Dialogs.ps1', 'gui/Tables.ps1', 'gui/ResultWindow.ps1', 'gui/Problems.ps1', 'gui/Shell.ps1',
         'gui/tabs/Dashboard.ps1', 'gui/tabs/Queues.ps1', 'gui/tabs/Tracking.ps1', 'gui/tabs/Logs.ps1',
         'gui/tabs/Headers.ps1', 'gui/tabs/Diagnostics.ps1', 'gui/tabs/Reports.ps1') {
         . (Join-Path $scriptRoot $part)

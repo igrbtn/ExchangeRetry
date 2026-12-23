@@ -243,8 +243,8 @@ Describe 'Bindings of Dashboard.xaml' {
             if ($script:Members.ContainsKey($keys)) { $script:Members[$keys]++ } else { "$($a.Value) wants $keys" }
         }
         $bad | Should -BeNullOrEmpty
-        # Status goes to the status line of the window
-        @($script:Members.Keys | Where-Object { $script:Members[$_] -eq 0 -and $_ -ne 'Status' }) | Should -BeNullOrEmpty -Because 'the tab must show it'
+        # Status goes to the status line of the window, At and Problems to the badge
+        @($script:Members.Keys | Where-Object { $script:Members[$_] -eq 0 -and $_ -notmatch '^(Status$|At$|Problems/)' }) | Should -BeNullOrEmpty -Because 'the tab must show it'
         $script:Members.Count | Should -BeGreaterThan 30
     }
 }

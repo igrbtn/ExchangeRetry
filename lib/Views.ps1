@@ -54,10 +54,135 @@ function Get-ReadFailureView {
         Short for a counter, Text with the reason.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Label, [string]$Reason, [datetime]$At = (Get-Date))
+    param([Parameter(Mandatory)][string]$Label, [string]$Reason, [string]$Server, [string]$Detail, [datetime]$At = (Get-Date))
 
     $short = "$Label at $($At.ToString('HH:mm:ss'))"
-    [PSCustomObject]@{ Short = $short; Text = "${short}: $Reason"; Level = 'Error' }
+    [PSCustomObject]@{ Short = $short; Text = "${short}: $Reason"; Level = 'Error'; At = $At; Problems = @(New-Problem -Kind Failed -Text $Reason -Server $Server -Detail $Detail) }
+}
+
+# --- Problems ----------------------------------------------------------------
+# What a read could not bring. The state of a read carries Problems and At; the window
+# hands both to Set-ShellProblem, and nothing about them stands over a table.
+
+function New-Problem {
+    <#
+    .SYNOPSIS
+        One problem of a read, as a state view reports it.
+    .PARAMETER Kind
+        Failed: nothing was read. Incomplete: a part is missing. Limit: there may be more
+        rows. Warning: the server answered and warned.
+    .PARAMETER Text
+        As the read gave it, also 'server: reason; server: reason'. Set-AppProblem takes
+        the names of the servers out of it.
+    .PARAMETER Server
+        Who the text is about when it names nobody; without it the connected server.
+    .PARAMETER Part
+        Part of the table or report, for example a section.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Failed', 'Incomplete', 'Limit', 'Warning')][string]$Kind,
+        [string]$Text, [string]$Server, [string]$Part, [string]$Detail
+    )
+    [PSCustomObject]@{ Kind = $Kind; Server = $Server; Part = $Part; Text = $(if ("$Text".Trim()) { $Text } else { 'no reason was given' }); Detail = $Detail }
+}
+
+function Split-ServerReason {
+    <#
+    .SYNOPSIS
+        Server and Reason of every 'server: reason' in the text of a failure. A text that
+        names no known server comes back whole, with Server empty.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Text, [string[]]$Server = @())
+
+    $t = ($Text -replace '\s+', ' ').Trim()
+    if ($t -match '^\((.*)\)$') { $t = $Matches[1] }
+    $t = $t -replace '^ERROR: ' -replace '^INCOMPLETE, (servers )?not read: '
+    $names = @($Server | Where-Object { $_ } | Sort-Object Length -Descending | ForEach-Object { [regex]::Escape($_) })
+    $names += 'local', 'internal \(system DNS\)', 'external \([^)]+\)'
+    $any = $names -join '|'
+    $one = "(?<name>$any)(?: ERROR)?: "
+    $scope = 'all but the connected server \('
+    # The reads put their own name before the servers
+    $lead = '^(?:(?:Failed to get queues|Failed to get recent errors|Message tracking query failed): )?'
+    if ($t -match "$lead(?=$one|$scope)") { $t = $t -replace $lead }
+    elseif ($t -match "^ERROR getting diagnostics \((?<name>$any)\): (?<why>.+)$") { return [PSCustomObject]@{ Server = $Matches.name; Reason = $Matches.why } }
+    else { return [PSCustomObject]@{ Server = ''; Reason = $t } }
+
+    # Only where another name follows: a reason may have a semicolon of its own
+    foreach ($part in [regex]::Split($t, "; (?=(?:$any)(?: ERROR)?: |$scope)", 'IgnoreCase')) {
+        if ($part -match "^$one(?<why>.*)$") { [PSCustomObject]@{ Server = $(if ($Matches.name -eq 'local') { '' } else { $Matches.name }); Reason = $Matches.why.Trim() } }
+        elseif ($part -match "^$scope(?<why>.*)\)$") { [PSCustomObject]@{ Server = 'All but the connected server'; Reason = $Matches.why } }
+        else { [PSCustomObject]@{ Server = ''; Reason = $part } }
+    }
+}
+
+function Merge-Problem {
+    <#
+    .SYNOPSIS
+        Entries of the window with the problems: one per server and reason, with a line for
+        every table it was seen in.
+    .PARAMETER Problem
+        Server, Reason, Kind, Table, Part, Detail and At (Set-AppProblem).
+    #>
+    [CmdletBinding()]
+    param([array]$Problem = @())
+
+    $entries = [ordered]@{}
+    foreach ($p in $Problem) {
+        if ($null -eq $p) { continue }
+        $key = "$($p.Server)|$("$($p.Reason)".TrimEnd('. '))".ToLowerInvariant()
+        if (-not $entries.Contains($key)) { $entries[$key] = [PSCustomObject]@{ Server = $p.Server; Reason = $p.Reason; Tables = [System.Collections.ArrayList]@() } }
+        $what = switch ($p.Kind) { 'Failed' { 'not read' } 'Incomplete' { 'incomplete' } 'Limit' { 'limit reached' } default { 'warning' } }
+        $line = "$($p.Table)$(if ($p.Part) { ", $($p.Part)" }): $what at $($p.At.ToString('HH:mm:ss'))$(if ($p.Detail) { ", $($p.Detail)" })"
+        if (-not $entries[$key].Tables.Contains($line)) { [void]$entries[$key].Tables.Add($line) }
+    }
+    # Servers one after the other, their reasons in the order they came
+    $rank = @{}
+    foreach ($e in $entries.Values) { if (-not $rank.ContainsKey($e.Server)) { $rank[$e.Server] = $rank.Count } }
+    foreach ($name in @($rank.Keys | Sort-Object { $rank[$_] })) { $entries.Values | Where-Object { $_.Server -eq $name } }
+}
+
+function Get-ProblemsView {
+    <#
+    .SYNOPSIS
+        The badge and the window for the problems of one tab.
+    .PARAMETER Entry
+        Of Merge-Problem.
+    .OUTPUTS
+        Count, Badge (its text, '_' marks the access key), Name (for a screen reader and
+        the tooltip), Title, Note, Entries, Text (for the clipboard).
+    #>
+    [CmdletBinding()]
+    param([string]$Tab, [array]$Entry = @())
+
+    $Entry = @($Entry | Where-Object { $_ })
+    $name = "$($Entry.Count) problem$(if ($Entry.Count -ne 1) { 's' }) on the $Tab tab"
+    $blocks = foreach ($e in $Entry) { "$($e.Server)`r`n  $($e.Reason)`r`n$(@($e.Tables | ForEach-Object { "  - $_" }) -join "`r`n")" }
+    [PSCustomObject]@{
+        Count   = $Entry.Count
+        Badge   = "_Problems: $($Entry.Count)"
+        Name    = $name
+        Title   = "Problems: $Tab"
+        Note    = if ($Entry.Count -gt 0) { "$name. A good read of the same table takes its problems away." } else { "No problems on the $Tab tab any more." }
+        Entries = [object[]]$Entry
+        Text    = (@("ExchangeRetry, $name") + @($blocks)) -join "`r`n`r`n"
+    }
+}
+
+function Get-ProblemTableText {
+    <#
+    .SYNOPSIS
+        What stands in the empty area of a table, so that a read that failed does not look
+        like one that found nothing. Empty for a table with rows and for a good read.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$State, $Total)
+    $kinds = @($State.Problems | Where-Object { $_ } | ForEach-Object { $_.Kind })
+    if ($kinds -contains 'Failed') { "Not read at $($State.At.ToString('HH:mm:ss')), see Problems" }
+    elseif ($kinds -contains 'Incomplete' -and $null -ne $Total -and [int]$Total -eq 0) { "Nothing found at $($State.At.ToString('HH:mm:ss')), but not everything was read, see Problems" }
+    else { '' }
 }
 
 # --- Dashboard ---------------------------------------------------------------
@@ -92,6 +217,7 @@ function Get-DashboardEmptyView {
     [PSCustomObject]@{
         # Instead of the panels
         Note = $Text; AsOf = ''; Scope = ''; Status = $(if ($Reason) { "Dashboard error: $Reason" } else { '' })
+        At = $At; Problems = @(if ($Reason) { New-Problem -Kind Failed -Text $Reason })
         HasAlerts = [bool]$alerts; Alerts = $alerts
         HasData = $false; Delivery = $null; Queues = $null; Connectors = $null
     }
@@ -118,6 +244,10 @@ function Get-DashboardView {
         @{ Name = 'send connectors'; None = $Data.SendConnectors.Error }
         @{ Name = 'receive connectors'; None = $Data.ReceiveConnectors.Error }
     )
+    $problems = @(foreach ($p in $parts) {
+        if ($p.None) { New-Problem -Kind Failed -Text $p.None -Part $p.Name }
+        elseif ($p.Some) { New-Problem -Kind Incomplete -Text $p.Some -Part $p.Name }
+    })
     $bad = @($parts | Where-Object { $_.None -or $_.Some })
     $status = 'Dashboard refreshed'
     if ($bad) {
@@ -136,10 +266,12 @@ function Get-DashboardView {
         # The figures were read all the same
         $alerts = Get-DashboardAlertPanel -Reason "$_"
         $status += ", $_"
+        $problems += New-Problem -Kind Failed -Text "$_" -Part 'alerts' -Server 'This computer'
     }
 
     [PSCustomObject]@{
         Note = ''; AsOf = "As of $($Data.Generated.ToString('yyyy-MM-dd HH:mm:ss'))"; Scope = "Scope: $($Data.Scope)"; Status = $status
+        At = $Data.Generated; Problems = $problems
         HasAlerts  = $true
         Alerts     = $alerts
         HasData    = $true

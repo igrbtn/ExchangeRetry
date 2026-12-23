@@ -33,6 +33,8 @@ function Reset-AppState {
         SetupError            = ''
         # Number of the last request by slot
         Requests              = @{}
+        # By tab and table: what the last read could not bring (Set-AppProblem)
+        Problems              = @{}
     }
 }
 Reset-AppState
@@ -48,6 +50,7 @@ function Set-AppConnected {
     $s.Generation++
     $s.TransportServers = @($TransportServers | Where-Object { $_ } | ForEach-Object { "$_" })
     $s.TransportServersError = $TransportServersError
+    Clear-AppProblem
     $s.LostSince = $s.AnsweredSince = $null
     $s.SetupError = ''
 }
@@ -97,9 +100,55 @@ function Set-AppDisconnected {
     $s.Generation++
     $s.TransportServers = @()
     $s.TransportServersError = 'not connected'
+    Clear-AppProblem
     $s.LostSince = $s.AnsweredSince = $null
     $s.SetupError = ''
     $null = New-RequestStamp -Slot 'Connect' -AnyConnection
+}
+
+function Set-AppProblem {
+    <#
+    .SYNOPSIS
+        The result of a read of one table: its problems take the place of those before, and
+        a good read leaves none.
+    .PARAMETER Problem
+        Of New-Problem. 'server: reason; server: reason' becomes one record per server.
+    .PARAMETER AnyConnection
+        The read asks no Exchange server (DNS, headers): its problems stay as long as its
+        result, also over Connect and Disconnect.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Tab, [Parameter(Mandatory)][string]$Table, [array]$Problem = @(), [datetime]$At = (Get-Date), [switch]$AnyConnection)
+
+    $s = $script:AppState
+    if (-not $s.Problems[$Tab]) { $s.Problems[$Tab] = [ordered]@{} }
+    $known = @($s.TransportServers) + $s.Server
+    $rows = @(foreach ($p in $Problem) {
+        if ($null -eq $p) { continue }
+        foreach ($part in Split-ServerReason -Text $p.Text -Server $known) {
+            $server = @($part.Server, $p.Server, $s.Server, 'This computer' | Where-Object { $_ })[0]
+            [PSCustomObject]@{ Server = $server; Reason = $part.Reason; Kind = $p.Kind; Table = $Table; Part = $p.Part; Detail = $p.Detail; At = $At }
+        }
+    })
+    if ($rows.Count -gt 0) { $s.Problems[$Tab][$Table] = @{ Rows = $rows; AnyConnection = [bool]$AnyConnection } }
+    else { $s.Problems[$Tab].Remove($Table) }
+}
+
+function Get-AppProblem {
+    # Entries of a tab for the window with the problems (Merge-Problem)
+    [CmdletBinding()]
+    param([string]$Tab)
+    if (-not $Tab -or -not $script:AppState.Problems[$Tab]) { return }
+    Merge-Problem -Problem @($script:AppState.Problems[$Tab].Values | ForEach-Object { $_.Rows })
+}
+
+function Clear-AppProblem {
+    # Another connection, or none: what the servers of the earlier one did not bring is over
+    [CmdletBinding()]
+    param()
+    foreach ($tables in $script:AppState.Problems.Values) {
+        foreach ($name in @($tables.Keys)) { if (-not $tables[$name].AnyConnection) { $tables.Remove($name) } }
+    }
 }
 
 function New-RequestStamp {
