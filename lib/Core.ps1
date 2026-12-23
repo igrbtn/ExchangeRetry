@@ -2598,6 +2598,85 @@ function Assert-LogFileRead {
     throw "none of the $($Files.Count) log file(s) could be read, first $($Unread[0].File): $($Unread[0].Reason)"
 }
 
+function ConvertFrom-LogLines {
+    <#
+    .SYNOPSIS
+        Rows of the lines of one protocol log, into Results. The one parser of the files that
+        are loaded and of the lines Follow adds, so that a filter means the same for both.
+    .PARAMETER FieldNames
+        Of the #Fields line, when that was read before these lines.
+    .PARAMETER Filter
+        Plain text, no wildcards.
+    .PARAMETER MaxRows
+        Stop when Results has so many rows; 0 is no limit.
+    .OUTPUTS
+        FieldNames: those of the last line; Stopped: whether MaxRows was reached.
+    #>
+    [CmdletBinding()]
+    param(
+        $Lines, [Parameter(Mandatory)][string]$FileName, [string]$Shown, [string]$Filter, [string[]]$FieldNames,
+        [int]$MaxRows = 0, [hashtable]$Info, [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[PSObject]]$Results
+    )
+
+    foreach ($line in $lines) {
+        # Skip empty lines
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+
+        # Parse #Fields header
+        if ($line -match '^#Fields:\s*(.+)$') {
+            $FieldNames = @(($Matches[1] -split ',') | ForEach-Object { $_.Trim() })
+            if ($Info) { $Info.Fields = @($Info.Fields) + $FieldNames | Where-Object { $_ } | Select-Object -Unique }
+            continue
+        }
+
+        # Skip other comment lines
+        if ($line.StartsWith('#')) { continue }
+
+        if ($null -eq $FieldNames) {
+            # Its rows are left out; once per file
+            if ($Info -and $Info.NoFields[-1] -ne $Shown) { $Info.NoFields += $Shown }
+            continue
+        }
+
+        # Most lines do not match: said before the costly split. A quoted line is not
+        # decided here, its values differ from its text
+        if ($Filter -and -not $line.Contains('"') -and $line.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+            $FileName.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+
+        $values = Split-LogLine -Line $line
+        $entry = [ordered]@{
+            _SourceFile = $FileName
+        }
+        for ($i = 0; $i -lt $FieldNames.Count; $i++) {
+            # An empty name ('a,,b') cannot be a property; its value is left out
+            if (-not $FieldNames[$i]) { continue }
+            $val = if ($i -lt $values.Count) { $values[$i].Trim() } else { $null }
+            $entry[$FieldNames[$i]] = $val
+        }
+
+        $obj = [PSCustomObject]$entry
+
+        if ($Filter) {
+            $matchFound = $false
+            foreach ($prop in $obj.PSObject.Properties) {
+                if (-not $prop.Value) { continue }
+                if ($prop.Value.ToString().IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $matchFound = $true
+                    break
+                }
+            }
+            if (-not $matchFound) { continue }
+        }
+
+        if ($MaxRows -gt 0 -and $Results.Count -ge $MaxRows) {
+            if ($Info) { $Info.StoppedIn = $Shown }
+            return @{ FieldNames = $FieldNames; Stopped = $true }
+        }
+        $Results.Add($obj)
+    }
+    @{ FieldNames = $FieldNames; Stopped = $false }
+}
+
 function Parse-SmtpProtocolLog {
     [CmdletBinding()]
     param(
@@ -2643,9 +2722,7 @@ function Parse-SmtpProtocolLog {
 
         $results = [System.Collections.Generic.List[PSObject]]::new()
 
-        :files foreach ($file in $files) {
-            $fieldNames = $null
-
+        foreach ($file in $files) {
             $lines = $null
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
@@ -2654,64 +2731,11 @@ function Parse-SmtpProtocolLog {
                 else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
+            $shown = ''
             if ($Info) { $Info.Read++; $shown = Get-LogDisplayName -File $file -LogPath $LogPath }
 
-            foreach ($line in $lines) {
-                # Skip empty lines
-                if ([string]::IsNullOrWhiteSpace($line)) { continue }
-
-                # Parse #Fields header
-                if ($line -match '^#Fields:\s*(.+)$') {
-                    $fieldNames = @(($Matches[1] -split ',') | ForEach-Object { $_.Trim() })
-                    if ($Info) { $Info.Fields = @($Info.Fields) + $fieldNames | Where-Object { $_ } | Select-Object -Unique }
-                    continue
-                }
-
-                # Skip other comment lines
-                if ($line.StartsWith('#')) { continue }
-
-                if ($null -eq $fieldNames) {
-                    # Its rows are left out; once per file
-                    if ($Info -and $Info.NoFields[-1] -ne $shown) { $Info.NoFields += $shown }
-                    continue
-                }
-
-                # Most lines do not match: said before the costly split. A quoted line is not
-                # decided here, its values differ from its text
-                if ($Filter -and -not $line.Contains('"') -and $line.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
-                    $file.Name.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
-
-                $values = Split-LogLine -Line $line
-                $entry = [ordered]@{
-                    _SourceFile = $file.Name
-                }
-                for ($i = 0; $i -lt $fieldNames.Count; $i++) {
-                    # An empty name ('a,,b') cannot be a property; its value is left out
-                    if (-not $fieldNames[$i]) { continue }
-                    $val = if ($i -lt $values.Count) { $values[$i].Trim() } else { $null }
-                    $entry[$fieldNames[$i]] = $val
-                }
-
-                $obj = [PSCustomObject]$entry
-
-                if ($Filter) {
-                    $matchFound = $false
-                    foreach ($prop in $obj.PSObject.Properties) {
-                        if (-not $prop.Value) { continue }
-                        if ($prop.Value.ToString().IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                            $matchFound = $true
-                            break
-                        }
-                    }
-                    if (-not $matchFound) { continue }
-                }
-
-                if ($MaxRows -gt 0 -and $results.Count -ge $MaxRows) {
-                    if ($Info) { $Info.StoppedIn = $shown }
-                    break files
-                }
-                $results.Add($obj)
-            }
+            $read = ConvertFrom-LogLines -Lines $lines -FileName $file.Name -Shown $shown -Filter $Filter -MaxRows $MaxRows -Info $Info -Results $results
+            if ($read.Stopped) { break }
         }
 
         Assert-LogFileRead -Files $files -Unread $Unread
