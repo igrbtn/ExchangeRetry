@@ -123,10 +123,13 @@ function Set-AppProblem {
     $s = $script:AppState
     if (-not $s.Problems[$Tab]) { $s.Problems[$Tab] = [ordered]@{} }
     $known = @($s.TransportServers) + $s.Server
+    # Connected as ex1.lab.local, listed as EX1: one server, one name
+    $listed = @($s.TransportServers | Where-Object { $s.Server -and ($_ -split '\.')[0] -eq ($s.Server -split '\.')[0] })
     $rows = @(foreach ($p in $Problem) {
         if ($null -eq $p) { continue }
         foreach ($part in Split-ServerReason -Text $p.Text -Server $known) {
             $server = @($part.Server, $p.Server, $s.Server, 'This computer' | Where-Object { $_ })[0]
+            if ($server -eq $s.Server -and $listed.Count -eq 1) { $server = $listed[0] }
             [PSCustomObject]@{ Server = $server; Reason = $part.Reason; Kind = $p.Kind; Table = $Table; Part = $p.Part; Detail = $p.Detail; At = $At }
         }
     })

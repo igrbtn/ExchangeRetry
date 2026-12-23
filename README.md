@@ -151,7 +151,7 @@ What a tab could not read is not written over its tables. **Problems: N** in red
 - One entry per server and reason, with the tables it concerns and the time of the last try. The same reason in three tables is one entry.
 - A reached limit of rows, a part that was not read, and a warning of Exchange about a damaged server object are entries too.
 - **Copy all** puts the list on the clipboard. While it is open the auto-refresh goes on, and the list follows it.
-- An entry goes away when the same table is read well, and with Disconnect or another connection. DNS and Header Analyzer need no connection: their entries stay with their result.
+- An entry goes away when the same table is read well, and with Disconnect or another connection. A warning about a damaged server object stays until then: it comes from the list of servers, which is read only when connecting. DNS and Header Analyzer need no connection: their entries stay with their result.
 
 A table that was not read at all says so in its own area, `Not read at 10:15:02, see Problems`, so it does not look like a table without rows. The Dashboard keeps its texts on the page and counts its problems as well. Answers to what you typed stay beside the field: an invalid regex, a wrong time, a DNS name that does not exist. The outcome of an action, the questions, the operator log, the reports and the job console are as before.
 

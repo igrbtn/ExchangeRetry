@@ -109,7 +109,7 @@ function Split-ServerReason {
     if ($t -match "$lead(?=$one|$scope)") { $t = $t -replace $lead }
     elseif ($t -match "^ERROR getting diagnostics \((?<name>$any)\): (?<why>.+)$") { return [PSCustomObject]@{ Server = $Matches.name; Reason = $Matches.why } }
     # A lost connection is one reason, whatever was being read: the table is named beside it
-    else { return [PSCustomObject]@{ Server = ''; Reason = $t -replace '^Failed to [^:]+: (?=no connection to the server)' } }
+    else { return [PSCustomObject]@{ Server = ''; Reason = $t -replace '^(?:Failed to|ERROR getting) [^:]+: (?=no connection to the server)' } }
 
     # Only where another name follows: a reason may have a semicolon of its own
     foreach ($part in [regex]::Split($t, "; (?=(?:$any)(?: ERROR)?: |$scope)", 'IgnoreCase')) {
@@ -160,13 +160,15 @@ function Get-ProblemsView {
 
     $Entry = @($Entry | Where-Object { $_ })
     $name = "$($Entry.Count) problem$(if ($Entry.Count -ne 1) { 's' }) on the $Tab tab"
+    $clears = 'A good read of the same table takes its problems away.'
+    if (@($Entry | ForEach-Object { $_.Tables } | Where-Object { $_ -like '*: warning at *' }).Count -gt 0) { $clears += ' Warnings about Exchange servers stay until the next connection.' }
     $blocks = foreach ($e in $Entry) { "$($e.Server)`r`n  $($e.Reason)`r`n$(@($e.Tables | ForEach-Object { "  - $_" }) -join "`r`n")" }
     [PSCustomObject]@{
         Count   = $Entry.Count
         Badge   = "_Problems: $($Entry.Count)"
         Name    = $name
         Title   = "Problems: $Tab"
-        Note    = if ($Entry.Count -gt 0) { "$name. A good read of the same table takes its problems away." } else { "No problems on the $Tab tab any more." }
+        Note    = if ($Entry.Count -gt 0) { "$name. $clears" } else { "No problems on the $Tab tab any more." }
         Entries = [object[]]$Entry
         Text    = (@("ExchangeRetry, $name") + @($blocks)) -join "`r`n`r`n"
     }

@@ -348,6 +348,15 @@ Describe 'Handlers of the Queues tab' {
             & $script:Keys 'GridMessages' | Should -Be ''
             & $script:Head 'Messages' | Should -Match '^Messages in EX1\\3\|\|\|!Failed EX1: no answer$'
         }
+
+        It 'a failed read is told of the server of the queue, not of the connected one' {
+            & $script:Connect
+            & $script:Reply1 'Queues' (& $script:NewQueues)
+            & $script:Pick 'GridQueues' 'EX2\7'
+            & $script:Tick
+            & $script:Refuse 'Messages' 'no answer'
+            & $script:Head 'Messages' | Should -Match '!Failed EX2: no answer$'
+        }
     }
 
     Context 'Buttons and menus' {

@@ -47,6 +47,7 @@ Describe 'Servers in the text of a failure' {
         @{ Text = "two`r`n  lines"; Want = '=two lines' }
         @{ Text = 'Failed to get queues: nobody knows'; Want = '=Failed to get queues: nobody knows' }
         @{ Text = 'Failed to get transport rules: no connection to the server: gone'; Want = '=no connection to the server: gone' }
+        @{ Text = 'ERROR getting agent logs: no connection to the server: gone'; Want = '=no connection to the server: gone' }
         @{ Text = 'EX1: silent; all but the connected server (the server list was not read: denied)'; Want = 'EX1=silent', 'All but the connected server=the server list was not read: denied' }
         @{ Text = 'internal (system DNS): timeout; external (8.8.8.8): refused'; Want = 'internal (system DNS)=timeout', 'external (8.8.8.8)=refused' }
     ) {
@@ -80,6 +81,18 @@ Describe 'The store' {
         Set-AppProblem -Tab 'T' -Table 'Transport rules' -At $script:At -Problem @(New-Problem -Kind Failed -Text 'Failed to get transport rules: no connection to the server: gone')
         Set-AppProblem -Tab 'T' -Table 'Certificates' -At $script:At -Problem @(New-Problem -Kind Failed -Text 'Failed to get Exchange certificates: no connection to the server: gone')
         & $script:Said 'T' | Should -Be 'EX1|no connection to the server: gone|Transport rules: not read at 10:20:30 + Certificates: not read at 10:20:30'
+    }
+
+    It 'connected by <Server>, listed as <Listed>: <Want>' -TestCases @(
+        @{ Server = 'ex1.lab.local'; Listed = 'EX1', 'EX2'; Want = 'EX1' }
+        @{ Server = 'EX1'; Listed = 'ex1.lab.local', 'EX2'; Want = 'ex1.lab.local' }
+        @{ Server = 'mail.lab.local'; Listed = 'EX1', 'EX2'; Want = 'mail.lab.local' }
+        # Two servers of that name: nobody knows which
+        @{ Server = 'ex1.lab.local'; Listed = 'ex1.a.local', 'ex1.b.local'; Want = 'ex1.lab.local' }
+    ) {
+        Set-AppConnected -Server $Server -TransportServers $Listed
+        Set-AppProblem -Tab 'T' -Table 'A' -Problem @((New-Problem -Kind Failed -Text 'gone'), (New-Problem -Kind Failed -Text "${Server}: gone"), (New-Problem -Kind Failed -Text 'gone' -Server 'EX2'))
+        @(Get-AppProblem -Tab 'T' | ForEach-Object { "$($_.Server) $($_.Reason)" }) | Should -Be "$Want gone", 'EX2 gone'
     }
 
     It 'the same reason of two servers is two entries; the same told twice is one line' {
@@ -130,6 +143,8 @@ Describe 'Texts' {
             [PSCustomObject]@{ Server = 'EX1'; Reason = 'denied'; Tables = @('Messages: not read at 10:20:30') })
         "$($view.Count)|$($view.Badge)|$($view.Name)" | Should -Be '2|_Problems: 2|2 problems on the Queues tab'
         $view.Text -split "`r`n" | Should -Be @('ExchangeRetry, 2 problems on the Queues tab', '', 'EX2', '  no answer', '  - Queues: incomplete at 10:20:30', '  - Recent errors: not read at 10:20:35', '', 'EX1', '  denied', '  - Messages: not read at 10:20:30')
+        $view.Note | Should -Not -Match 'Warnings'
+        (Get-ProblemsView -Tab 'Dashboard' -Entry @([PSCustomObject]@{ Tables = @('Exchange servers: warning at 10:20:30') })).Note | Should -Match 'stay until the next connection'
         (Get-ProblemsView -Tab 'Queues' -Entry @($null)).Count | Should -Be 0
         (Get-ProblemsView -Tab 'Queues' -Entry @([PSCustomObject]@{ Tables = @() })).Name | Should -Be '1 problem on the Queues tab'
     }

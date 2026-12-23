@@ -9,6 +9,7 @@ Small reversible decisions made during development. Owner decisions are marked.
 - Owner decision: the entries of DNS and Header Analyzer stay after Disconnect as long as their result is there. All others go with Disconnect and with a new connection.
 - One way for all tabs: a view gives `Problems` and `At`, the tab hands it to `Set-ShellProblem` after every read, a good one too. A good read has no problems, so it clears those of its table; no tab clears anything by itself.
 - An entry is a server and a reason. The names of the servers are taken out of the texts of the reads (`EX1: down; EX2: down`), because these texts still serve the reports, the CLI and the status line. A text that names no known server belongs to the connected one, a text about local files to this computer or to the host of the UNC path.
+- One server has one name in the list: connected by its full name and listed by the short one, it is told by the name of the list, when exactly one server there has that first label.
 - The list is a modal window, opened by a click. Jobs and auto-refresh go on behind it, and it follows them.
 - A table that was not read says `Not read at <time>, see Problems` in its own area. When a part answered and gave no rows, the text is that nothing was found but not everything was read.
 - The Dashboard keeps its texts on the page; its problems count for the badge.

@@ -137,6 +137,20 @@ Describe 'Handlers of the Dashboard tab' {
         @(Get-AppProblem -Tab 'Dashboard').Count | Should -Be 0
     }
 
+    It 'the badge counts what was read in part, and alerts that could not be evaluated' {
+        & $script:Connect
+        $data = & $script:NewData
+        $data.QueueIncomplete = 'EX1: silent'
+        $data.DeliveryStats.Incomplete = 'EX1: slow'
+        $data.SendConnectors.Error = 'denied'
+        & $script:Reply1 $data
+        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Reason)|$($_.Tables -join '+')" -replace ' at \S+$' }) | Should -Be 'silent|Dashboard, queues: incomplete', 'slow|Dashboard, last 24 hours: incomplete', 'denied|Dashboard, send connectors: not read'
+        Mock Get-AlertThreshold { throw 'bad limit' }
+        & $script:Click 'BtnRefresh'
+        & $script:Reply1 (& $script:NewData)
+        @(Get-AppProblem -Tab 'Dashboard' | ForEach-Object { "$($_.Server) $($_.Reason) $($_.Tables)" -replace ' at \S+$' }) | Should -Be 'This computer bad limit Dashboard, alerts: not read'
+    }
+
     It 'an answer without data, one that cannot be shown and a job that cannot start are failures too' {
         & $script:Connect
         & $script:Reply1 $null
