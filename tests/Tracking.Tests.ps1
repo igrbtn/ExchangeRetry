@@ -28,7 +28,7 @@ BeforeAll {
             [PSCustomObject]@{
                 Timestamp = $script:T0.AddSeconds($n++); ClientIp = '10.0.0.1'; ClientHostname = 'c1'; ServerIp = '10.0.0.2'; ServerHostname = 'EX1'; ConnectorId = 'C1'
                 Source = 'SMTP'; EventId = $id; InternalMessageId = 7; MessageId = $message; Recipients = 'r@x'; RecipientStatus = $(if ($id -eq 'FAIL') { $script:Led } else { '' })
-                Sender = "s$n@x"; ReturnPath = 's@x'; Directionality = 'Incoming'; Subject = "Subject $n"; TotalBytes = 100; RecipientCount = 1; RelatedRecipientAddress = ''
+                Sender = "s$n@x"; ReturnPath = 's@x'; Directionality = 'Incoming'; Subject = "Subject $n"; TotalBytes = 100; RecipientCount = 1; RelatedRecipientAddress = ''; LoggedBy = 'EX1'
             }
         }
     }
@@ -474,7 +474,7 @@ Describe 'Handlers of the Message Tracking tab' {
             if ($Way -eq 'Export') { & $script:Click 'BtnExport' } else { $null = & $script:Press 'E' 'Control' }
             $script:SaveName | Should -Be 'tracking False'
             $rows = Get-Content $script:SaveTo -Raw | ConvertFrom-Json
-            "$(@($rows).Count) $(@($rows[0].PSObject.Properties).Count)" | Should -Be '5 19'
+            "$(@($rows).Count) $(@($rows[0].PSObject.Properties).Count)" | Should -Be '5 20'
         }
     }
 
@@ -725,7 +725,7 @@ Describe 'Handlers of the Message Tracking tab' {
 }
 
 Describe 'Tracking.xaml and ResultWindow.xaml' {
-    It 'the columns of <File> are those of its table, named and bound alike' -TestCases @(@{ File = 'Tracking'; Count = 19 }, @{ File = 'ResultWindow'; Count = 17 }) {
+    It 'the columns of <File> are those of its table, named and bound alike' -TestCases @(@{ File = 'Tracking'; Count = 19 }, @{ File = 'ResultWindow'; Count = 18 }) {
         $xml = [xml](Get-Content (Join-Path $script:GuiRoot "xaml/$File.xaml") -Raw)
         $names = @((& $script:NewRead).Table.Columns | ForEach-Object { $_.ColumnName })
         $columns = @($xml.SelectNodes("//*[local-name()='DataGridTextColumn']"))

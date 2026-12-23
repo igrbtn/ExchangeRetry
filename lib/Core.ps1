@@ -1296,8 +1296,8 @@ function Get-MessageTrackingRead {
         only reads one server's logs per call, so an "all servers" scope iterates
         and aggregates. Throws when servers failed and nothing was read.
     .OUTPUTS
-        Events: the events; Errors: 'server: reason' per server that failed;
-        LimitedServers: servers that returned ResultSize events, so more may
+        Events: the events, with LoggedBy, the server whose log has the event;
+        Errors: 'server: reason' per server that failed; LimitedServers: servers that returned ResultSize events, so more may
         exist (R10); ResultSize: the limit used.
     #>
     [CmdletBinding()]
@@ -1347,6 +1347,7 @@ function Get-MessageTrackingRead {
 
     foreach ($srv in $targets) {
         $before = $all.Count
+        $name = if ($srv) { $srv } else { 'local' }
         try {
             $params = $baseParams.Clone()
             if ($srv) { $params['Server'] = $srv }
@@ -1359,14 +1360,15 @@ function Get-MessageTrackingRead {
                               @{N='RecipientStatus';E={($_.RecipientStatus -join '; ')}},
                               Sender, ReturnPath, Directionality,
                               @{N='Subject';E={$_.MessageSubject}},
-                              TotalBytes, RecipientCount, RelatedRecipientAddress |
+                              TotalBytes, RecipientCount, RelatedRecipientAddress,
+                              @{N='LoggedBy';E={$name}} |
                 ForEach-Object { $all.Add($_) }
             if ("$ResultSize" -ne 'Unlimited' -and ($all.Count - $before) -ge [int]"$ResultSize") {
-                $limited += "$(if ($srv) { $srv } else { 'local' })"
+                $limited += $name
             }
         }
         catch {
-            $failures += "$(if ($srv) { $srv } else { 'local' }): $_"
+            $failures += "${name}: $_"
         }
     }
 
@@ -2113,7 +2115,8 @@ function Trace-CrossServerMessage {
                               @{N='Recipients';E={($_.Recipients -join '; ')}},
                               Sender, ReturnPath, Directionality,
                               @{N='Subject';E={$_.MessageSubject}},
-                              TotalBytes, RecipientCount
+                              TotalBytes, RecipientCount,
+                              @{N='LoggedBy';E={$srv}}
 
             $logs = @($logs)
             foreach ($entry in $logs) {
@@ -2153,6 +2156,7 @@ function New-TraceNote {
         InternalMessageId = $null; MessageId = $MessageId; Recipients = $null
         Sender         = $null; ReturnPath = $null; Directionality = $null
         Subject        = $null; TotalBytes = $null; RecipientCount = $null
+        LoggedBy       = $Server
         SourceContext  = $Text
     }
 }

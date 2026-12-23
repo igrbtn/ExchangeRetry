@@ -79,3 +79,50 @@ Describe 'Summary report' {
         $text | Should -Match 'INCOMPLETE, not read: EX2: RPC server unavailable'
     }
 }
+
+Describe 'N3: which server logged an event' {
+    BeforeAll {
+        $script:Logged = @(& $script:CrossMail '<a1>')
+        $script:Want = 'EX2 RECEIVE EX2', 'EX2 AGENTINFO ', 'EX2 SEND EX1.lab.test', 'EX1 RECEIVE EX1', 'EX1 DELIVER EX1'
+        $script:Tell = { param($Events) @($Events | ForEach-Object { "$($_.LoggedBy) $($_.EventId) $($_.ServerHostname)" }) }
+        $script:Columns = 'Timestamp', 'ClientIp', 'ClientHostname', 'ServerIp', 'ServerHostname', 'ConnectorId', 'Source', 'EventId', 'InternalMessageId', 'MessageId', 'Recipients'
+    }
+
+    It 'a search says so in a last field of its own and leaves ServerHostname as Exchange has it' {
+        $events = (Get-MessageTrackingRead -Server 'EX1', 'EX2').Events
+        & $script:Tell $events | Should -Be $script:Want
+        @($events[0].PSObject.Properties.Name) | Should -Be ($script:Columns + 'RecipientStatus', 'Sender', 'ReturnPath', 'Directionality', 'Subject', 'TotalBytes', 'RecipientCount', 'RelatedRecipientAddress', 'LoggedBy')
+        (Get-MessageTrackingRead).Events | Should -BeNullOrEmpty
+    }
+
+    It 'the path of the message names it' {
+        $text = Format-MessagePath -MessageId '<a1>' -Events (Get-MessageTrackingRead -Server 'EX1', 'EX2').Events
+        @([regex]::Matches($text, 'Logged by: (\S+)') | ForEach-Object { $_.Groups[1].Value }) | Should -Be @('EX2', 'EX2', 'EX2', 'EX1', 'EX1')
+        $text | Should -Match 'Logged by: EX2  Source: SMTP  ServerHostname: EX1\.lab\.test\r?\n'
+    }
+
+    It 'the trace across servers has it in the rows, in the table and for a server that did not answer' {
+        $script:Down = @('EX3')
+        try { $rows = @(Trace-CrossServerMessage -MessageId '<a1>' -Servers 'EX1', 'EX2', 'EX3') } finally { $script:Down = @() }
+        & $script:Tell $rows | Should -Be ($script:Want + 'EX3 QUERY_ERROR EX3')
+        @($rows[0].PSObject.Properties.Name) | Should -Be ($script:Columns + 'Sender', 'ReturnPath', 'Directionality', 'Subject', 'TotalBytes', 'RecipientCount', 'LoggedBy')
+        @((ConvertTo-TrackingTable (Get-CrossTraceView -Rows $rows).Events).Rows | ForEach-Object { $_.LoggedBy }) | Should -Be @('EX2', 'EX2', 'EX2', 'EX1', 'EX1')
+        [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot 'gui/xaml/ResultWindow.xaml')) | Should -Match 'Header="LoggedBy" Binding="\{Binding LoggedBy\}"[^\n]*\n\s*<DataGridTextColumn Header="ServerHostname"'
+    }
+
+    It 'an event that two names of one server bring is still shown once' {
+        $script:Logged = @(& $script:CrossMail '<a1>') + @(& $script:CrossMail '<a1>' | ForEach-Object { if ($_.On -eq 'EX2') { $_.On = 'EX2.lab.test'; $_ } })
+        try { @(Trace-CrossServerMessage -MessageId '<a1>' -Servers 'EX1', 'EX2', 'EX2.lab.test').Count | Should -Be 5 } finally { $script:Logged = @(& $script:CrossMail '<a1>') }
+    }
+
+    It 'the command line prints it, ServerHostname beside it when that is another server, and exports it' {
+        function script:Get-ExchangeServer { [CmdletBinding()] param() }
+        $file = Join-Path $TestDrive 'cli.csv'
+        $out = & (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') -MessageId '<a1>' -Server 'EX2' -OutputFile $file -OutputFormat CSV 6>&1 | Out-String -Width 1000
+        $out = $out -replace '\r?\n'
+        $out | Should -Match 'RECEIVE +SMTP +EX2 +\[C1\]'
+        $out | Should -Match 'AGENTINFO +AGENT +EX2 +\[C1\]'
+        $out | Should -Match 'SEND +SMTP +EX2 +\(ServerHostname EX1\.lab\.test\) +\[C1\]'
+        & $script:Tell (Import-Csv $file) | Should -Be $script:Want[0..2]
+    }
+}

@@ -205,7 +205,11 @@ function Format-MessageTrace {
         Write-Host "  $ts " -NoNewline -ForegroundColor DarkGray
         Write-Host "$($event.EventId.PadRight(12))" -NoNewline -ForegroundColor $eventColor
         Write-Host "$($event.Source.PadRight(10))" -NoNewline -ForegroundColor Gray
-        Write-Host "$($event.ServerHostname)" -NoNewline -ForegroundColor White
+        # The server whose log has the event; for SEND ServerHostname is the next hop
+        Write-Host "$($event.LoggedBy)" -NoNewline -ForegroundColor White
+        if ($event.ServerHostname -and (Get-ShortServerName $event.ServerHostname) -ne (Get-ShortServerName $event.LoggedBy)) {
+            Write-Host " (ServerHostname $($event.ServerHostname))" -NoNewline -ForegroundColor Gray
+        }
         if ($event.ConnectorId) {
             Write-Host " [$($event.ConnectorId)]" -NoNewline -ForegroundColor DarkGray
         }

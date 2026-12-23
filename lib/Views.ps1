@@ -829,7 +829,9 @@ function Format-TrackingSearch {
 function Format-MessagePath {
     <#
     .SYNOPSIS
-        Path of one message, step by step, from the events of a tracking search.
+        Path of one message, step by step, from the events of a tracking search. The
+        server whose log has the event is LoggedBy; ServerHostname is a field of the event,
+        for SEND it is the next hop.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$MessageId, [array]$Events = @())
@@ -841,7 +843,7 @@ function Format-MessagePath {
     foreach ($entry in Sort-ByTime @($Events | Where-Object { $_.MessageId -eq $MessageId })) {
         $time = $entry.Timestamp -as [datetime]
         [void]$sb.AppendLine("Step $step`: [$($entry.EventId)] $(if ($time) { $time.ToString('yyyy-MM-dd HH:mm:ss', [cultureinfo]::InvariantCulture) } else { $entry.Timestamp })")
-        [void]$sb.AppendLine("  Server: $($entry.ServerHostname)  Source: $($entry.Source)")
+        [void]$sb.AppendLine("  Logged by: $($entry.LoggedBy)  Source: $($entry.Source)  ServerHostname: $($entry.ServerHostname)")
         [void]$sb.AppendLine("  Sender: $($entry.Sender)  Recipients: $($entry.Recipients)")
         if ($entry.PSObject.Properties['ConnectorId'] -and $entry.ConnectorId) {
             [void]$sb.AppendLine("  Connector: $($entry.ConnectorId)")

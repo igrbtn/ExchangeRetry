@@ -55,6 +55,7 @@
           <DataGridTextColumn Header="Timestamp" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="152" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="EventId" Binding="{Binding EventId}" Width="140" MinWidth="70" CellStyle="{StaticResource LevelCell}" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="120" MinWidth="70" ElementStyle="{StaticResource CellText}"/>
+          <DataGridTextColumn Header="LoggedBy" Binding="{Binding LoggedBy}" Width="140" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="ServerHostname" Binding="{Binding ServerHostname}" Width="170" MinWidth="80" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="Sender" Binding="{Binding Sender}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>
           <DataGridTextColumn Header="Recipients" Binding="{Binding Recipients}" Width="200" MinWidth="100" ElementStyle="{StaticResource CellText}"/>

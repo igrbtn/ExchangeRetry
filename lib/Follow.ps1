@@ -394,7 +394,7 @@ function Get-TrackingFollowColumn {
 
 # Fields of an event of Get-MessageTrackingRead
 $script:FollowEventField = 'Timestamp', 'ClientIp', 'ClientHostname', 'ServerIp', 'ServerHostname', 'ConnectorId', 'Source', 'EventId', 'InternalMessageId', 'MessageId',
-    'Recipients', 'RecipientStatus', 'Sender', 'ReturnPath', 'Directionality', 'Subject', 'TotalBytes', 'RecipientCount', 'RelatedRecipientAddress'
+    'Recipients', 'RecipientStatus', 'Sender', 'ReturnPath', 'Directionality', 'Subject', 'TotalBytes', 'RecipientCount', 'RelatedRecipientAddress', 'LoggedBy'
 
 function ConvertTo-TrackingFollowValue {
     [CmdletBinding()]

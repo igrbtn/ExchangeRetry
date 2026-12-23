@@ -443,20 +443,20 @@ Describe 'Message Tracking views' {
 
     It 'the message path lists the events of that message in time order' {
         $e = @(
-            [PSCustomObject]@{ MessageId = '<a@x>'; Timestamp = '2026-12-22 10:00:02'; EventId = 'DELIVER'; ServerHostname = 'EX01'; Source = 'STOREDRIVER'; Sender = 's@x'; Recipients = 'r@x'; ConnectorId = '' }
-            [PSCustomObject]@{ MessageId = '<b@x>'; Timestamp = '2026-12-22 10:00:01'; EventId = 'RECEIVE'; ServerHostname = 'EX01'; Source = 'SMTP'; Sender = 's@x'; Recipients = 'r@x'; ConnectorId = 'C1' }
-            [PSCustomObject]@{ MessageId = '<a@x>'; Timestamp = '2026-12-22 10:00:01'; EventId = 'RECEIVE'; ServerHostname = 'EX01'; Source = 'SMTP'; Sender = 's@x'; Recipients = 'r@x'; ConnectorId = 'C1' }
+            [PSCustomObject]@{ MessageId = '<a@x>'; Timestamp = '2026-12-22 10:00:02'; EventId = 'SEND'; LoggedBy = 'EX02'; ServerHostname = 'EX01.x'; Source = 'SMTP'; Sender = 's@x'; Recipients = 'r@x'; ConnectorId = '' }
+            [PSCustomObject]@{ MessageId = '<b@x>'; Timestamp = '2026-12-22 10:00:01'; EventId = 'RECEIVE'; LoggedBy = 'EX02'; ServerHostname = 'EX02'; Source = 'SMTP'; Sender = 's@x'; Recipients = 'r@x'; ConnectorId = 'C1' }
+            [PSCustomObject]@{ MessageId = '<a@x>'; Timestamp = '2026-12-22 10:00:01'; EventId = 'RECEIVE'; LoggedBy = 'EX02'; ServerHostname = 'EX02'; Source = 'SMTP'; Sender = 's@x'; Recipients = 'r@x'; ConnectorId = 'C1' }
         )
         Get-Lines (Format-MessagePath -MessageId '<a@x>' -Events $e) | Should -Be @(
             'Message Path for: <a@x>'
             '=' * 70
             'Step 1: [RECEIVE] 2026-12-22 10:00:01'
-            '  Server: EX01  Source: SMTP'
+            '  Logged by: EX02  Source: SMTP  ServerHostname: EX02'
             '  Sender: s@x  Recipients: r@x'
             '  Connector: C1'
             ''
-            'Step 2: [DELIVER] 2026-12-22 10:00:02'
-            '  Server: EX01  Source: STOREDRIVER'
+            'Step 2: [SEND] 2026-12-22 10:00:02'
+            '  Logged by: EX02  Source: SMTP  ServerHostname: EX01.x'
             '  Sender: s@x  Recipients: r@x'
         )
     }
