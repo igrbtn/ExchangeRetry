@@ -1185,6 +1185,14 @@ Describe 'Table of a log' {
         }
     }
 
+    It 'the head of a narrow column can be read or says that it goes on' {
+        $head = @(Get-LogColumn -Field 'event', 'sequence-number', 'data')
+        "$($head[0].MinWidth) $($head[1].MinWidth)" | Should -Be '60 90'
+        [xml]$x = Get-Content (Join-Path $PSScriptRoot '../gui/xaml/Logs.xaml') -Raw
+        $head = $x.SelectSingleNode("//*[local-name()='DataTemplate'][@*[local-name()='Key']='ColumnHead']/*")
+        "$($head.TextTrimming) $($head.ToolTip)" | Should -Be 'CharacterEllipsis {Binding}'
+    }
+
     It 'thousands of rows take seconds' {
         $lines = @('#Fields: date-time,session,number,description') + @(foreach ($i in 1..10000) { "2026-12-22T09:00:00.000Z,S$i,$i,text $i" })
         $clock = [System.Diagnostics.Stopwatch]::StartNew()

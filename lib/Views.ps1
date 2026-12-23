@@ -864,8 +864,8 @@ function Get-LogColumn {
             'date-time'       { 180 }
             'local-endpoint'  { 120 }
             'remote-endpoint' { 120 }
-            'sequence-number' { 60 }
-            'event'           { 40 }
+            'sequence-number' { 90 }
+            'event'           { 60 }
             default           { if ($width -eq 0) { 160 } else { 80 } }
         }
         [PSCustomObject]@{ Field = $f; Name = $name; Width = $width; MinWidth = $least }
