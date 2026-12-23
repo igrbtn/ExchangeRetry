@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.8.4
+    Version: 0.8.5
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -343,14 +343,19 @@ function Get-MessageActionView {
     .SYNOPSIS
         Outcome of an action over queue messages: one operator log entry (Target,
         Details) per message and one status text.
+    .PARAMETER Noun
+        For actions on something else than messages; the status then also names what
+        was not done.
     #>
     [CmdletBinding()]
-    param([string]$Action, [array]$Results = @())
+    param([string]$Action, [array]$Results = @(), [string]$Noun)
 
     $failed = @($Results | Where-Object { -not $_.Success })
     $unknown = @($failed | Where-Object { $_.Unknown }).Count
     $ok = $Results.Count - $failed.Count
     $counts = "$ok ok, $($failed.Count - $unknown) failed$(if ($unknown) { ", $unknown unknown" })"
+    # Names before the reason: the end of the line may be cut
+    if ($Noun -and $failed.Count -gt 0) { $counts += ", not done or unknown: $(@($failed | ForEach-Object { $_.Identity }) -join ', ')" }
     [PSCustomObject]@{
         LogEntries = @(foreach ($item in $Results) {
             [PSCustomObject]@{
@@ -359,7 +364,7 @@ function Get-MessageActionView {
             }
         })
         Status     = if ($failed.Count -gt 0) { "${Action}: $counts - $($failed[0].Error)" }
-            else { "${Action}: $ok message(s) processed" }
+            else { "${Action}: $ok $(if ($Noun) { $Noun } else { 'message(s)' }) processed" }
         Level      = if ($failed.Count -gt 0) { 'Error' } else { 'Ok' }
     }
 }
@@ -371,11 +376,12 @@ function Get-MessageActionFailureView {
         it reached is not known, so every one of them is logged as unknown (R5).
     #>
     [CmdletBinding()]
-    param([string]$Action, [string[]]$Identity = @(), [string]$Reason)
+    param([string]$Action, [string[]]$Identity = @(), [string]$Reason, [string]$Noun)
 
     [PSCustomObject]@{
         LogEntries = @(foreach ($id in $Identity) { [PSCustomObject]@{ Target = $id; Details = "UNKNOWN, the job failed: $Reason" } })
-        Status     = "${Action}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason"
+        Status     = if ($Noun) { "${Action}: job failed, outcome unknown for $($Identity.Count) ${Noun}: $($Identity -join ', ') - $Reason" }
+            else { "${Action}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason" }
         Level      = 'Error'
     }
 }
@@ -755,6 +761,262 @@ function Format-LoggingState {
     $parts += if ($Status.MessageTrackingLogEnabled) { 'Track:ON' } else { 'Track:OFF' }
     $parts += if ($Status.PipelineTracingEnabled) { 'Pipe:ON' } else { 'Pipe:OFF' }
     $parts -join ' | '
+}
+
+function Get-LoggingPanelView {
+    <#
+    .SYNOPSIS
+        Protocol logging of one connector type for the new window: Summary, and the
+        connectors that log now (On) and that do not (Off), both also when only some
+        of them do.
+    .PARAMETER Status
+        Of Get-TransportLoggingStatus, or nothing when it was not read.
+    #>
+    [CmdletBinding()]
+    param($Status, [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType, [datetime]$At = (Get-Date))
+
+    $view = Get-ProtocolLoggingView -Status $Status -LogType $LogType
+    $kind = $view.Kind.ToLowerInvariant()
+    $panel = [PSCustomObject]@{ Summary = ''; SummaryLevel = ''; On = ''; OnLevel = ''; Off = ''; OffLevel = '' }
+    if (-not $Status) { $panel.Summary = "State of the $kind connectors not read yet"; return $panel }
+    $panel.Summary = "$(Format-LoggingState -Status $Status) (as of $($At.ToString('HH:mm:ss')))"
+    if (-not $view.Known) {
+        $panel.On = "$($view.Kind) connectors NOT READ: $($view.Reason)"
+        $panel.OnLevel = 'Error'
+        return $panel
+    }
+    if ($view.Total -eq 0) { $panel.On = "There are no $kind connectors"; return $panel }
+    $names = { param([string[]]$Name) if ($Name.Count -gt 0) { $Name -join ', ' } else { 'none' } }
+    $panel.On = "Logging now ($($view.Logging.Count) of $($view.Total) $kind): $(& $names $view.Logging)"
+    $panel.Off = "Not logging ($($view.Silent.Count) of $($view.Total) $kind): $(& $names $view.Silent)"
+    if ($view.Logging.Count -gt 0) { $panel.OnLevel = 'Ok' }
+    if ($view.Silent.Count -gt 0) { $panel.OffLevel = 'Warning' }
+    $panel
+}
+
+# --- Logs tab of the new window ----------------------------------------------
+
+function Get-LogTypeName {
+    # Log types a mode of the tab offers; 'Custom...' keeps the path that is there
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('Protocol', 'Connectivity', 'Search')][string]$Mode)
+    switch ($Mode) {
+        'Protocol'     { 'Send Protocol', 'Receive Protocol' }
+        'Connectivity' { 'Connectivity' }
+        'Search'       { 'Send Protocol', 'Receive Protocol', 'Message Tracking', 'Connectivity', 'Routing Table', 'Pipeline Tracing', 'Custom...' }
+    }
+}
+
+function Get-LogColumn {
+    <#
+    .SYNOPSIS
+        Columns of a log table for the names of the #Fields lines: Field, Name (of the
+        column in the table), Width (0 takes the rest), MinWidth. The name goes into a
+        binding '[name]' and into the sorting, so it has only characters that mean
+        nothing there, and differs from the columns the window adds.
+    #>
+    [CmdletBinding()]
+    param([string[]]$Field = @())
+
+    $taken = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in 'RowKey', 'RowIndex', 'SearchText') { [void]$taken.Add($name) }
+    $fields = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $wide = 'data', 'context', 'description', 'MatchLine'
+    $list = @(foreach ($f in $Field) {
+        # A field of the same name in other letters is the same property of a row
+        if (-not $f -or -not $fields.Add($f)) { continue }
+        $name = $f -replace '[^\w\-]', '_' -replace '^(?=\d+$)', '_'
+        $base = $name
+        for ($n = 2; -not $taken.Add($name); $n++) { $name = "${base}_$n" }
+        # Together they leave room for data and context in 1680, else WPF narrows them all
+        $width = switch ($f) {
+            '_SourceFile'     { 195 }
+            'File'            { 190 }
+            'LineNumber'      { 100 }
+            'FilePath'        { 240 }
+            'date-time'       { 180 }
+            'connector-id'    { 170 }
+            'session-id'      { 145 }
+            'session'         { 145 }
+            'sequence-number' { 125 }
+            'event'           { 60 }
+            'local-endpoint'  { 150 }
+            'remote-endpoint' { 150 }
+            default           { if ($wide -contains $f) { 0 } else { 140 } }
+        }
+        # In a window of 1280 all of them shrink, but not until nothing can be read
+        $least = switch ($f) {
+            '_SourceFile'     { 150 }
+            'date-time'       { 180 }
+            'local-endpoint'  { 120 }
+            'remote-endpoint' { 120 }
+            'sequence-number' { 60 }
+            'event'           { 40 }
+            default           { if ($width -eq 0) { 160 } else { 80 } }
+        }
+        [PSCustomObject]@{ Field = $f; Name = $name; Width = $width; MinWidth = $least }
+    })
+    # One column at least fills the table
+    if ($list.Count -gt 0 -and @($list | Where-Object { $_.Width -eq 0 }).Count -eq 0) { $list[-1].Width = 0; $list[-1].MinWidth = 160 }
+    $list
+}
+
+function ConvertTo-LogTable {
+    <#
+    .SYNOPSIS
+        Table of log rows: a column per item of Get-LogColumn, and RowKey, RowIndex and
+        SearchText as in the other tables.
+    .DESCRIPTION
+        Values are the text of the log. Only a column in which every value is a whole
+        number is one of numbers, so that it sorts 2 before 10. 50000 rows come here:
+        no pipeline per row.
+    #>
+    [CmdletBinding()]
+    param([array]$Rows = @(), [array]$Columns = @())
+
+    if ($Rows.Count -eq 0 -or $Columns.Count -eq 0) { return }
+    $fields = [string[]]@($Columns | ForEach-Object { $_.Field })
+    $width = $fields.Count
+    $number = New-Object 'bool[]' $width
+    $text = New-Object 'bool[]' $width
+    # Not '007': as a number it would lose its zeros
+    $whole = New-Object System.Text.RegularExpressions.Regex '^(0|-?[1-9][0-9]{0,17})$'
+    $times = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::OrdinalIgnoreCase)
+    $list = New-Object 'System.Collections.Generic.List[object[]]' $Rows.Count
+    $index = 0
+    foreach ($row in $Rows) {
+        $values = [object[]]::new($width + 3)
+        # Join takes a list of objects for one value
+        $texts = [string[]]::new($width)
+        for ($c = 0; $c -lt $width; $c++) {
+            $v = [string]$row.($fields[$c])
+            if ($v.Length -eq 0) { continue }
+            $values[$c] = $v
+            $texts[$c] = $v
+            if ($text[$c]) { continue }
+            if ($whole.IsMatch($v)) { $number[$c] = $true } else { $text[$c] = $true }
+        }
+        $all = [string]::Join("`n", $texts)
+        # The same line may stand in a log twice
+        $n = 0
+        [void]$times.TryGetValue($all, [ref]$n)
+        $times[$all] = $n + 1
+        $values[$width] = if ($n -gt 0) { "$all|$($n + 1)" } else { $all }
+        $values[$width + 1] = $index++
+        $values[$width + 2] = $all
+        $list.Add($values)
+    }
+
+    $table = New-Object System.Data.DataTable
+    for ($c = 0; $c -lt $width; $c++) {
+        $number[$c] = $number[$c] -and -not $text[$c]
+        [void]$table.Columns.Add($Columns[$c].Name, $(if ($number[$c]) { [long] } else { [string] }))
+    }
+    [void]$table.Columns.Add('RowKey', [string])
+    [void]$table.Columns.Add('RowIndex', [int])
+    [void]$table.Columns.Add('SearchText', [string])
+    $table.BeginLoadData()
+    foreach ($values in $list) {
+        for ($c = 0; $c -lt $width; $c++) { if ($number[$c] -and $null -ne $values[$c]) { $values[$c] = [long]$values[$c] } }
+        [void]$table.Rows.Add($values)
+    }
+    $table.EndLoadData()
+    return ,$table
+}
+
+function Get-LogTableRead {
+    <#
+    .SYNOPSIS
+        Read logs for the new window, in the job: Rows, Unread, Info (New-LogReadInfo),
+        Columns and Table.
+    .PARAMETER Reader
+        The parser of lib/Core.ps1 that is called with Arguments.
+    .PARAMETER Field
+        Columns of a reader whose rows are not those of a #Fields line.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Reader, [Parameter(Mandatory)][hashtable]$Arguments, [int]$MaxRows, [string[]]$Field = @())
+
+    $info = New-LogReadInfo
+    $unread = New-Object System.Collections.ArrayList
+    $rows = @(& $Reader @Arguments -MaxRows $MaxRows -Info $info -Unread $unread)
+    $columns = @(Get-LogColumn -Field $(if ($Field.Count -gt 0) { $Field } else { @('_SourceFile') + $info.Fields }))
+    $table = ConvertTo-LogTable -Rows $rows -Columns $columns
+    [PSCustomObject]@{ Rows = $rows; Unread = @($unread); Info = $info; MaxRows = $MaxRows; Columns = $columns; Table = $table }
+}
+
+function Get-LogTableState {
+    <#
+    .SYNOPSIS
+        State of a log read for the head of its table: what is missing from the rows, the
+        names first and the reasons last, because the line may be cut.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Read)
+
+    $names = {
+        param([string[]]$Name)
+        "$(@($Name | Select-Object -First 5) -join ', ')$(if ($Name.Count -gt 5) { " and $($Name.Count - 5) more" })"
+    }
+    $info = $Read.Info
+    $unread = @($Read.Unread | Where-Object { $_ })
+    $bare = @($info.NoFields | Where-Object { $_ })
+    $parts = @()
+    $reasons = @()
+    if ($unread.Count -gt 0) {
+        $parts += "INCOMPLETE, $($unread.Count) log file(s) not read: $(& $names @($unread | ForEach-Object { $_.File }))"
+        $reasons += "First reason: $("$($unread[0].Reason)".TrimEnd('.'))"
+    }
+    if ($bare.Count -gt 0) { $parts += "INCOMPLETE, rows without a #Fields line left out in $($bare.Count) file(s): $(& $names $bare)" }
+    if ($info.StoppedIn) {
+        $left = $info.Files - $info.Read - $unread.Count
+        $parts += "ROW LIMIT, only the first $($Read.MaxRows) rows: stopped in $($info.StoppedIn)$(if ($left -gt 0) { ", $left more file(s) not opened" })"
+    }
+    if ($info.Found -gt $info.Files) { $parts += "FILE LIMIT, only the newest $($info.Files) of $($info.Found) files" }
+    if ($info.PatternError) {
+        $parts += 'INVALID REGEX, searched as plain text'
+        $reasons += "Regex: $($info.PatternError)"
+    }
+    [PSCustomObject]@{ Text = ($parts + $reasons) -join '. '; Level = $(if ($parts.Count -gt 0) { 'Error' } else { '' }) }
+}
+
+function Format-LogRequest {
+    <#
+    .SYNOPSIS
+        Which question the rows of a log table answer, in one line. The path is last: it
+        is the longest.
+    .PARAMETER Read
+        Of Get-LogTableRead; without it the line is about a read that failed.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Asked, $Read, [string]$RowFilter, $At)
+
+    $parts = @(if ($Asked.Type -eq 'Custom...') { 'Custom path' } elseif ($Asked.Typed) { "$($Asked.Type) (path entered by hand)" } else { $Asked.Type })
+    if ($Asked.Pattern) { $parts += "pattern '$($Asked.Pattern)'" }
+    if ($Asked.Filter) { $parts += "filter '$($Asked.Filter)'" }
+    if ($RowFilter) { $parts += "rows with '$RowFilter'" }
+    $parts += if ($Read) { "$($Read.Info.Read) file(s) read" } else { "up to $($Asked.MaxFiles) file(s)" }
+    if ($At) { $parts += "as of $($At.ToString('HH:mm:ss'))" }
+    $parts += $Asked.Path
+    $parts -join ' | '
+}
+
+function Read-LogFileLimit {
+    # The number of files as it was typed: Value, or Error
+    [CmdletBinding()]
+    param([string]$Text)
+    $n = 0
+    if ([int]::TryParse($Text.Trim(), [ref]$n) -and $n -ge 1 -and $n -le 500) { return [PSCustomObject]@{ Value = $n; Error = '' } }
+    [PSCustomObject]@{ Value = 0; Error = 'Max files: a whole number from 1 to 500' }
+}
+
+function Format-LogRow {
+    # The selected row in full: the lines around a match, or every field of a log line
+    [CmdletBinding()]
+    param($Row)
+    if ($null -eq $Row) { return '' }
+    if ($null -ne $Row.PSObject.Properties['Context'] -and $null -ne $Row.PSObject.Properties['MatchLine']) { return "$($Row.FilePath)`r`n$("$($Row.Context)" -replace "`r?`n", "`r`n")" }
+    @(foreach ($p in $Row.PSObject.Properties) { "$($p.Name): $($p.Value)" }) -join "`r`n"
 }
 
 # --- Header Analyzer ---------------------------------------------------------

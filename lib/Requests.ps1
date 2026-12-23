@@ -13,7 +13,7 @@
     an action: it changes something on the server, so its outcome always reaches
     the callbacks, and it runs only on the connection it was confirmed for.
 .NOTES
-    Version: 0.8.4
+    Version: 0.8.5
 #>
 
 function Start-Request {
@@ -79,7 +79,7 @@ function Complete-QueueAction {
         entry per queue or message, and return the view of the outcome.
     .PARAMETER State
         State of the job, with the values of the click: Action and Identity (a queue)
-        or Ids (messages).
+        or Ids (messages, or what Noun says).
     .PARAMETER Failed
         The job failed as a whole, Reason says why. How many messages it reached is
         not known then (R5).
@@ -88,14 +88,14 @@ function Complete-QueueAction {
     param([Parameter(Mandatory)][hashtable]$State, [array]$Result = @(), [switch]$Failed, [string]$Reason)
 
     if ($State.Ids) {
-        $view = if ($Failed) { Get-MessageActionFailureView -Action $State.Action -Identity $State.Ids -Reason $Reason }
+        $view = if ($Failed) { Get-MessageActionFailureView -Action $State.Action -Identity $State.Ids -Reason $Reason -Noun "$($State.Noun)" }
             else {
                 # Every message of the click has an entry, also one the job said nothing about.
                 # What names no message is not a result
                 $known = @($Result | Where-Object { "$($_.Identity)" })
                 $told = @($known | ForEach-Object { "$($_.Identity)" })
                 $silent = @($State.Ids | Where-Object { $told -notcontains $_ } | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $false; Unknown = $true; Error = 'no result returned' } })
-                Get-MessageActionView -Action $State.Action -Results ($known + $silent)
+                Get-MessageActionView -Action $State.Action -Results ($known + $silent) -Noun "$($State.Noun)"
             }
         $entries = $view.LogEntries
     } else {
@@ -327,58 +327,75 @@ function New-CrossTraceRequest {
 # --- Transport logs ----------------------------------------------------------
 
 # In the three log requests a missing command or parameter would end only its own
-# statement: without the rethrow the tab would show 0 entries as if the logs were read
+# statement: without the rethrow the tab would show 0 entries as if the logs were read.
+# -WithTable is for the new window (Get-LogTableRead): it builds the table in the job, stops
+# at MaxRows and tells which limits were reached. What only it can do is refused without it.
 
 function New-ProtocolLogRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [string]$Filter)
+    param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [string]$Filter, [switch]$WithTable, [int]$MaxRows = 50000)
+    foreach ($n in 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
 
     @{
         Name        = 'ProtocolLogs'
         Slot        = 'ProtocolLogs'
         ScriptBlock = {
-            param($LogPath, $MaxFiles, $Filter)
+            param($LogPath, $MaxFiles, $Filter, $WithTable, $MaxRows)
+            if ($WithTable) {
+                $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles }
+                if ($Filter) { $p['Filter'] = $Filter; $p['Literal'] = $true }
+                try { return Get-LogTableRead -Reader 'Parse-SmtpProtocolLog' -Arguments $p -MaxRows $MaxRows } catch { throw }
+            }
             $unread = New-Object System.Collections.ArrayList
             $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Unread = $unread }
             if ($Filter) { $p['Filter'] = $Filter }
             try { $rows = @(Parse-SmtpProtocolLog @p) } catch { throw }
             return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         }
-        Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Filter = $Filter }
+        Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Filter = $Filter; WithTable = [bool]$WithTable; MaxRows = $MaxRows }
     }
 }
 
 function New-LogSearchRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LogPath, [Parameter(Mandatory)][string]$Pattern)
+    param([Parameter(Mandatory)][string]$LogPath, [Parameter(Mandatory)][string]$Pattern, [int]$MaxFiles = 50, [switch]$WithTable, [int]$MaxRows = 50000)
+    foreach ($n in 'MaxFiles', 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
 
     @{
         Name        = 'LogSearch'
         Slot        = 'LogSearch'
         ScriptBlock = {
-            param($LogPath, $Pattern)
+            param($LogPath, $Pattern, $MaxFiles, $WithTable, $MaxRows)
+            if ($WithTable) {
+                $p = @{ LogPath = $LogPath; Pattern = $Pattern; MaxFiles = $MaxFiles }
+                try { return Get-LogTableRead -Reader 'Search-TransportLogs' -Arguments $p -MaxRows $MaxRows -Field 'File', 'LineNumber', 'MatchLine', 'FilePath' } catch { throw }
+            }
             $unread = New-Object System.Collections.ArrayList
             try { $rows = @(Search-TransportLogs -LogPath $LogPath -Pattern $Pattern -Unread $unread) } catch { throw }
             return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         }
-        Parameters  = @{ LogPath = $LogPath; Pattern = $Pattern }
+        Parameters  = @{ LogPath = $LogPath; Pattern = $Pattern; MaxFiles = $MaxFiles; WithTable = [bool]$WithTable; MaxRows = $MaxRows }
     }
 }
 
 function New-ConnectivityLogRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50)
+    param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [switch]$WithTable, [int]$MaxRows = 50000)
+    foreach ($n in 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
 
     @{
         Name        = 'ConnectivityLogs'
         Slot        = 'ConnectivityLogs'
         ScriptBlock = {
-            param($LogPath, $MaxFiles)
+            param($LogPath, $MaxFiles, $WithTable, $MaxRows)
+            if ($WithTable) {
+                try { return Get-LogTableRead -Reader 'Parse-ConnectivityLog' -Arguments @{ LogPath = $LogPath; MaxFiles = $MaxFiles } -MaxRows $MaxRows } catch { throw }
+            }
             $unread = New-Object System.Collections.ArrayList
             try { $rows = @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles -Unread $unread) } catch { throw }
             return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
         }
-        Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles }
+        Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; WithTable = [bool]$WithTable; MaxRows = $MaxRows }
     }
 }
 
@@ -410,22 +427,38 @@ function New-LoggingChangeRequest {
         Switch protocol logging for the connectors the operator confirmed.
     .PARAMETER View
         Result of Get-ProtocolLoggingView the confirmation was made from.
+    .PARAMETER PerConnector
+        One that cannot be changed does not keep the others from it, and the result and
+        the operator log (State, for Complete-QueueAction) have an entry for each.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Server,
         [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType,
-        [Parameter(Mandatory)]$View
+        [Parameter(Mandatory)]$View,
+        [switch]$PerConnector
     )
 
-    @{
+    # Send connectors belong to the organization, receive connectors to the server
+    $owner = if (-not $PerConnector) { '' } elseif ($LogType -eq 'SendProtocol') { 'organization' } else { $Server }
+    $request = @{
         Name        = "$($View.Action) $LogType"
         ScriptBlock = {
-            param($Server, $LogType, $Enabled, $Connector)
-            Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector
+            param($Server, $LogType, $Enabled, $Connector, $Owner)
+            if (-not $Owner) { return Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector }
+            try {
+                foreach ($r in Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector -PerConnector) {
+                    $r.Identity = "$Owner\$($r.Identity)"
+                    $r
+                }
+            } catch { throw }
         }
-        Parameters  = @{ Server = $Server; LogType = $LogType; Enabled = $View.NewState; Connector = $View.Connectors }
+        Parameters  = @{ Server = $Server; LogType = $LogType; Enabled = $View.NewState; Connector = $View.Connectors; Owner = $owner }
     }
+    if ($PerConnector) {
+        $request.State = @{ Action = "$($View.Action)${LogType}Logging"; Ids = @($View.Connectors | ForEach-Object { "$owner\$_" }); Noun = 'connector(s)' }
+    }
+    $request
 }
 
 # --- Diagnostics -------------------------------------------------------------

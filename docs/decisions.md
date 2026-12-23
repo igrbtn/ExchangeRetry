@@ -2,6 +2,39 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.8.5 (T-45)
+
+- Logs: one tab, three modes (Q1). Each mode keeps its own type, path, filter, rows, head and failure; only Max files is one field for all. A table per mode, so sorting, widths and selection stay when the mode changes.
+- A path the window has filled in is replaced when the server or the type changes. Any other path is the operator's and stays, also over a Connect: the head names the path the rows came from. The old window empties it on Connect unless the type is Custom. Choosing a type puts in its path in both windows.
+- Logs can be read without a connection from a path entered by hand, as in the old window. An answer that comes after a Connect is dropped all the same.
+- The text search has the field Max files too (50 at first, the fixed limit of the old window). Reaching it is said in red in all modes: the old window did not say it.
+- A read stops at 50000 rows and says in which file. The old window has no such limit and stands still over a large folder. Measured on 5.1 in the lab (generated receive logs, 9 fields): 50000 rows load in 17-18 s, the longest pause of the window is 0.5 s, sorting takes 0.3-0.5 s, an export 1.2 s, and the program needs 410 MB, or 870 MB with all three modes full. 100000 rows load in 34 s with an export pause of 3.2 s and 1.4 GB: too much beside other tools on a server, so the limit stays. The real receive logs of two days in the lab have 32000 rows.
+- The filter of Protocol looks at the whole line first and splits only lines that can match: 50000 rows are filtered in 4 s instead of being slower than a load without a filter. The rows are the same; the old window keeps its way.
+- Browse starts in the folder the shown rows were read from, a share as well. Any other path is not handed to the dialog of Windows: with a server that does not answer it stood still for 53 s in the lab. This can still happen when the server has gone away since the rows were read.
+- A change of the logging that never comes back keeps Enable and Disable locked, because its outcome is unknown. The way out is to start the program again: closing it writes UNKNOWN for each connector into the operator log.
+- The columns of a log shrink with the window down to a least width of their own, all of them together fit into 1280. Before that a time could not be read there.
+- The path of the server is that of the transport service (`Get-TransportService`), as in the old window. Connectors of the front end ("Default Frontend ...") write below `TransportRoles\Logs\FrontEnd\ProtocolLog`: that path is entered by hand, or found with Browse. In the lab the receive path of the server has no files at all although two connectors log.
+- Files whose rows have no `#Fields` line before them are named in red: their rows were left out silently.
+- An invalid regex is searched as plain text, as in the old window, and the head says so in red.
+- A column of a log is one of numbers only when every value in it is a whole number without leading zeros. Everything else is the text of the log; the times stay as Exchange writes them (UTC).
+- The columns are those of all files together, in the table and in the export. The old window takes those of the first row.
+- The filter of Connectivity waits 250 ms after a key. It goes over up to 50000 rows.
+- The lines around a match and, in the other two modes, every field of the selected row stand below the table. The old window has this pane only in Log Search.
+- F5 loads or searches again in the open mode. The old window has no F5 there.
+- Enable and Disable are separate buttons (Q5) and read the state first. In a mixed state Enable changes only the connectors that do not log. The toggle of the old window stays as it is and offers only Disable then.
+- Connectors are changed one by one, and one that fails does not keep the others from it (`-PerConnector`). The old window stops at the first. The operator log has one entry per connector with the target `organization\name` or `server\name`; the old window writes one entry for all.
+- When a connector of the question is gone by the time of the change, none is changed, and each is logged as FAILED.
+- Answering No is not logged, as on Queues.
+- The log paths reach a tab by an action of their own (LogPaths), like the accepted domains.
+- `Set-GridTable` does not look for selected rows when none was selected: with 50000 rows that took most of the time.
+- The filter of Protocol is plain text in the new window, in any case, as in Connectivity (`Parse-SmtpProtocolLog -Literal`). In the old window `*`, `?` and `[` stay wildcards: `[10.0.0.5]` finds nearly every row there, and `[abc` fails the load.
+- The state of the logging is read after every Connect, as in the old window. A failure is said on the panel only.
+- A running change holds the buttons Enable and Disable until it has ended itself, also over Disconnect and a Connect to another server; the panel says so. Its outcome appears there with the name of its server. When a later line stands there, it comes in a box. The state is then read again on whatever server is connected, because send connectors belong to the whole organization.
+- The question of Enable and Disable comes after a read. It is not asked when another tab, mode or window is open by then or the cursor is in a field, because a typed "y" would answer Yes. The panel says that nothing was changed.
+- `-PerConnector` needs a protocol log and names. Without names it changed all connectors. A connector whose change failed without an error text is FAILED with "no reason given", not OK.
+- `-MaxRows`, and `-MaxFiles` of the search, are refused without `-WithTable` instead of being ignored.
+- Two differences reach the old window, both in the shared parsers. A `#Fields` line with a single name now gives a column of that name; before, the column was named after its first letter. An empty name in it (`a,,b`) now costs only its own column, whose values are left out; before, it failed the whole read, good files included.
+
 ## 2026-12-23, v0.8.4 (T-44)
 
 - Header Analyzer: any change of the text empties the result, not only the next Analyze. Rows of one message can never stand beside the text of another (B10). The old window keeps them until Analyze.

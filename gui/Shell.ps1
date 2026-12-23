@@ -8,7 +8,7 @@
     the window. Its own timers fell silent while the mouse rested over a table
     (docs/gui-wpf.md, 4.3), so none is used here.
 .NOTES
-    Version: 0.8.4
+    Version: 0.8.5
 #>
 
 function Initialize-Shell {
@@ -51,6 +51,7 @@ function Add-ShellTab {
         Clear     param($text): the server has changed, drop its data and show the text
         Connected first read after a Connect
         Auto      auto-refresh
+        LogPaths  param($reason): the paths of the logs were read, or why not
         Domains   param($reason): the accepted domains were read, or why not
         Refresh   F5
         Export    Ctrl+E
@@ -79,6 +80,14 @@ function Show-ShellTab {
     param([Parameter(Mandatory)][string]$Title)
     $tabs = $script:App.Ui.Shell.Tabs
     for ($i = 0; $i -lt $tabs.Items.Count; $i++) { if ("$($tabs.Items[$i].Header)" -eq $Title) { $tabs.SelectedIndex = $i } }
+}
+
+function Get-ShellTabTitle {
+    # Title of the open tab
+    [CmdletBinding()]
+    param()
+    $tabs = $script:App.Ui.Shell.Tabs
+    if ($tabs.SelectedIndex -ge 0) { "$($tabs.Items[$tabs.SelectedIndex].Header)" }
 }
 
 function Invoke-ShellLater {
@@ -202,17 +211,21 @@ function Complete-ShellConnect {
 
     $null = Start-Request -Request (New-LogPathsRequest -Server $server) -OnComplete {
         param($result)
+        $reason = ''
         try {
             $paths = ConvertTo-LogPathTable -Paths (@($result) | Select-Object -First 1)
             if (-not $paths['ServerName']) { throw 'the server returned no transport service' }
             $script:App.LogPaths = $paths
             Set-ShellStatus "Log paths loaded from $($paths['ServerName'])"
         } catch {
-            Set-ShellStatus "Log paths: $_"
+            $reason = "$_"
+            Set-ShellStatus "Log paths: $reason"
         }
+        Invoke-ShellTab -Action LogPaths -Argument $reason
     } -OnError {
         param($err)
         Set-ShellStatus "Log paths: $err"
+        Invoke-ShellTab -Action LogPaths -Argument "$err"
     }
 
     $null = Start-Request -Request (New-AcceptedDomainsRequest) -OnComplete {

@@ -291,6 +291,34 @@ Describe 'Message Tracking of the old window' {
     }
 }
 
+Describe 'The three log tabs' {
+    It '<Control> asks for the rows as before, not for the table and the limits of the new window' -TestCases @(
+        @{ Control = 'btnProtoLoad'; Name = 'ProtocolLogs'; Calls = 'Parse-SmtpProtocolLog'; Gets = 'Filter=[a*;LogPath=P;MaxFiles=7' }
+        @{ Control = 'btnConnLogLoad'; Name = 'ConnectivityLogs'; Calls = 'Parse-ConnectivityLog'; Gets = 'LogPath=P;MaxFiles=7' }
+        @{ Control = 'btnLogSearch'; Name = 'LogSearch'; Calls = 'Search-TransportLogs'; Gets = 'LogPath=P;Pattern=x' }
+    ) {
+        $script:Started = @()
+        $txtProtoPath = $txtConnLogPath = $txtLogPath = [PSCustomObject]@{ Text = 'P' }
+        $nudProtoMax = $nudConnLogMax = [PSCustomObject]@{ Value = 7 }
+        $txtProtoFilter = [PSCustomObject]@{ Text = '[a*' }
+        $txtLogPattern = [PSCustomObject]@{ Text = 'x' }
+        & (& $script:Handler $Control)
+        $script:Started.Count | Should -Be 1
+        $request = $script:Started[0].Request
+        $request.Name | Should -Be $Name
+        $request.Parameters.WithTable | Should -BeFalse
+        # What reaches the parser
+        foreach ($n in 'Parse-SmtpProtocolLog', 'Parse-ConnectivityLog', 'Search-TransportLogs') {
+            Mock $n { $script:Bound = @{} + $PesterBoundParameters; [PSCustomObject]@{ a = 1 } }
+        }
+        $p = $request.Parameters
+        $read = & $request.ScriptBlock @p
+        $read.PSObject.Properties.Name -join ',' | Should -Be 'Rows,Unread'
+        Should -Invoke $Calls -Times 1 -Exactly
+        @($script:Bound.Keys | Where-Object { $_ -ne 'Unread' } | Sort-Object | ForEach-Object { "$_=$($script:Bound[$_])" }) -join ';' | Should -Be $Gets
+    }
+}
+
 Describe 'DNS check' {
     It 'a domain of spaces starts nothing, others are trimmed' {
         $script:Started = @()

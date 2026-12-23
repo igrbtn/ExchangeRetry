@@ -1,15 +1,15 @@
 <#
 .SYNOPSIS
-    ExchangeRetry v0.8.4 - the new WPF window, with every tab but Logs: Dashboard, Queues,
-    Message Tracking, Header Analyzer, Diagnostics and Reports.
+    ExchangeRetry v0.8.5 - the new WPF window with its seven tabs: Dashboard, Queues,
+    Message Tracking, Logs, Header Analyzer, Diagnostics and Reports.
 .DESCRIPTION
     The window moves from WinForms to WPF step by step (docs/gui-wpf.md, section 8).
-    Until all tabs are here the working tool is ExchangeRetry.ps1. The window itself is
+    Until the switch (step 14) the working tool is ExchangeRetry.ps1. The window itself is
     in gui/, the shared code in lib/.
 .EXAMPLE
     powershell.exe -ExecutionPolicy Bypass -File .\ExchangeRetry.Wpf.ps1
 .NOTES
-    Version: 0.8.4
+    Version: 0.8.5
 #>
 
 #Requires -Version 5.1
@@ -32,7 +32,7 @@ try {
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     foreach ($part in 'lib/Core.ps1', 'lib/Diagnostics.ps1', 'lib/Monitoring.ps1', 'lib/Views.ps1', 'lib/AsyncRunner.ps1',
         'lib/AppState.ps1', 'lib/Requests.ps1', 'lib/Connection.ps1', 'gui/XamlLoader.ps1', 'gui/Dialogs.ps1', 'gui/Tables.ps1', 'gui/ResultWindow.ps1', 'gui/Shell.ps1',
-        'gui/tabs/Dashboard.ps1', 'gui/tabs/Queues.ps1', 'gui/tabs/Tracking.ps1',
+        'gui/tabs/Dashboard.ps1', 'gui/tabs/Queues.ps1', 'gui/tabs/Tracking.ps1', 'gui/tabs/Logs.ps1',
         'gui/tabs/Headers.ps1', 'gui/tabs/Diagnostics.ps1', 'gui/tabs/Reports.ps1') {
         . (Join-Path $scriptRoot $part)
     }
@@ -51,6 +51,7 @@ function Show-ExchangeRetryWindow {
     Initialize-DashboardTab -XamlRoot $xamlRoot
     Initialize-QueuesTab -XamlRoot $xamlRoot
     Initialize-TrackingTab -XamlRoot $xamlRoot
+    Initialize-LogsTab -XamlRoot $xamlRoot
     Initialize-HeadersTab -XamlRoot $xamlRoot
     Initialize-DiagnosticsTab -XamlRoot $xamlRoot
     Initialize-ReportsTab -XamlRoot $xamlRoot

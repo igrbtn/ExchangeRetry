@@ -609,17 +609,23 @@ function Get-ProtocolLoggingView {
         it, and what the toggle button would do (B6): Disable when any connector
         logs, otherwise Enable. Connectors lists those the action changes. Known
         is $false when the state could not be read; then there is no action.
+        Logging and Silent are the names of the connectors that log now and that do not.
+    .PARAMETER Action
+        For a window with a button each: Enable changes those that do not log,
+        Disable those that do.
     #>
     [CmdletBinding()]
     param(
         $Status,
-        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType
+        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType,
+        [ValidateSet('Enable', 'Disable')][string]$Action
     )
 
     $kind = if ($LogType -eq 'SendProtocol') { 'Send' } else { 'Receive' }
     $view = [PSCustomObject]@{
         LogType = $LogType; Kind = $kind; Known = $false; On = 0; Total = 0; IsOn = $false
         Action = $null; NewState = $false; Connectors = @(); ButtonText = 'Change Logging'; Reason = $null
+        Logging = @(); Silent = @()
     }
     if (-not $Status) { $view.Reason = 'logging status has not been read'; return $view }
     if ($Status.ConnectorErrors -and $Status.ConnectorErrors[$kind]) {
@@ -637,6 +643,14 @@ function Get-ProtocolLoggingView {
     $view.ButtonText = "$($view.Action) Logging"
     $change = if ($view.IsOn) { $on } else { $all }
     $view.Connectors = @($change | ForEach-Object { "$($_.Name)" })
+    $view.Logging = @($on | ForEach-Object { "$($_.Name)" })
+    $view.Silent = @($all | Where-Object { "$($_.ProtocolLoggingLevel)" -ne 'Verbose' } | ForEach-Object { "$($_.Name)" })
+    if ($Action) {
+        $view.Action = $Action
+        $view.NewState = $Action -eq 'Enable'
+        $view.ButtonText = "$Action Logging"
+        $view.Connectors = @(if ($view.NewState) { $view.Silent } else { $view.Logging })
+    }
     $view
 }
 
@@ -646,13 +660,24 @@ function Format-ProtocolLoggingPrompt {
         Confirmation text of the protocol logging toggle (B6): action, server and
         every connector it changes. Send connectors belong to the organization,
         not to the connected server, and the text says so.
+    .PARAMETER Detailed
+        Also the change of each connector, those that stay as they are, the connection.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$View, [Parameter(Mandatory)][string]$Server)
+    param([Parameter(Mandatory)]$View, [Parameter(Mandatory)][string]$Server, [switch]$Detailed)
 
     $scope = if ($View.Kind -eq 'Send') { 'of the whole organization (send connectors are not per server)' } else { "on $Server" }
     $lines = @("$($View.Action) protocol logging for $($View.Connectors.Count) of $($View.Total) $($View.Kind.ToLowerInvariant()) connector(s) ${scope}?", '')
-    $lines += $View.Connectors
+    if (-not $Detailed) { return ($lines + $View.Connectors) -join "`r`n" }
+
+    $change = if ($View.NewState) { 'None -> Verbose' } else { 'Verbose -> None' }
+    # A line each as long as the box fits on a screen
+    if (@($View.Connectors).Count -le 20) { foreach ($name in $View.Connectors) { $lines += "${name}: $change" } }
+    else { $lines += "${change}: $($View.Connectors -join '; ')" }
+    $rest = @(if ($View.NewState) { $View.Logging } else { $View.Silent })
+    if ($rest.Count -gt 0) { $lines += '', "Not changed, $(if ($View.NewState) { 'logging already' } else { 'not logging' }): $($rest -join '; ')" }
+    $lines += '', "Connected to: $Server"
+    if ($View.Kind -eq 'Send') { $lines += 'Every server that sends through these connectors is affected.' }
     $lines -join "`r`n"
 }
 
@@ -660,6 +685,10 @@ function Set-TransportLogging {
     <#
     .SYNOPSIS
         Enable or disable transport logging on a server.
+    .PARAMETER PerConnector
+        For the two protocol logs: go on after a connector that cannot be changed, and
+        return Identity (its name), Success and Error for each of Connector, which must
+        be given.
     #>
     [CmdletBinding()]
     param(
@@ -669,16 +698,47 @@ function Set-TransportLogging {
         [Parameter(Mandatory)][bool]$Enabled,
         # Names of the connectors the operator confirmed: only these are changed, and
         # nothing is when one of them is gone (S3). Without it, all of the type.
-        [string[]]$Connector
+        [string[]]$Connector,
+        [switch]$PerConnector
     )
 
     $all = -not $PSBoundParameters.ContainsKey('Connector')
+    if ($PerConnector -and ($LogType -notin 'SendProtocol', 'ReceiveProtocol' -or -not $Connector)) {
+        throw "-PerConnector needs a protocol log and the names of the connectors, nothing was changed ($LogType)"
+    }
     $pick = {
         param([array]$Found)
         if ($all) { return $Found }
         $gone = @($Connector | Where-Object { @($Found | ForEach-Object { "$($_.Name)" }) -notcontains $_ })
         if ($gone.Count -gt 0) { throw "connector(s) not found any more: $($gone -join '; '); nothing was changed" }
         $Found | Where-Object { $Connector -contains "$($_.Name)" }
+    }
+
+    if ($PerConnector) {
+        $level = if ($Enabled) { 'Verbose' } else { 'None' }
+        $send = $LogType -eq 'SendProtocol'
+        # An error without a text must not pass for none
+        $say = { param($e) if ("$e".Trim()) { "$e" } else { 'no reason given' } }
+        $found = @()
+        $stop = ''
+        try { $read = @(if ($send) { Get-SendConnector -ErrorAction Stop } else { Get-ReceiveConnector -Server $Server -ErrorAction Stop }) }
+        catch { $stop = "connectors not read, nothing was changed: $(& $say $_)" }
+        if (-not $stop) { try { $found = @(& $pick $read) } catch { $stop = "$_" } }
+        if ($stop) {
+            foreach ($name in $Connector) { [PSCustomObject]@{ Identity = $name; Success = $false; Error = $stop } }
+            return
+        }
+        foreach ($c in $found) {
+            $done = $false
+            $failure = $null
+            try {
+                if ($send) { $null = Set-SendConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
+                else { $null = Set-ReceiveConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
+                $done = $true
+            } catch { $failure = & $say $_ }
+            [PSCustomObject]@{ Identity = "$($c.Name)"; Success = $done; Error = $failure }
+        }
+        return
     }
 
     try {
@@ -2384,6 +2444,28 @@ function Get-LogDisplayName {
     $File.Name
 }
 
+function New-LogReadInfo {
+    <#
+    .SYNOPSIS
+        Table a log parser notes in what its rows cover: Found (files of the folder),
+        Files (those of them the file limit left), Read, Fields (names of all #Fields
+        lines), NoFields (files whose rows have no such line before them and are left
+        out), StoppedIn (file in which the row limit was reached), PatternError.
+    #>
+    [CmdletBinding()]
+    param()
+    @{ Found = 0; Files = 0; Read = 0; Fields = @(); NoFields = @(); StoppedIn = ''; PatternError = '' }
+}
+
+function Add-LogReadInfo {
+    # Count the files of a folder on their way to a log parser
+    param([hashtable]$Info, [Parameter(ValueFromPipeline)]$File)
+    process {
+        if ($Info) { $Info.Found++ }
+        $File
+    }
+}
+
 function Assert-LogFileRead {
     # An empty table must not stand for logs nobody could open
     param([array]$Files, [System.Collections.ArrayList]$Unread)
@@ -2399,11 +2481,20 @@ function Parse-SmtpProtocolLog {
 
         [string]$Filter,
 
+        # Take the filter as plain text; without it *, ? and [ are wildcards
+        [switch]$Literal,
+
         [int]$MaxFiles = 50,
 
         # Files that could not be read go here (File, Reason) instead of the error
         # stream; when none could be read the call throws
-        [System.Collections.ArrayList]$Unread
+        [System.Collections.ArrayList]$Unread,
+
+        # Stop after so many rows; 0 is no limit
+        [int]$MaxRows = 0,
+
+        # Of New-LogReadInfo: is told what the rows cover
+        [hashtable]$Info
     )
 
     try {
@@ -2415,6 +2506,7 @@ function Parse-SmtpProtocolLog {
             if ((Get-Item $LogPath).PSIsContainer) {
                 # No \* here: with it PowerShell 5.1 leaves out the subfolders
                 Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                    Add-LogReadInfo -Info $Info |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
@@ -2424,10 +2516,11 @@ function Parse-SmtpProtocolLog {
         if ($files.Count -eq 0) {
             throw "No log files found in '$LogPath' (searched recursively)"
         }
+        if ($Info) { $Info.Files = $files.Count }
 
         $results = [System.Collections.Generic.List[PSObject]]::new()
 
-        foreach ($file in $files) {
+        :files foreach ($file in $files) {
             $fieldNames = $null
 
             $lines = $null
@@ -2438,6 +2531,7 @@ function Parse-SmtpProtocolLog {
                 else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
+            if ($Info) { $Info.Read++; $shown = Get-LogDisplayName -File $file -LogPath $LogPath }
 
             foreach ($line in $lines) {
                 # Skip empty lines
@@ -2445,20 +2539,32 @@ function Parse-SmtpProtocolLog {
 
                 # Parse #Fields header
                 if ($line -match '^#Fields:\s*(.+)$') {
-                    $fieldNames = ($Matches[1] -split ',') | ForEach-Object { $_.Trim() }
+                    $fieldNames = @(($Matches[1] -split ',') | ForEach-Object { $_.Trim() })
+                    if ($Info) { $Info.Fields = @($Info.Fields) + $fieldNames | Where-Object { $_ } | Select-Object -Unique }
                     continue
                 }
 
                 # Skip other comment lines
                 if ($line.StartsWith('#')) { continue }
 
-                if ($null -eq $fieldNames) { continue }
+                if ($null -eq $fieldNames) {
+                    # Its rows are left out; once per file
+                    if ($Info -and $Info.NoFields[-1] -ne $shown) { $Info.NoFields += $shown }
+                    continue
+                }
+
+                # Most lines do not match: said before the costly split. A quoted line is not
+                # decided here, its values differ from its text
+                if ($Filter -and $Literal -and -not $line.Contains('"') -and $line.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+                    $file.Name.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
 
                 $values = Split-LogLine -Line $line
                 $entry = [ordered]@{
                     _SourceFile = $file.Name
                 }
                 for ($i = 0; $i -lt $fieldNames.Count; $i++) {
+                    # An empty name ('a,,b') cannot be a property; its value is left out
+                    if (-not $fieldNames[$i]) { continue }
                     $val = if ($i -lt $values.Count) { $values[$i].Trim() } else { $null }
                     $entry[$fieldNames[$i]] = $val
                 }
@@ -2468,7 +2574,10 @@ function Parse-SmtpProtocolLog {
                 if ($Filter) {
                     $matchFound = $false
                     foreach ($prop in $obj.PSObject.Properties) {
-                        if ($prop.Value -and $prop.Value.ToString() -like "*$Filter*") {
+                        if (-not $prop.Value) { continue }
+                        $text = $prop.Value.ToString()
+                        $hit = if ($Literal) { $text.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0 } else { $text -like "*$Filter*" }
+                        if ($hit) {
                             $matchFound = $true
                             break
                         }
@@ -2476,6 +2585,10 @@ function Parse-SmtpProtocolLog {
                     if (-not $matchFound) { continue }
                 }
 
+                if ($MaxRows -gt 0 -and $results.Count -ge $MaxRows) {
+                    if ($Info) { $Info.StoppedIn = $shown }
+                    break files
+                }
                 $results.Add($obj)
             }
         }
@@ -2503,7 +2616,13 @@ function Search-TransportLogs {
 
         # Files that could not be read go here (File, Reason) instead of the error
         # stream; when none could be read the call throws
-        [System.Collections.ArrayList]$Unread
+        [System.Collections.ArrayList]$Unread,
+
+        # Stop after so many rows; 0 is no limit
+        [int]$MaxRows = 0,
+
+        # Of New-LogReadInfo: is told what the rows cover
+        [hashtable]$Info
     )
 
     try {
@@ -2516,12 +2635,16 @@ function Search-TransportLogs {
         $rxOptions = [System.Text.RegularExpressions.RegexOptions]::Compiled -bor
                      [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
         $rx = try { [regex]::new($Pattern, $rxOptions) }
-              catch { [regex]::new([regex]::Escape($Pattern), $rxOptions) }
+              catch {
+                  if ($Info) { $Info.PatternError = $_.Exception.GetBaseException().Message }
+                  [regex]::new([regex]::Escape($Pattern), $rxOptions)
+              }
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
                 # No \* here: with it PowerShell 5.1 leaves out the subfolders
                 Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                    Add-LogReadInfo -Info $Info |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
@@ -2531,10 +2654,11 @@ function Search-TransportLogs {
         if ($files.Count -eq 0) {
             throw "No log files found in '$LogPath' (searched recursively)"
         }
+        if ($Info) { $Info.Files = $files.Count }
 
         $results = [System.Collections.Generic.List[PSObject]]::new()
 
-        foreach ($file in $files) {
+        :files foreach ($file in $files) {
             $lines = $null
             try { $lines = Read-LogLines -Path $file.FullName }
             catch {
@@ -2542,8 +2666,13 @@ function Search-TransportLogs {
                 else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
+            if ($Info) { $Info.Read++ }
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($rx.IsMatch($lines[$i])) {
+                    if ($MaxRows -gt 0 -and $results.Count -ge $MaxRows) {
+                        if ($Info) { $Info.StoppedIn = Get-LogDisplayName -File $file -LogPath $LogPath }
+                        break files
+                    }
                     $ctxStart = [Math]::Max(0, $i - $ContextLines)
                     $ctxEnd   = [Math]::Min($lines.Count - 1, $i + $ContextLines)
 
@@ -2583,7 +2712,13 @@ function Parse-ConnectivityLog {
 
         # Files that could not be read go here (File, Reason) instead of the error
         # stream; when none could be read the call throws
-        [System.Collections.ArrayList]$Unread
+        [System.Collections.ArrayList]$Unread,
+
+        # Stop after so many rows; 0 is no limit
+        [int]$MaxRows = 0,
+
+        # Of New-LogReadInfo: is told what the rows cover
+        [hashtable]$Info
     )
 
     try {
@@ -2595,6 +2730,7 @@ function Parse-ConnectivityLog {
             if ((Get-Item $LogPath).PSIsContainer) {
                 # No \* here: with it PowerShell 5.1 leaves out the subfolders
                 Get-ChildItem -Path $LogPath -Include '*.log','*.LOG','*.csv' -File -Recurse -ErrorAction Stop |
+                    Add-LogReadInfo -Info $Info |
                     Sort-Object LastWriteTime -Descending |
                     Select-Object -First $MaxFiles
             } else {
@@ -2604,10 +2740,11 @@ function Parse-ConnectivityLog {
         if ($files.Count -eq 0) {
             throw "No log files found in '$LogPath' (searched recursively)"
         }
+        if ($Info) { $Info.Files = $files.Count }
 
         $results = [System.Collections.Generic.List[PSObject]]::new()
 
-        foreach ($file in $files) {
+        :files foreach ($file in $files) {
             $fieldNames = $null
 
             $lines = $null
@@ -2617,23 +2754,31 @@ function Parse-ConnectivityLog {
                 else { [void]$Unread.Add([PSCustomObject]@{ File = (Get-LogDisplayName -File $file -LogPath $LogPath); Reason = $_.Exception.GetBaseException().Message }) }
                 continue
             }
+            if ($Info) { $Info.Read++; $shown = Get-LogDisplayName -File $file -LogPath $LogPath }
 
             foreach ($line in $lines) {
                 if ([string]::IsNullOrWhiteSpace($line)) { continue }
 
                 if ($line -match '^#Fields:\s*(.+)$') {
-                    $fieldNames = ($Matches[1] -split ',') | ForEach-Object { $_.Trim() }
+                    $fieldNames = @(($Matches[1] -split ',') | ForEach-Object { $_.Trim() })
+                    if ($Info) { $Info.Fields = @($Info.Fields) + $fieldNames | Where-Object { $_ } | Select-Object -Unique }
                     continue
                 }
 
                 if ($line.StartsWith('#')) { continue }
-                if ($null -eq $fieldNames) { continue }
+                if ($null -eq $fieldNames) {
+                    # Its rows are left out; once per file
+                    if ($Info -and $Info.NoFields[-1] -ne $shown) { $Info.NoFields += $shown }
+                    continue
+                }
 
                 $values = Split-LogLine -Line $line
                 $entry = [ordered]@{
                     _SourceFile = $file.Name
                 }
                 for ($i = 0; $i -lt $fieldNames.Count; $i++) {
+                    # An empty name ('a,,b') cannot be a property; its value is left out
+                    if (-not $fieldNames[$i]) { continue }
                     $val = if ($i -lt $values.Count) { $values[$i].Trim() } else { $null }
                     $entry[$fieldNames[$i]] = $val
                 }
@@ -2651,6 +2796,10 @@ function Parse-ConnectivityLog {
                     if (-not $matchFound) { continue }
                 }
 
+                if ($MaxRows -gt 0 -and $results.Count -ge $MaxRows) {
+                    if ($Info) { $Info.StoppedIn = $shown }
+                    break files
+                }
                 $results.Add($obj)
             }
         }

@@ -119,7 +119,7 @@ When launched inside **Exchange Management Shell**, the tool:
 ```powershell
 .\ExchangeRetry.Wpf.ps1
 ```
-The GUI moves to WPF step by step (`docs/gui-wpf.md`). So far this window has every tab but **Logs**: Dashboard, Queues, Message Tracking, Header Analyzer, Diagnostics (DNS, Transport Rules, Certificates) and Reports (nine reports and the five tables of the old Statistics tab). Figures and texts are those of the old window, both take them from the same functions. Protocol logs, log search and connectivity logs are only in the old window, so work in `ExchangeRetry.ps1` until they are here too. Both windows may be open at the same time. They share the settings file, each keeps its own size.
+The GUI moves to WPF step by step (`docs/gui-wpf.md`). This window has all seven tabs: Dashboard, Queues, Message Tracking, Logs, Header Analyzer, Diagnostics (DNS, Transport Rules, Certificates) and Reports (nine reports and the five tables of the old Statistics tab). Figures and texts are those of the old window, both take them from the same functions. **Logs** has the old Protocol Logs, Log Search and Connectivity Logs as three modes. `ExchangeRetry.ps1` stays the working tool until the whole new window has been checked in the lab. Both windows may be open at the same time. They share the settings file, each keeps its own size.
 
 - Opens with 1680x1000, or maximized when the screen is smaller. Size and position are kept; a position on a monitor that is gone is dropped.
 - **Jobs** in the status line opens the job console.
@@ -232,12 +232,13 @@ Click any row to **highlight all events with the same MessageId** in blue bold.
 ```
 ExchangeRetry/
 +-- ExchangeRetry.ps1           # GUI (WinForms) - 9 tabs, async, job console
-+-- ExchangeRetry.Wpf.ps1       # New window (WPF), so far without Logs
++-- ExchangeRetry.Wpf.ps1       # New window (WPF), seven tabs
 +-- gui/                        # What only the new window needs
 |   +-- Shell.ps1               # Header, status line, Jobs, polling, keys, size and position
 |   +-- XamlLoader.ps1          # Reads the XAML files, finds the named elements
 |   +-- Dialogs.ps1             # Message boxes
 |   +-- tabs/Dashboard.ps1      # A tab: its handlers, its request, drawing
+|   +-- tabs/Logs.ps1           # Three modes over log files, protocol logging on and off
 |   +-- xaml/MainWindow.xaml    # Layout of the window
 |   +-- xaml/Dashboard.xaml     # Layout of the tab, bound to a view of lib/Views.ps1
 |   +-- xaml/Theme.xaml         # Colours, fonts, heights, table styles
@@ -276,6 +277,8 @@ ExchangeRetry/
 |   +-- Queues.Tests.ps1        # The Queues tab: handlers, bindings, on Windows the real tab
 |   +-- TrackingTables.Tests.ps1 # What both windows share for Message Tracking
 |   +-- Tracking.Tests.ps1      # The Message Tracking tab: handlers, bindings, the real tab
+|   +-- Logs.Tests.ps1          # The Logs tab: modes, path, logging, tables from #Fields
+|   +-- WpfFunctions.Tests.ps1  # Functions of gui/ that the tab tests replace, run for real
 |   +-- Headers.Tests.ps1       # The Header Analyzer tab: handlers, tables, bindings
 |   +-- Diagnostics.Tests.ps1   # The Diagnostics tab: handlers, requests, bindings
 |   +-- Reports.Tests.ps1       # The Reports tab: handlers, statistics, parts not read
@@ -304,6 +307,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.8.5** - Logs tab of the new window (T-45), its last one: protocol logs, connectivity logs and the text search as three modes, each with its own fields, rows, head and failure. The head says which type, path, filter and number of files the rows answer; in red stand files that could not be read, files without a `#Fields` line, the limits of files (1 to 500, now also for the search) and of 50000 rows, an invalid regex, a folder that does not exist. The path of the server is filled in, a path entered by hand stays. Protocol logging has a button each for Enable and Disable, both lists of connectors are visible, the question names every connector and what changes, exactly those are changed, and the operator log has an entry for each. Checked in the lab against the old window: same rows, columns and exports. The old window works as before.
 
 **0.8.4** - Header Analyzer, Diagnostics and Reports tabs of the new window (T-44). Header Analyzer works without a connection, and another text empties what the message before it left. Diagnostics has a page each for DNS, transport rules and certificates, with its own failure; a DNS server that does not answer is an error there, not a domain without records. Reports has the nine reports and the five statistics tables in one list: one load brings all five tables, every report keeps its own text, and the head says period, servers and time, and in red which parts could not be read. The old window works as before.
 
