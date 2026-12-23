@@ -151,7 +151,7 @@ When the connection to the server is lost without an answer (a dropped VPN, a se
 - **The mark** beside Connect turns red: `Connection lost: <server> (since 10:15:02)`. It turns green again with the first read that was started after that and got an answer: the next auto-refresh, or F5. Without either it stays red also when the server is back.
 - **The status line** says what was not read; `Dashboard refreshed` appears only when everything was.
 - **An action** (Suspend, Resume, Remove, Retry, protocol logging) that is cut off while the command runs is `UNKNOWN` in the operator log: the server may have done it, look at the queue when it is back. `FAILED: no connection to the server` means that nothing was sent.
-- **Closing the window** does not wait. The process may stay up to 5 seconds longer without a window, to close its sessions on the server.
+- **Closing the window** does not wait. The process ends a little later, without a window: about a second normally, about 15 seconds in the test with a silent server.
 - Finished jobs close their connection in the background, which takes 20 to 40 seconds each while the server is silent. From 10 of them on, auto-refresh pauses; at 30, reads and actions are refused with that reason until some are done. Connect and the DNS check always work.
 
 Inside the Exchange Management Shell the cmdlets run without such a session, so a lost server is seen only in the errors of the tabs; the mark does not follow it.

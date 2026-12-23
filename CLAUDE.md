@@ -56,6 +56,9 @@ Invoke-Pester -Path ./tests/
 ### Async Architecture:
 - Все Exchange-операции выполняются в PowerShell runspaces (Start-AsyncJob)
 - Фоновый поток раз в 200 мс присылает окну опрос завершённых jobs, UI-callbacks идут в потоке окна
+- Сессию и runspace готового задания закрывает `Start-AsyncCleanup` в фоне, в потоке окна нельзя: с молчащим сервером это 20-40 с на задание. Пределы: с 10 незакрытых ждёт автообновление, с 30 `Start-Request` отказывает чтениям и действиям
+- Отвечает ли сервер: `Add-ServerSessionCheck` и `Get-ServerLink` (Core), `Set-AppLink` (AppState), отметка - `Update-ShellLink`. Обрыв во время команды - `Unknown`, в журнале оператора `UNKNOWN`; нет сессии - `FAILED`
+- Закрытие: `Stop-AppJobs` не ждёт, `Wait-AppJobs` (до 5 с) - когда окна уже нет
 - Счётчик running jobs в строке состояния
 - Панель Jobs (сворачивается) с логом всех операций
 - Comprehensive try/catch - ядро не падает при ошибках модулей/связи

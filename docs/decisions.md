@@ -2,6 +2,21 @@
 
 Small reversible decisions made during development. Owner decisions are marked.
 
+## 2026-12-23, v0.9.2 (T-49)
+
+- The session and the runspace of a finished job are closed by runspaces of their own (`Start-AsyncCleanup`), not in the thread of the window. While the server is silent Windows waits 20 to 40 s for each. The answer of the job is shown before that. A job in clean-up is not a running one: it holds up neither the auto-refresh, nor a Connect, nor closing.
+- Limits: from 10 clean-ups that are not done the auto-refresh waits and says so; at 30 a read or an action is refused with the reason, and a refused action is logged as FAILED, not started. Connect and the DNS check always start, so that there is a way out. The limits hold back new starts: what already runs then still ends and is cleaned up. A clean-up holds about 2 MB. In normal work none is left after a moment.
+- The clean-up closes every session, a disconnected one too. It was left alone before because closing it may connect again; in the background that wait does not matter.
+- The mark beside Connect turns red, `Connection lost: X (since hh:mm:ss)`, when a job of this connection ends without an answer: no session could be opened, or the connection broke in its last command. An error the server itself sends is an answer. It stays possible to read, act, connect and disconnect.
+- The mark is green again when a job that was started after the loss gets an answer; the status line says `X answers again`. An answer to an earlier job proves nothing, and a late failure of a job from before the return does not turn it red again. A failed Connect to another server leaves it red.
+- The mark can be only as fast as Windows: a command that was already sent when the server went silent is given up after 20 to 60 s, a new session after about 21 s. Until then the mark is still green and the status line says that jobs run. No separate probe is sent: it would be one more request to every server all the time, and a slow answer is not a lost connection.
+- Without the remoting module (Exchange Management Shell) the jobs have no such session and nothing is told about it, so the mark is not followed there and cannot show a false loss. The errors stand on the tabs.
+- The reason on the tabs is that of `New-PSSession`, `no connection to the server: ...`. Before each command the proxy looks at the state of the session it already has; that is a local object, and nothing is sent. When no session can be opened, the later commands of the same job fail at once instead of waiting 21 s each.
+- Operator log: `UNKNOWN` when the connection broke while the command ran, because the server may have done it; `FAILED: no connection to the server` when there was no session, so nothing was sent. Per message or connector, not for the whole action. A cut in the reading check after Retry Queue does not undo its success.
+- `Dashboard refreshed` appears only when everything was read. Otherwise `Dashboard INCOMPLETE, not read: <parts>: <reason>` or `Dashboard not read: <reason>`. The errors of Queues say `INCOMPLETE` in the status line too.
+- Closing the window waits for nothing. The unfinished actions are logged first. When the window is gone, the process gives the sessions up to 5 s to close on the server, deletes the module folders and ends; what is still open then ends with it, and the server drops it by its idle timeout. In the lab the process was gone 16 s after the click with a silent server (0.9.1: also 16 s, 15 of them with the frozen window), because Windows gives up its open connections first.
+- `ExchangeTrace.ps1` behaves as before: the session check belongs to the jobs of the window.
+
 ## 2026-12-23, v0.9.1 (T-47)
 
 - The old window (`ExchangeRetry.WinForms.ps1`, `lib/AsyncRunnerWinForms.ps1`) is removed; 0.9.0 is the last version that has it. The entries below about "the old window" and "both windows" describe the versions of their time.
