@@ -12,9 +12,17 @@
 $script:AsyncJobs = [System.Collections.Generic.List[hashtable]]::new()
 $script:AsyncJobId = 0
 
+# Finished jobs whose session and runspace are being closed, and the runspaces that do it.
+# Closing waits for a server that went silent, 21 to 42 s a job: never in the UI thread
+$script:AsyncCleanups = [System.Collections.Generic.List[hashtable]]::new()
+$script:AsyncCleaner = $null
+# With so many of them no read and no action is started any more (Start-Request)
+$script:AsyncCleanupLimit = 30
+
 # How the window shows log lines and the number of running jobs (Set-AsyncUi)
 $script:AsyncWriteLog = $null
 $script:AsyncShowRunning = $null
+$script:AsyncJobEnded = $null
 
 # Last failure reported by Invoke-AsyncPoll
 $script:AsyncPollerError = $null
@@ -28,11 +36,15 @@ function Set-AsyncUi {
         param([string]$Line): add a line to the job log.
     .PARAMETER ShowRunning
         param([int]$Count): show how many jobs run, 0 hides the indicator.
+    .PARAMETER JobEnded
+        param($Job, $Link): a job has ended, before its callback runs. Link is what it
+        learned about the server (Get-ServerLink) or nothing.
     #>
     [CmdletBinding()]
-    param([scriptblock]$WriteLog, [scriptblock]$ShowRunning)
+    param([scriptblock]$WriteLog, [scriptblock]$ShowRunning, [scriptblock]$JobEnded)
     $script:AsyncWriteLog = $WriteLog
     $script:AsyncShowRunning = $ShowRunning
+    $script:AsyncJobEnded = $JobEnded
 }
 
 function Write-AsyncLog {
@@ -79,7 +91,7 @@ function Get-AsyncExchangeModule {
 # with any quote character (PowerShell also treats U+2018..U+201B as quotes) or
 # a '$' cannot break out of a string literal.
 $script:AsyncInitScriptText = @'
-param([string]$ExchangeRetryLibRoot, [string]$ExchangeRetryWorkDir, [string]$ExchangeRetrySnapin, [string]$ExchangeRetryRemoteModule)
+param([string]$ExchangeRetryLibRoot, [string]$ExchangeRetryWorkDir, [string]$ExchangeRetrySnapin, [string]$ExchangeRetryRemoteModule, [hashtable]$ExchangeRetryLink)
 Set-Location -LiteralPath $ExchangeRetryWorkDir
 foreach ($ExchangeRetryLib in 'Core.ps1', 'Diagnostics.ps1', 'Monitoring.ps1', 'Views.ps1') {
     . (Join-Path $ExchangeRetryLibRoot $ExchangeRetryLib)
@@ -99,7 +111,8 @@ elseif ($ExchangeRetryRemoteModule) {
             if (Test-Path -LiteralPath $ExchangeRetryCandidate -PathType Leaf) { $ExchangeRetryModFile = $ExchangeRetryCandidate; break }
         }
         if (-not $ExchangeRetryModFile) { throw "no $ExchangeRetryModLeaf.psd1 or .psm1 in the folder" }
-        Import-Module -Name $ExchangeRetryModFile -DisableNameChecking -ErrorAction Stop
+        $ExchangeRetryModule = Import-Module -Name $ExchangeRetryModFile -DisableNameChecking -PassThru -ErrorAction Stop
+        if ($ExchangeRetryLink) { Add-ServerSessionCheck -Module $ExchangeRetryModule -Link $ExchangeRetryLink }
     }
     catch { Write-Error ("Exchange remoting module import failed ($ExchangeRetryRemoteModule): $_") }
 }
@@ -118,7 +131,9 @@ function New-AsyncInitScript {
         [Parameter(Mandatory)][string]$ScriptRoot,
         [Parameter(Mandatory)][string]$WorkingDirectory,
         [string]$Snapin,
-        [string]$RemoteModule
+        [string]$RemoteModule,
+        # Of Add-ServerSessionCheck
+        [hashtable]$Link
     )
 
     [PSCustomObject]@{
@@ -128,6 +143,7 @@ function New-AsyncInitScript {
             ExchangeRetryWorkDir      = $WorkingDirectory
             ExchangeRetrySnapin       = $Snapin
             ExchangeRetryRemoteModule = $RemoteModule
+            ExchangeRetryLink         = $Link
         }
     }
 }
@@ -197,7 +213,8 @@ function Start-AsyncJob {
     $runspace.ThreadOptions = 'ReuseThread'
     $runspace.Open()
 
-    $init = New-AsyncInitScript -ScriptRoot $PSScriptRoot -WorkingDirectory $PWD.Path `
+    $link = [hashtable]::Synchronized(@{})
+    $init = New-AsyncInitScript -Link $link -ScriptRoot $PSScriptRoot -WorkingDirectory $PWD.Path `
         -Snapin $script:ExchangeSnapin -RemoteModule $script:ExchangeRemoteModule
 
     $ps = [powershell]::Create()
@@ -224,6 +241,7 @@ function Start-AsyncJob {
         PowerShell  = $ps
         AsyncResult = $asyncResult
         Runspace    = $runspace
+        Link        = $link
         OnComplete  = $OnComplete
         OnError     = $OnError
         State       = $State
@@ -241,6 +259,73 @@ function Start-AsyncJob {
     Update-AsyncProgress
 
     return $job
+}
+
+$script:AsyncCleanupScript = @'
+param($PowerShell, $Runspace, $Stop)
+if ($Stop) { try { $PowerShell.EndStop($Stop) } catch {} }
+# The remoting module opened a session in the runspace: closed only together with the
+# runspace, it stays in memory for good (about 2 MB and 20 handles per job)
+try {
+    $PowerShell.Commands.Clear()
+    [void]$PowerShell.AddScript('Get-PSSession | Remove-PSSession')
+    [void]$PowerShell.Invoke()
+} catch {}
+try { $PowerShell.Dispose() } catch {}
+try { $Runspace.Close() } catch {}
+try { $Runspace.Dispose() } catch {}
+'@
+
+function Start-AsyncCleanup {
+    <#
+    .SYNOPSIS
+        Close the session and the runspace of a job in the background. It goes on by
+        itself, also when nobody calls Update-AsyncCleanup any more.
+    .PARAMETER Stop
+        Result of BeginStop when the job is cut off.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][powershell]$PowerShell, [Parameter(Mandatory)]$Runspace, $Stop)
+
+    if (-not $script:AsyncCleaner) {
+        $script:AsyncCleaner = [runspacefactory]::CreateRunspacePool(1, $script:AsyncCleanupLimit)
+        $script:AsyncCleaner.Open()
+    }
+    $ps = [powershell]::Create()
+    $ps.RunspacePool = $script:AsyncCleaner
+    [void]$ps.AddScript($script:AsyncCleanupScript).AddArgument($PowerShell).AddArgument($Runspace).AddArgument($Stop)
+    $script:AsyncCleanups.Add(@{ PowerShell = $ps; Handle = $ps.BeginInvoke() })
+}
+
+function Update-AsyncCleanup {
+    # Drop the clean-ups that are done
+    [CmdletBinding()]
+    param()
+    for ($i = $script:AsyncCleanups.Count - 1; $i -ge 0; $i--) {
+        $c = $script:AsyncCleanups[$i]
+        if (-not $c.Handle.IsCompleted) { continue }
+        $script:AsyncCleanups.RemoveAt($i)
+        try { [void]$c.PowerShell.EndInvoke($c.Handle) } catch {}
+        $c.PowerShell.Dispose()
+    }
+}
+
+function Get-AsyncCleanupCount {
+    # Finished jobs that still close their session
+    [CmdletBinding()]
+    param()
+    Update-AsyncCleanup
+    $script:AsyncCleanups.Count
+}
+
+function Close-AsyncCleaner {
+    # Close the runspaces of the clean-ups. With one still busy this would wait for it
+    [CmdletBinding()]
+    param()
+    if (-not $script:AsyncCleaner -or (Get-AsyncCleanupCount) -gt 0) { return }
+    $script:AsyncCleaner.Close()
+    $script:AsyncCleaner.Dispose()
+    $script:AsyncCleaner = $null
 }
 
 function Get-AwaitedJobCount {
@@ -284,6 +369,10 @@ function Complete-AsyncJob {
         $Argument
     )
 
+    if ($script:AsyncJobEnded) {
+        try { $null = & $script:AsyncJobEnded $Job (Get-ServerLink -Link $Job.Link) }
+        catch { Write-AsyncLog ERROR "#$($Job.Id) $($Job.Name) connection: $_" }
+    }
     $reason = if ($Job.StaleReason) { "$(& $Job.StaleReason $Job.State)" }
     if ($reason) {
         Write-AsyncLog STALE "#$($Job.Id) $($Job.Name) not shown: $reason"
@@ -297,7 +386,7 @@ function Update-AsyncJobs {
     .SYNOPSIS
         Called by the window's timer. Checks all running jobs, invokes callbacks on completion.
         Must be called from the UI thread.
-        Order for a finished job: log line, number of running jobs, callback. A
+        Order for a finished job: log line, number of running jobs, connection, callback. A
         callback may keep a dialog open, the indicator must not run meanwhile.
     #>
     [CmdletBinding()]
@@ -356,22 +445,12 @@ function Update-AsyncJobs {
                 Complete-AsyncJob -Job $job -Callback $job.OnError -Argument $job.Error
             }
             finally {
-                # Cleanup runspace and release references so completed jobs do not hold memory.
-                # The remoting module opened a session in it: closed only together with the
-                # runspace, it stays in memory for good (about 2 MB and 20 handles per job).
-                # Not a disconnected one: removing it may first connect again, and this is the UI thread
-                try {
-                    $job.PowerShell.Commands.Clear()
-                    [void]$job.PowerShell.AddScript('Get-PSSession | Where-Object { "$($_.State)" -ne ''Disconnected'' } | Remove-PSSession')
-                    [void]$job.PowerShell.Invoke()
-                } catch {}
-                try {
-                    $job.PowerShell.Dispose()
-                    $job.Runspace.Close()
-                    $job.Runspace.Dispose()
-                } catch {}
+                # Release the references, so completed jobs do not hold memory
+                try { Start-AsyncCleanup -PowerShell $job.PowerShell -Runspace $job.Runspace }
+                catch { Write-AsyncLog WARN "#$($job.Id) $($job.Name): its session was not closed: $_" }
                 $job.PowerShell  = $null
                 $job.Runspace    = $null
+                $job.Link        = $null
                 $job.AsyncResult = $null
                 $job.Result      = $null
             }
@@ -379,6 +458,7 @@ function Update-AsyncJobs {
             Clear-CompletedJobs
         }
     }
+    Update-AsyncCleanup
 }
 
 function Invoke-AsyncPoll {

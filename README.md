@@ -144,9 +144,18 @@ The script takes no parameters. Anything written after its name is ignored, and 
 
 A new version copied over the folder of an old one does not remove files that are gone. Delete the files named under **0.9.1** in [Version](#version): the old window still opens with the new `lib`, but its actions on messages stop without a word. Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`.
 
-### Known limit: a server that goes silent
+### A server that goes silent
 
-When the connection to the server is lost without an answer (a dropped VPN, a server without power) while a refresh is running, the window can freeze several times for 20 to 40 seconds and then goes on by itself. After that the tabs say "not read"; the reason shown is often `No session has been associated with this implicit remoting module`, the real one is in the Jobs panel. The mark "Connected" stays green. When the server is back, the next refresh works again. Earlier versions behave in the same way.
+When the connection to the server is lost without an answer (a dropped VPN, a server without power), the window stays usable. A read that runs then ends after 20 to 65 seconds, a Dashboard refresh after up to about two minutes, and the tab gives the reason Windows reports. Until the first of them has ended the mark is still green, because nobody knows yet.
+
+- **The mark** beside Connect turns red: `No connection: <server> (since 10:15:02)`, also when the server is there but refuses the session; the status line gives the reason. It turns green again with the first read that was started after that and got an answer: the next auto-refresh, or F5. Without either it stays red also when the server is back.
+- **The status line** says what was not read; `Dashboard refreshed` appears only when everything was.
+- **An action** (Suspend, Resume, Remove, Retry, protocol logging) that is cut off while the command runs is `UNKNOWN` in the operator log: the server may have done it, look at the queue when it is back. `FAILED: no connection to the server` means that nothing was sent.
+- **Closing the window** does not wait. The process ends a little later, without a window: about a second normally, about 16 seconds in the test with a silent server, longer while a call cannot be interrupted.
+- Finished jobs close their connection in the background, which takes 20 to 40 seconds each while the server is silent. From 10 of them on, auto-refresh pauses; at 30, reads and actions are refused with that reason until some are done. Connect and the DNS check always work.
+- **After the return** the server may refuse new sessions for some minutes. It does not know that the old ones are gone, and Exchange allows an account 18 at a time by default (`PowerShellMaxConcurrency`). The mark stays red then and the reason says so (`ActiveRunspaces: 18/18`); this also holds up other tools and windows of the same account. It passes by itself, in the lab after about 15 minutes.
+
+This is about the window on a workstation. Inside the Exchange Management Shell the cmdlets run without such a session: a lost server is seen only in the errors of the tabs, the mark does not follow it, and an action whose call to another server breaks is `FAILED` in the operator log, not `UNKNOWN`. Look at the queue there too before repeating it.
 
 ### Resume of a message
 
@@ -326,6 +335,8 @@ Invoke-Pester -Path ./tests/
 ```
 
 ## Version
+
+**0.9.2** - A server that goes silent (T-49). The window no longer freezes for 21 to 42 seconds per job when the server or the VPN is lost during a refresh, an action, Disconnect or closing: sessions are closed in the background. The tabs show the real reason instead of "No session has been associated with this implicit remoting module", a job waits for the lost server once and not at every command, the connection mark turns red and back, and the status line says "refreshed" only when everything was read. An action cut off while its command ran is `UNKNOWN` in the operator log, not `FAILED`. The CLI is unchanged.
 
 **0.9.1** - The old window is gone (T-47); 0.9.0 is the last version that has it. Nothing else changes in the window and in the CLI. A start that cannot work no longer points to the old window: it names the reason and what to do, and says when the command line can help meanwhile. Settings of 0.9.0 are read. Files to delete when this version is copied over an older folder: `ExchangeRetry.WinForms.ps1`, `lib/AsyncRunnerWinForms.ps1` and `ExchangeRetry.Wpf.ps1`; the old window does not work with the new `lib`.
 

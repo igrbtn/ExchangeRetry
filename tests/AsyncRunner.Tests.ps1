@@ -99,7 +99,7 @@ Describe 'Order of events' {
         $script:Events | Should -Be @('callback x')
     }
 
-    It 'the session a job opened is removed before its runspace goes, a disconnected one is left, also after <Case>' -TestCases @(
+    It 'the sessions a job opened are removed before its runspace goes, also a disconnected one, after <Case>' -TestCases @(
         @{ Case = 'an answer'; End = { 1 }; Want = 'callback 1' }, @{ Case = 'a failure'; End = { throw 'boom' }; Want = 'error boom' }
     ) {
         $seen = [System.Collections.ArrayList]::Synchronized([System.Collections.ArrayList]::new())
@@ -111,7 +111,9 @@ Describe 'Order of events' {
             & ([scriptblock]::Create($End))
         } -OnComplete { param($r) $script:Events.Add("callback $r") } -OnError { param($e) $script:Events.Add("error $e") }
         Wait-AllJobs
-        $seen | Should -Be 'removed session 1'
+        # In the background, so the wait of a silent server is no matter there
+        for ($t = 0; $t -lt 100 -and (Get-AsyncCleanupCount) -gt 0; $t++) { Start-Sleep -Milliseconds 50 }
+        $seen | Should -Be 'removed session 1', 'removed session 2'
         $script:Events[-1] | Should -Be $Want
     }
 
