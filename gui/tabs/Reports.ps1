@@ -6,7 +6,7 @@
     keeps its own last result: another choice never shows or saves a text under the name
     of the wrong report. The head says what a result was asked for and when it came.
 .NOTES
-    Version: 0.9.1
+    Version: 0.9.2
 #>
 
 function Initialize-ReportsTab {
