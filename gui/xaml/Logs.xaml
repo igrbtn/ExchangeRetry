@@ -17,6 +17,21 @@
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
       <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
     </Style>
+    <!-- As in Reports: the default marks the chosen mode with nearly white -->
+    <Style TargetType="ListBoxItem">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource BrushPanel}"/></Trigger>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource BrushSelected}"/></Trigger>
+      </Style.Triggers>
+    </Style>
     <DataTemplate x:Key="ColumnHead"><TextBlock Text="{Binding}"/></DataTemplate>
   </UserControl.Resources>
 

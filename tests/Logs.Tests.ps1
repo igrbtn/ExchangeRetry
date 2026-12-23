@@ -55,7 +55,7 @@ BeforeAll {
 
     # --- The window --------------------------------------------------------------
     function Get-SavePath { param($DefaultName, [switch]$CsvOnly) $script:SaveName = $DefaultName; $script:SaveTo }
-    function Get-FolderPath { if ($script:WhileOpen) { & $script:WhileOpen }; $script:Folder }
+    function Get-FolderPath { param([string]$Start) $script:StartAt = $Start; if ($script:WhileOpen) { & $script:WhileOpen }; $script:Folder }
     function Confirm-Action { param($Text) $script:Asked += $Text; if ($script:WhileOpen) { & $script:WhileOpen }; $script:Say }
     function Invoke-ShellLater { param($Code, $Argument) $script:Later += [PSCustomObject]@{ Code = $Code; Argument = $Argument } }
     $script:RunLater = { $all = $script:Later; $script:Later = @(); foreach ($l in $all) { & $l.Code $l.Argument } }
@@ -237,9 +237,10 @@ Describe 'Handlers of the Logs tab' {
         }
 
         It 'Protocol takes the filter as plain text in any case, as Connectivity does: <Text>' -TestCases @(
-            @{ Text = '[10.0.0.5]'; Rows = '1' }, @{ Text = '[abc'; Rows = '2' }, @{ Text = 'EHLO MX*'; Rows = '3' }, @{ Text = '*'; Rows = '3' }, @{ Text = '?'; Rows = '' }, @{ Text = 'ehlo'; Rows = '1 2 3' }, @{ Text = '`'; Rows = '' }
+            @{ Text = '[10.0.0.5]'; Rows = '1' }, @{ Text = '[abc'; Rows = '2' }, @{ Text = 'EHLO MX*'; Rows = '3' }, @{ Text = '*'; Rows = '3' }, @{ Text = '?'; Rows = '' }, @{ Text = 'ehlo'; Rows = '1 2 3' }, @{ Text = '`'; Rows = '' },
+            @{ Text = 'say "hi", x'; Rows = '4' }, @{ Text = '""'; Rows = '' }, @{ Text = 'A.LOG'; Rows = '1 2 3 4' }
         ) {
-            $dir = & $script:NewFolder 'literal' @{ 'a.log' = '#Fields: number,data', '1,EHLO [10.0.0.5]', '2,EHLO [ABC', '3,ehlo mx*' }
+            $dir = & $script:NewFolder 'literal' @{ 'a.log' = '#Fields: number,data', '1,EHLO [10.0.0.5]', '2,EHLO [ABC', '3,ehlo mx*', '4,"say ""hi"", x"' }
             $script:Tab.TxtFilter.Text = $Text
             & $script:LoadAll $dir
             & $script:Cells 'number' | Should -Be $Rows
@@ -530,6 +531,22 @@ Describe 'Handlers of the Logs tab' {
             $script:Folder = 'D:\picked'
             & $script:Click 'BtnBrowse'
             $script:Tab.TxtPath.Text | Should -Be 'D:\picked'
+        }
+
+        It 'Browse starts in the folder the rows came from, and nowhere else: another server may not answer' {
+            $dir = & $script:NewFolder 'start' @{ 'a.log' = & $script:Smtp 'A' 1 }
+            $script:Tab.TxtPath.Text = $dir
+            & $script:Click 'BtnBrowse'
+            $script:StartAt | Should -Be ''
+            & $script:LoadAll $dir
+            & $script:Click 'BtnBrowse'
+            $script:StartAt | Should -Be $dir
+            $script:Tab.TxtPath.Text = '\\EX9\logs'
+            & $script:Click 'BtnBrowse'
+            $script:StartAt | Should -Be ''
+            & $script:LoadAll (Join-Path $dir 'gone')
+            & $script:Click 'BtnBrowse'
+            $script:StartAt | Should -Be ''
         }
 
         It 'the head marks a path that is not the one of the server' {
@@ -1101,10 +1118,14 @@ Describe 'Table of a log' {
     }
 
     It 'every table has a column that takes the rest of the width, and none is without a minimum' {
-        foreach ($fields in @('date-time', 'data'), @('a', 'b'), @('File', 'LineNumber', 'MatchLine', 'FilePath')) {
+        foreach ($fields in @('date-time', 'data'), @('a', 'b'), @('File', 'LineNumber', 'MatchLine', 'FilePath'),
+            @('_SourceFile', 'date-time', 'connector-id', 'session-id', 'sequence-number', 'local-endpoint', 'remote-endpoint', 'event', 'data', 'context'),
+            @('_SourceFile', 'date-time', 'session', 'source', 'Destination', 'direction', 'description')) {
             $columns = @(Get-LogColumn -Field $fields)
             @($columns | Where-Object { $_.Width -eq 0 }).Count | Should -BeGreaterThan 0
             @($columns | Where-Object { $_.MinWidth -le 0 }).Count | Should -Be 0
+            # They fit into the small window, scroll bar included
+            ($columns | Measure-Object MinWidth -Sum).Sum | Should -BeLessOrEqual 1210
         }
     }
 

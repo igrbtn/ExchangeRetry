@@ -105,6 +105,12 @@ Describe 'Get-FolderPath' {
         $script:Steps[-1] | Should -Be 'dispose'
     }
 
+    It 'starts where it is told, else as Windows has it' {
+        $script:Dialog.SelectedPath = ''
+        Get-FolderPath | Should -Be ''
+        Get-FolderPath -Start '\\EX1\C$\Logs [x]' | Should -Be '\\EX1\C$\Logs [x]'
+    }
+
     It 'Cancel gives nothing' {
         $script:Answer = 'Cancel'
         Get-FolderPath | Should -BeNullOrEmpty

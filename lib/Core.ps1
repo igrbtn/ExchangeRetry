@@ -2568,6 +2568,11 @@ function Parse-SmtpProtocolLog {
                     continue
                 }
 
+                # Most lines do not match: said before the costly split. A quoted line is not
+                # decided here, its values differ from its text
+                if ($Filter -and $Literal -and -not $line.Contains('"') -and $line.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+                    $file.Name.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+
                 $values = Split-LogLine -Line $line
                 $entry = [ordered]@{
                     _SourceFile = $file.Name
