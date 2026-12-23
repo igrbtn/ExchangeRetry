@@ -58,7 +58,8 @@ function Initialize-QueuesTab {
     foreach ($item in $ui.BtnRetryQueue, $ui.MnuRetryQueue) { $item.Add_Click({ Start-QueueAction -Action 'RetryQueue' -Verb 'Retry' }) }
     foreach ($item in $ui.BtnSuspendQueue, $ui.MnuSuspendQueue) { $item.Add_Click({ Start-QueueAction -Action 'SuspendQueue' -Verb 'Suspend' }) }
     foreach ($item in $ui.BtnResumeQueue, $ui.MnuResumeQueue) { $item.Add_Click({ Start-QueueAction -Action 'ResumeQueue' -Verb 'Resume' }) }
-    foreach ($item in $ui.BtnRetryMsg, $ui.MnuRetryMsg) { $item.Add_Click({ Start-MessageAction -Action 'RetryMessage' -Verb 'Retry' }) }
+    # Resume is what Exchange does; the operator log keeps the action name of both windows
+    foreach ($item in $ui.BtnRetryMsg, $ui.MnuRetryMsg) { $item.Add_Click({ Start-MessageAction -Action 'RetryMessage' -Verb 'Resume' -ShownAs 'ResumeMessage' }) }
     foreach ($item in $ui.BtnSuspendMsg, $ui.MnuSuspendMsg) { $item.Add_Click({ Start-MessageAction -Action 'SuspendMessage' -Verb 'Suspend' }) }
     foreach ($item in $ui.BtnRemoveMsg, $ui.MnuRemoveMsg) {
         $item.Add_Click({ Start-MessageAction -Action 'RemoveMessage' -Verb 'Remove' -WithNDR ([bool]$script:App.Ui.Queues.ChkNdr.IsChecked) })
@@ -299,7 +300,7 @@ function Start-QueueAction {
 
 function Start-MessageAction {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Action, [Parameter(Mandatory)][string]$Verb, [bool]$WithNDR)
+    param([Parameter(Mandatory)][string]$Action, [Parameter(Mandatory)][string]$Verb, [bool]$WithNDR, [string]$ShownAs)
 
     $messages = @(foreach ($row in Get-SelectedRow -Grid $script:App.Ui.Queues.GridMessages) {
         [PSCustomObject]@{ Identity = "$($row['Identity'])"; FromAddress = "$($row['FromAddress'])"; Subject = "$($row['Subject'])" }
@@ -307,7 +308,7 @@ function Start-MessageAction {
     if ($messages.Count -eq 0) { Set-ShellStatus "$Verb messages: select messages first"; return }
     $stamp = New-RequestStamp
     $question = Format-MessageActionPrompt -Verb $Verb -Messages $messages -WithNDR:$WithNDR -Queue $script:App.Queues.MessagesQueue -ConnectedTo $stamp.Server
-    $request = New-MessageActionRequest -Action $Action -Identity @($messages | ForEach-Object { $_.Identity }) -WithNDR $WithNDR
+    $request = New-MessageActionRequest -Action $Action -Identity @($messages | ForEach-Object { $_.Identity }) -WithNDR $WithNDR -ShownAs $ShownAs
     Invoke-QueuesAction -Request $request -Stamp $stamp -What "$Verb $($messages.Count) message(s)" -Question $question -Danger:($Action -eq 'RemoveMessage')
 }
 

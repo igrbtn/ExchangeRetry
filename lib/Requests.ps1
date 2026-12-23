@@ -88,14 +88,14 @@ function Complete-QueueAction {
     param([Parameter(Mandatory)][hashtable]$State, [array]$Result = @(), [switch]$Failed, [string]$Reason)
 
     if ($State.Ids) {
-        $view = if ($Failed) { Get-MessageActionFailureView -Action $State.Action -Identity $State.Ids -Reason $Reason -Noun "$($State.Noun)" }
+        $view = if ($Failed) { Get-MessageActionFailureView -Action $State.Action -ShownAs "$($State.ShownAs)" -Identity $State.Ids -Reason $Reason -Noun "$($State.Noun)" }
             else {
                 # Every message of the click has an entry, also one the job said nothing about.
                 # What names no message is not a result
                 $known = @($Result | Where-Object { "$($_.Identity)" })
                 $told = @($known | ForEach-Object { "$($_.Identity)" })
                 $silent = @($State.Ids | Where-Object { $told -notcontains $_ } | ForEach-Object { [PSCustomObject]@{ Identity = $_; Success = $false; Unknown = $true; Error = 'no result returned' } })
-                Get-MessageActionView -Action $State.Action -Results ($known + $silent) -Noun "$($State.Noun)"
+                Get-MessageActionView -Action $State.Action -ShownAs "$($State.ShownAs)" -Results ($known + $silent) -Noun "$($State.Noun)"
             }
         $entries = $view.LogEntries
     } else {
@@ -246,16 +246,19 @@ function New-MessageActionRequest {
         not take the Internet MessageId.
     .PARAMETER WithNDR
         Only for RemoveMessage: tell the sender.
+    .PARAMETER ShownAs
+        Name of the action on the screen, when it is not the one of the operator log.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][ValidateSet('RetryMessage', 'SuspendMessage', 'RemoveMessage')][string]$Action,
         [Parameter(Mandatory)][string[]]$Identity,
-        [bool]$WithNDR
+        [bool]$WithNDR,
+        [string]$ShownAs
     )
 
     @{
-        Name        = "${Action}s ($($Identity.Count))"
+        Name        = "$(if ($ShownAs) { $ShownAs } else { $Action })s ($($Identity.Count))"
         ScriptBlock = {
             param($Action, $MessageIds, $WithNDR)
             switch ($Action) {
@@ -266,7 +269,7 @@ function New-MessageActionRequest {
         }
         Parameters  = @{ Action = $Action; MessageIds = $Identity; WithNDR = $WithNDR }
         # For Complete-QueueAction; the operator log keeps the choice about the NDR
-        State       = @{ Action = $(if ($Action -eq 'RemoveMessage') { "RemoveMessage(NDR=$WithNDR)" } else { $Action }); Ids = $Identity }
+        State       = @{ Action = $(if ($Action -eq 'RemoveMessage') { "RemoveMessage(NDR=$WithNDR)" } else { $Action }); Ids = $Identity; ShownAs = $ShownAs }
     }
 }
 

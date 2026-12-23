@@ -111,7 +111,7 @@ Populate Scope combo
               per-message result -> operator log, status bar
 ```
 
-Retry Selected (`Invoke-MessageRetry`) reads the status of each message and sends
+Resume Selected, in the old window Retry Selected (`Invoke-MessageRetry`, `RetryMessage` in the operator log), reads the status of each message and sends
 Resume-Message only for a suspended one: Exchange resumes no other. Any other message is
 left as it was and logged as `SKIPPED: not suspended (status <Status>)`. When the status
 cannot be read, or is PendingSuspend, Resume-Message is sent and logged as `SENT`, without

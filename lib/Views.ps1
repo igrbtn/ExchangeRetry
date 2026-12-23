@@ -343,6 +343,8 @@ function Get-MessageActionView {
     .SYNOPSIS
         Outcome of an action over queue messages: one operator log entry (Target,
         Details) per message and one status text.
+    .PARAMETER ShownAs
+        Name of the action in the status text; without it Action.
     .PARAMETER Noun
         For actions on something else than messages; the status then also names what
         was not done.
@@ -351,7 +353,7 @@ function Get-MessageActionView {
         status says how many were resumed and how many were left as they were.
     #>
     [CmdletBinding()]
-    param([string]$Action, [array]$Results = @(), [string]$Noun)
+    param([string]$Action, [array]$Results = @(), [string]$Noun, [string]$ShownAs)
 
     $skipped = @($Results | Where-Object { $_.Skipped })
     $unsure = @($Results | Where-Object { $_.Unsure }).Count
@@ -359,6 +361,7 @@ function Get-MessageActionView {
     $unknown = @($failed | Where-Object { $_.Unknown }).Count
     $ok = $Results.Count - $failed.Count - $skipped.Count - $unsure
     $isRetry = $Action -eq 'RetryMessage'
+    if (-not $ShownAs) { $ShownAs = $Action }
     $parts = @("$ok $(if ($isRetry) { 'resumed' } else { 'ok' })")
     if ($unsure) { $parts += "$unsure sent to be resumed, not known whether suspended" }
     if ($skipped) { $parts += "$($skipped.Count) not suspended and left as they were" }
@@ -376,9 +379,9 @@ function Get-MessageActionView {
                 Details = if ($item.Unsure) { "SENT: $($item.Error)" } elseif ($item.Success) { 'OK' } elseif ($item.Skipped) { "SKIPPED: $($item.Error)" } elseif ($item.Unknown) { "UNKNOWN: $($item.Error)" } else { "FAILED: $($item.Error)" }
             }
         })
-        Status     = if ($failed.Count -gt 0) { "${Action}: $counts - $($failed[0].Error)$hint" }
-            elseif ($isRetry) { "${Action}: $counts$hint" }
-            else { "${Action}: $ok $(if ($Noun) { $Noun } else { 'message(s)' }) processed" }
+        Status     = if ($failed.Count -gt 0) { "${ShownAs}: $counts - $($failed[0].Error)$hint" }
+            elseif ($isRetry) { "${ShownAs}: $counts$hint" }
+            else { "${ShownAs}: $ok $(if ($Noun) { $Noun } else { 'message(s)' }) processed" }
         Level      = if ($failed.Count -gt 0) { 'Error' } elseif ($skipped -or $unsure) { 'Warning' } else { 'Ok' }
     }
 }
@@ -390,12 +393,13 @@ function Get-MessageActionFailureView {
         it reached is not known, so every one of them is logged as unknown (R5).
     #>
     [CmdletBinding()]
-    param([string]$Action, [string[]]$Identity = @(), [string]$Reason, [string]$Noun)
+    param([string]$Action, [string[]]$Identity = @(), [string]$Reason, [string]$Noun, [string]$ShownAs)
 
+    if (-not $ShownAs) { $ShownAs = $Action }
     [PSCustomObject]@{
         LogEntries = @(foreach ($id in $Identity) { [PSCustomObject]@{ Target = $id; Details = "UNKNOWN, the job failed: $Reason" } })
-        Status     = if ($Noun) { "${Action}: job failed, outcome unknown for $($Identity.Count) ${Noun}: $($Identity -join ', ') - $Reason" }
-            else { "${Action}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason" }
+        Status     = if ($Noun) { "${ShownAs}: job failed, outcome unknown for $($Identity.Count) ${Noun}: $($Identity -join ', ') - $Reason" }
+            else { "${ShownAs}: job failed, outcome unknown for $($Identity.Count) message(s), refresh the queue - $Reason" }
         Level      = 'Error'
     }
 }

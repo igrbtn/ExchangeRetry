@@ -80,7 +80,7 @@
   AppState, Requests, Views, AsyncRunner, Monitoring, Core, Diagnostics
 ```
 
-Since v0.9.0 `ExchangeRetry.ps1` opens the WPF window. Plan of the move: `docs/gui-wpf.md`, section 8.3.
+Since v0.9.0 `ExchangeRetry.ps1` opens the WPF window. Plan of the move: `docs/gui-wpf.md`, section 8.3. For messages its Queues tab has Resume Selected where the old window says Retry Selected; both call `Invoke-MessageRetry`.
 Where the functions of the nine tabs are now: README, "Where is it now".
 
 ## Tab structure of the old window (ExchangeRetry.WinForms.ps1)

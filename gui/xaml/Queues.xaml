@@ -122,7 +122,7 @@
               <Border Style="{DynamicResource PanelBar}">
                 <DockPanel>
                   <TextBlock Text="{Binding Title}" Style="{DynamicResource BarTitle}"/>
-                  <Button x:Name="BtnRetryMsg" Content="Retry Selected" IsEnabled="False" Style="{DynamicResource Btn}"/>
+                  <Button x:Name="BtnRetryMsg" Content="Resume Selected" IsEnabled="False" Style="{DynamicResource Btn}"/>
                   <Button x:Name="BtnSuspendMsg" Content="Suspend Selected" IsEnabled="False" Style="{DynamicResource Btn}"/>
                   <!-- Apart from the others: this one cannot be taken back -->
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -141,7 +141,7 @@
                       Style="{DynamicResource Table}" CellStyle="{DynamicResource TableCell}" AutomationProperties.Name="Messages">
               <DataGrid.ContextMenu>
                 <ContextMenu Style="{DynamicResource Menu}">
-                  <MenuItem x:Name="MnuRetryMsg" Header="Retry" IsEnabled="False"/>
+                  <MenuItem x:Name="MnuRetryMsg" Header="Resume" IsEnabled="False"/>
                   <MenuItem x:Name="MnuSuspendMsg" Header="Suspend" IsEnabled="False"/>
                   <MenuItem x:Name="MnuTrackMsg" Header="Track in Message Tracking" IsEnabled="False"/>
                   <MenuItem x:Name="MnuCopyMsg" Header="Copy MessageId" IsEnabled="False"/>

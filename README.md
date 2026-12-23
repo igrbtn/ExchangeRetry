@@ -147,9 +147,9 @@ The old window is complete and works as before; its title says `(old window)`. N
 
 Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`. When a new version is copied over the folder of an old one, that file stays there and can be deleted.
 
-### Retry of a message
+### Resume of a message
 
-**Retry Selected** on messages resumes messages that were suspended. Exchange has no command that makes a single message try again: a message in status Ready or Retry waits for its queue, and **Retry Queue** makes the whole queue try now. So the outcome says how many messages were resumed and how many were not suspended and left as they were.
+**Resume Selected** (in the old window still **Retry Selected**) resumes messages that were suspended. Exchange has no command that makes a single message try again: a message in status Ready or Retry waits for its queue, and **Retry Queue** makes the whole queue try now. So the outcome says how many messages were resumed and how many were not suspended and left as they were.
 
 ### CLI
 ```powershell
@@ -329,7 +329,7 @@ Invoke-Pester -Path ./tests/
 
 ## Version
 
-**0.9.0** - `ExchangeRetry.ps1` opens the new window (T-46). The old one stays complete as `ExchangeRetry.WinForms.ps1`; `ExchangeRetry.Wpf.ps1` is gone. A start that cannot work (no WPF, no STA, a missing file) says why in the console and in a message box, and names the old window where that one can work. Both windows: Retry Selected no longer says "processed" for messages that Exchange does not resume; it says how many were resumed and how many were not suspended and left as they were, also in the operator log. On the Diagnostics pages a second click that cannot start no longer hides the mark of the job that still runs; the same on Dashboard, Queues, Message Tracking and Logs. Both windows no longer grow in memory while auto-refresh runs over a remote connection. Checked in the lab: the seven tabs remotely (at 100, 125 and 150%) and inside a Management Shell process, every start, both windows on one settings file.
+**0.9.0** - `ExchangeRetry.ps1` opens the new window (T-46). The old one stays complete as `ExchangeRetry.WinForms.ps1`; `ExchangeRetry.Wpf.ps1` is gone. A start that cannot work (no WPF, no STA, a missing file) says why in the console and in a message box, and names the old window where that one can work. The button for messages is called **Resume Selected** in the new window, because that is what it does; the old window keeps Retry Selected, and the operator log of both keeps `RetryMessage`. Both windows: it no longer says "processed" for messages that Exchange does not resume; it says how many were resumed and how many were not suspended and left as they were, also in the operator log. On the Diagnostics pages a second click that cannot start no longer hides the mark of the job that still runs; the same on Dashboard, Queues, Message Tracking and Logs. Both windows no longer grow in memory while auto-refresh runs over a remote connection. Checked in the lab: the seven tabs remotely (at 100, 125 and 150%) and inside a Management Shell process, every start, both windows on one settings file.
 
 **0.8.5** - Logs tab of the new window (T-45), its last one: protocol logs, connectivity logs and the text search as three modes, each with its own fields, rows, head and failure. The head says which type, path, filter and number of files the rows answer; in red stand files that could not be read, files without a `#Fields` line, the limits of files (1 to 500, now also for the search) and of 50000 rows, an invalid regex, a folder that does not exist. The path of the server is filled in, a path entered by hand stays. Protocol logging has a button each for Enable and Disable, both lists of connectors are visible, the question names every connector and what changes, exactly those are changed, and the operator log has an entry for each. Checked in the lab against the old window: same rows, columns and exports. The old window works as before.
 
