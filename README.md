@@ -147,6 +147,10 @@ The old window is complete and works as before; its title says `(old window)`. N
 
 Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`. When a new version is copied over the folder of an old one, that file stays there and can be deleted.
 
+### Known limit: a server that goes silent
+
+When the connection to the server is lost without an answer (a dropped VPN, a server without power) while a refresh is running, the window can freeze several times for 20 to 40 seconds and then goes on by itself. After that the tabs say "not read"; the reason shown is often `No session has been associated with this implicit remoting module`, the real one is in the Jobs panel. The mark "Connected" stays green. When the server is back, the next refresh works again. Earlier versions behave in the same way.
+
 ### Resume of a message
 
 **Resume Selected** (in the old window still **Retry Selected**) resumes messages that were suspended. Exchange has no command that makes a single message try again: a message in status Ready or Retry waits for its queue, and **Retry Queue** makes the whole queue try now. So the outcome says how many messages were resumed and how many were not suspended and left as they were.
