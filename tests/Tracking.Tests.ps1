@@ -10,6 +10,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     $script:GuiRoot = Join-Path $script:RepoRoot 'gui'
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests', 'Connection') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
     foreach ($n in 'XamlLoader', 'Dialogs', 'Tables', 'ResultWindow', 'Shell', 'Follow', 'tabs/Tracking') { . (Join-Path $script:GuiRoot "$n.ps1") }
     $script:ExchangeSnapin = $null
     $script:IsEMS = $false
@@ -28,7 +29,7 @@ BeforeAll {
             [PSCustomObject]@{
                 Timestamp = $script:T0.AddSeconds($n++); ClientIp = '10.0.0.1'; ClientHostname = 'c1'; ServerIp = '10.0.0.2'; ServerHostname = 'EX1'; ConnectorId = 'C1'
                 Source = 'SMTP'; EventId = $id; InternalMessageId = 7; MessageId = $message; Recipients = 'r@x'; RecipientStatus = $(if ($id -eq 'FAIL') { $script:Led } else { '' })
-                Sender = "s$n@x"; ReturnPath = 's@x'; Directionality = 'Incoming'; Subject = "Subject $n"; TotalBytes = 100; RecipientCount = 1; RelatedRecipientAddress = ''
+                Sender = "s$n@x"; ReturnPath = 's@x'; Directionality = 'Incoming'; Subject = "Subject $n"; TotalBytes = 100; RecipientCount = 1; RelatedRecipientAddress = ''; LoggedBy = 'EX1'
             }
         }
     }
@@ -443,7 +444,7 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Handlers['LstColumns.SelectionChanged']
             & $script:Shown | Should -Be 'Timestamp EventId Sender Recipients Subject RecipientStatus ServerHostname ConnectorId'
             & $script:Click 'BtnColumnsAll'
-            (& $script:Shown).Split(' ').Count | Should -Be 19
+            (& $script:Shown).Split(' ').Count | Should -Be 20
             & $script:Click 'BtnColumnsNone'
             & $script:Shown | Should -Be ''
             & $script:Click 'BtnColumnsDefault'
@@ -474,7 +475,7 @@ Describe 'Handlers of the Message Tracking tab' {
             if ($Way -eq 'Export') { & $script:Click 'BtnExport' } else { $null = & $script:Press 'E' 'Control' }
             $script:SaveName | Should -Be 'tracking False'
             $rows = Get-Content $script:SaveTo -Raw | ConvertFrom-Json
-            "$(@($rows).Count) $(@($rows[0].PSObject.Properties).Count)" | Should -Be '5 19'
+            "$(@($rows).Count) $(@($rows[0].PSObject.Properties).Count)" | Should -Be '5 20'
         }
     }
 
@@ -725,7 +726,7 @@ Describe 'Handlers of the Message Tracking tab' {
 }
 
 Describe 'Tracking.xaml and ResultWindow.xaml' {
-    It 'the columns of <File> are those of its table, named and bound alike' -TestCases @(@{ File = 'Tracking'; Count = 19 }, @{ File = 'ResultWindow'; Count = 17 }) {
+    It 'the columns of <File> are those of its table, named and bound alike' -TestCases @(@{ File = 'Tracking'; Count = 20 }, @{ File = 'ResultWindow'; Count = 18 }) {
         $xml = [xml](Get-Content (Join-Path $script:GuiRoot "xaml/$File.xaml") -Raw)
         $names = @((& $script:NewRead).Table.Columns | ForEach-Object { $_.ColumnName })
         $columns = @($xml.SelectNodes("//*[local-name()='DataGridTextColumn']"))
@@ -809,6 +810,16 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
             $script:Seen.Sorted = "$($grid.SelectedItem['Subject']) $($script:Tab.BtnNew.Content)"
             & $script:Raise $script:Tab.BtnNew; & $settle
             $script:Seen.Unsorted = "$(& $last) $($grid.Items.SortDescriptions.Count)"
+            # The speed of this computer right now: 5000 rows without any code of the program,
+            # before and after, because the load of the computer changes
+            $script:Work = {
+                [int](Measure-Command {
+                    $t = New-Object System.Data.DataTable
+                    foreach ($p in $ev.PSObject.Properties) { [void]$t.Columns.Add($p.Name) }
+                    for ($i = 0; $i -lt 5000; $i++) { $e = $ev.PSObject.Copy(); $r = $t.NewRow(); foreach ($p in $e.PSObject.Properties) { $r[$p.Name] = "$($p.Value)" }; $t.Rows.Add($r) }
+                }).TotalMilliseconds
+            }
+            $script:Seen.Work = @(& $script:Work)
             $script:Seen.Fill = [int](Measure-Command { & $next (& $script:Many 115 5000) }).TotalMilliseconds
             $script:Seen.Full = "$($grid.Items.Count) $(& $last)"
             $script:Seen.Slide = [int](Measure-Command { & $next (& $script:Many 5115 1000) }).TotalMilliseconds
@@ -816,8 +827,9 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
             $grid.SelectedItem = $grid.Items[4000]; $scroll.ScrollToVerticalOffset(3990); & $settle
             $script:Seen.Hold = [int](Measure-Command { & $next (& $script:Many 6115 1000) }).TotalMilliseconds
             $script:Seen.Held = "$($scroll.VerticalOffset) $($grid.SelectedItem['Subject'])"
+            $script:Seen.Work += & $script:Work
         }
-        Write-Host "Follow in the real table, ms: 5000 rows $($script:Seen.Fill), 1000 on and off $($script:Seen.Slide), the same held $($script:Seen.Hold)"
+        Write-Host "Follow in the real table, ms: 5000 rows $($script:Seen.Fill), 1000 on and off $($script:Seen.Slide), the same held $($script:Seen.Hold), own work $($script:Seen.Work -join ' and ')"
         $script:Seen.End | Should -Be 'n99'
         $script:Seen.On | Should -Be 'n104 Collapsed'
         $script:Seen.Up | Should -Be '20 Visible 5 new rows, go to the end'
@@ -828,7 +840,11 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
         $script:Seen.Full | Should -Be '5000 n5114'
         $script:Seen.Slid | Should -Be '5000 n6114'
         $script:Seen.Held | Should -Be '2990 n5115'
-        foreach ($ms in $script:Seen.Fill, $script:Seen.Slide, $script:Seen.Hold) { $ms | Should -BeLessThan 5000 }
+        # In the lab, idle and with twice the load its processors can take: 1.5 to 2.0 times the
+        # own work for 5000 rows, 0.3 to 0.5 for 1000
+        $work = ($script:Seen.Work | Measure-Object -Maximum).Maximum
+        $script:Seen.Fill | Should -BeLessThan (4 * $work)
+        foreach ($ms in $script:Seen.Slide, $script:Seen.Hold) { $ms | Should -BeLessThan (1.5 * $work) }
     }
 
     It 'marks one message, sorts, chooses columns and reads the fields' {
@@ -861,7 +877,7 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
         $script:Seen.Marked[2] | Should -Be $script:Seen.Theme
         $script:Seen.Marked[1] | Should -Not -Be $script:Seen.Theme
         $script:Seen.Other | Should -Be '01010'
-        "$($script:Seen.All) $($script:Seen.First) $($script:Seen.Sort)" | Should -Be '19 Collapsed Sender'
+        "$($script:Seen.All) $($script:Seen.First) $($script:Seen.Sort)" | Should -Be '20 Collapsed Sender'
         "$($script:Seen.Follows) $($script:Seen.Fixed)" | Should -Be 'False True'
         $script:Seen.Day | Should -Be '2026-12-22 True'
         $script:Seen.Picked | Should -Be '2026-12-20 10:00 False'

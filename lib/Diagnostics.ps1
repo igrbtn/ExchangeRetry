@@ -6,7 +6,7 @@
     Dot-source this file to import DNS mail diagnostics (MX/SPF/DKIM/DMARC),
     transport rule inspection and certificate monitoring.
 .NOTES
-    Version: 0.11.1
+    Version: 0.11.2
 #>
 
 # ===============================================================================
@@ -602,7 +602,7 @@ function Get-ExchangeTransportRules {
     }
     catch {
         # An empty list would read as 'no rules' (B4)
-        throw "Failed to get transport rules: $_"
+        throw "Failed to get transport rules: $(Get-FailureReason $_)"
     }
 }
 
@@ -719,7 +719,7 @@ function Get-ExchangeCertificates {
     }
     catch {
         # An empty list would read as 'no certificates' (B4)
-        throw "Failed to get Exchange certificates: $_"
+        throw "Failed to get Exchange certificates: $(Get-FailureReason $_)"
     }
 }
 
@@ -745,7 +745,7 @@ function Get-ConnectorCertificateBindings {
     }
     catch {
         Write-Warning "Failed to get certificates: $_"
-        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get certificates: $_") }
+        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get certificates: $(Get-FailureReason $_)") }
         $certLookup = @{}
     }
 
@@ -791,7 +791,7 @@ function Get-ConnectorCertificateBindings {
     }
     catch {
         Write-Warning "Failed to get send connectors: $_"
-        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get send connectors: $_") }
+        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get send connectors: $(Get-FailureReason $_)") }
     }
 
     # Receive connectors
@@ -833,7 +833,7 @@ function Get-ConnectorCertificateBindings {
     }
     catch {
         Write-Warning "Failed to get receive connectors: $_"
-        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get receive connectors: $_") }
+        if ($null -ne $Failures) { [void]$Failures.Add("Failed to get receive connectors: $(Get-FailureReason $_)") }
     }
 
     return $bindings

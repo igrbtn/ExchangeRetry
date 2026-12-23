@@ -3,6 +3,7 @@
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow', 'AsyncRunner', 'AppState', 'Requests') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
     $script:ExchangeSnapin = $null
     $script:Read = { param($Value, $Slot = 'Queues') @{ Name = "read $Value"; Slot = $Slot; ScriptBlock = { param($V) $V }; Parameters = @{ V = $Value } } }
     $script:Finish = {

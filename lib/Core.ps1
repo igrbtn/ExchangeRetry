@@ -386,6 +386,27 @@ function Test-ConnectionCut {
     $false
 }
 
+function Get-DefaultServerName {
+    # The server that answers a command without -Server: the one of the session behind the
+    # command, or this computer with the snap-in
+    $module = (Get-Command Get-MessageTrackingLog -ErrorAction SilentlyContinue).Module
+    $name = if ($module) { "$((& $module { $script:PSSession }).ComputerName)" }
+    if (-not $name) { $name = $env:COMPUTERNAME }
+    if ($name) { Get-ShortServerName $name } else { 'local' }
+}
+
+function Get-FailureReason {
+    <#
+    .SYNOPSIS
+        Text of a failed command for 'server: reason'. When the connection broke while the
+        command ran it begins like the text of the commands after it (Add-ServerSessionCheck):
+        the server that was asked for has not failed, its data came through that connection.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$ErrorItem)
+    if (Test-ConnectionCut $ErrorItem) { "no connection to the server: $ErrorItem" } else { "$ErrorItem" }
+}
+
 function Add-ServerSessionCheck {
     <#
     .SYNOPSIS
@@ -629,7 +650,7 @@ function Get-ExchangeAcceptedDomains {
         })
     }
     catch {
-        throw "Failed to get accepted domains: $_"
+        throw "Failed to get accepted domains: $(Get-FailureReason $_)"
     }
 }
 
@@ -668,7 +689,7 @@ function Get-TransportLogPaths {
             $front.Send         = "$($fs.SendProtocolLogPath)"
             $front.Receive      = "$($fs.ReceiveProtocolLogPath)"
             $front.Connectivity = "$($fs.ConnectivityLogPath)"
-        } catch { $front.Error = if ("$_".Trim()) { "$_" } else { 'no reason given' } }
+        } catch { $front.Error = if ("$_".Trim()) { Get-FailureReason $_ } else { 'no reason given' } }
 
         # Convert local paths (C:\...) to UNC (\\server\C$\...) for remote access
         $isLocal = ($serverName -eq $env:COMPUTERNAME) -or ($serverName -eq 'localhost')
@@ -706,7 +727,7 @@ function Get-TransportLogPaths {
         }
     }
     catch {
-        throw "Failed to get transport log paths: $_"
+        throw "Failed to get transport log paths: $(Get-FailureReason $_)"
     }
 }
 
@@ -729,7 +750,7 @@ function Get-TransportLoggingStatus {
         try {
             $front.Level = "$((Get-FrontendTransportService -Identity "$($ts.Name)" -ErrorAction Stop | Select-Object -First 1).IntraOrgConnectorProtocolLoggingLevel)"
             if (-not $front.Level) { throw 'the server returned no logging level' }
-        } catch { $front.Error = if ("$_".Trim()) { "$_" } else { 'no reason given' } }
+        } catch { $front.Error = if ("$_".Trim()) { Get-FailureReason $_ } else { 'no reason given' } }
 
         return [PSCustomObject]@{
             ServerName                  = "$($ts.Name)"
@@ -748,7 +769,7 @@ function Get-TransportLoggingStatus {
                             ProtocolLoggingLevel = "$($_.ProtocolLoggingLevel)"
                         }
                     }
-                } catch { $connectorErrors.Send = "$_" }
+                } catch { $connectorErrors.Send = Get-FailureReason $_ }
             )
             # Receive connectors logging
             ReceiveConnectors = @(
@@ -762,13 +783,13 @@ function Get-TransportLoggingStatus {
                             ProtocolLoggingLevel = "$($_.ProtocolLoggingLevel)"
                         }
                     }
-                } catch { $connectorErrors.Receive = "$_" }
+                } catch { $connectorErrors.Receive = Get-FailureReason $_ }
             )
             ConnectorErrors = $connectorErrors
         }
     }
     catch {
-        throw "Failed to get logging status: $_"
+        throw "Failed to get logging status: $(Get-FailureReason $_)"
     }
 }
 
@@ -965,7 +986,7 @@ function Get-QueueRead {
                 ForEach-Object { $all.Add($_) }
         }
         catch {
-            $failures += "$(if ($srv) { $srv } else { 'local' }): $_"
+            $failures += "$(if ($srv) { $srv } else { 'local' }): $(Get-FailureReason $_)"
         }
     }
 
@@ -1013,7 +1034,7 @@ function Get-QueueMessages {
         return $messages
     }
     catch {
-        throw "Failed to get messages from queue '$QueueIdentity': $_"
+        throw "Failed to get messages from queue '$QueueIdentity': $(Get-FailureReason $_)"
     }
 }
 
@@ -1296,8 +1317,8 @@ function Get-MessageTrackingRead {
         only reads one server's logs per call, so an "all servers" scope iterates
         and aggregates. Throws when servers failed and nothing was read.
     .OUTPUTS
-        Events: the events; Errors: 'server: reason' per server that failed;
-        LimitedServers: servers that returned ResultSize events, so more may
+        Events: the events, with LoggedBy, the server whose log has the event;
+        Errors: 'server: reason' per server that failed; LimitedServers: servers that returned ResultSize events, so more may
         exist (R10); ResultSize: the limit used.
     #>
     [CmdletBinding()]
@@ -1347,6 +1368,8 @@ function Get-MessageTrackingRead {
 
     foreach ($srv in $targets) {
         $before = $all.Count
+        $name = if ($srv) { $srv } else { 'local' }
+        $by = if ($srv) { $srv } else { Get-DefaultServerName }
         try {
             $params = $baseParams.Clone()
             if ($srv) { $params['Server'] = $srv }
@@ -1359,14 +1382,15 @@ function Get-MessageTrackingRead {
                               @{N='RecipientStatus';E={($_.RecipientStatus -join '; ')}},
                               Sender, ReturnPath, Directionality,
                               @{N='Subject';E={$_.MessageSubject}},
-                              TotalBytes, RecipientCount, RelatedRecipientAddress |
+                              TotalBytes, RecipientCount, RelatedRecipientAddress,
+                              @{N='LoggedBy';E={$by}} |
                 ForEach-Object { $all.Add($_) }
             if ("$ResultSize" -ne 'Unlimited' -and ($all.Count - $before) -ge [int]"$ResultSize") {
-                $limited += "$(if ($srv) { $srv } else { 'local' })"
+                $limited += $name
             }
         }
         catch {
-            $failures += "$(if ($srv) { $srv } else { 'local' }): $_"
+            $failures += "${name}: $(Get-FailureReason $_)"
         }
     }
 
@@ -1463,7 +1487,9 @@ function Get-TrackingEventsForPeriod {
         the Summary report and the CLI summary, so their figures agree (W1).
     .OUTPUTS
         Events: the events; Errors: 'server: reason' per server that failed;
-        Complete: $false when a server failed.
+        Complete: $false when a server failed; Counts: Server and Events for each
+        server that was read. ServerHostname of an event is not always the server
+        that logged it: SEND has the next hop there, AGENTINFO nothing.
     #>
     [CmdletBinding()]
     param(
@@ -1478,7 +1504,9 @@ function Get-TrackingEventsForPeriod {
 
     $events = [System.Collections.Generic.List[object]]::new()
     $errors = @()
+    $counts = @()
     foreach ($srv in $targets) {
+        $before = $events.Count
         $params = @{
             Start       = $Start
             ResultSize  = 'Unlimited'
@@ -1488,9 +1516,10 @@ function Get-TrackingEventsForPeriod {
         if ($srv) { $params['Server'] = $srv }
         try {
             foreach ($entry in (Get-MessageTrackingLog @params)) { $events.Add($entry) }
+            $counts += [PSCustomObject]@{ Server = $(if ($srv) { $srv } else { Get-DefaultServerName }); Events = $events.Count - $before }
         }
         catch {
-            $errors += "$(if ($srv) { $srv } else { 'local' }): $_"
+            $errors += "$(if ($srv) { $srv } else { 'local' }): $(Get-FailureReason $_)"
         }
     }
 
@@ -1500,6 +1529,7 @@ function Get-TrackingEventsForPeriod {
         Events   = $events.ToArray()
         Errors   = $errors
         Complete = ($errors.Count -eq 0)
+        Counts   = @($counts)
     }
 }
 
@@ -2107,7 +2137,8 @@ function Trace-CrossServerMessage {
                               @{N='Recipients';E={($_.Recipients -join '; ')}},
                               Sender, ReturnPath, Directionality,
                               @{N='Subject';E={$_.MessageSubject}},
-                              TotalBytes, RecipientCount
+                              TotalBytes, RecipientCount,
+                              @{N='LoggedBy';E={$srv}}
 
             $logs = @($logs)
             foreach ($entry in $logs) {
@@ -2147,6 +2178,7 @@ function New-TraceNote {
         InternalMessageId = $null; MessageId = $MessageId; Recipients = $null
         Sender         = $null; ReturnPath = $null; Directionality = $null
         Subject        = $null; TotalBytes = $null; RecipientCount = $null
+        LoggedBy       = $Server
         SourceContext  = $Text
     }
 }
@@ -2210,7 +2242,7 @@ function Get-RecentErrorRead {
             }
             catch {
                 # The other event types of this server would fail the same way
-                $failures += "${name}: $_"
+                $failures += "${name}: $(Get-FailureReason $_)"
                 break
             }
         }
@@ -2357,8 +2389,22 @@ function Parse-EmailHeaders {
             if ($rec -match 'by\s+(\S+)') {
                 $hop['By'] = $Matches[1]
             }
-            if ($rec -match 'with\s+([A-Za-z0-9]+)') {
-                $hop['With'] = $Matches[1]
+            # The protocol may have several words. Comments go first, they nest: Postfix has
+            # '(using TLSv1.3 with cipher ... (256/256 bits))' before its own 'with'
+            $bare = $rec
+            if ($bare.Contains('(')) {
+                # In one pass: a header may be long, and the window waits for it
+                $text = New-Object System.Text.StringBuilder
+                $open = New-Object System.Collections.Generic.Stack[int]
+                foreach ($m in [regex]::Matches($rec, '[()]|[^()]+')) {
+                    if ($m.Value -eq ')' -and $open.Count -gt 0) { $text.Length = $open.Pop(); [void]$text.Append(' '); continue }
+                    if ($m.Value -eq '(') { $open.Push($text.Length) }
+                    [void]$text.Append($m.Value)
+                }
+                $bare = $text.ToString()
+            }
+            if ($bare -match '(?:^|\s)with\s+([^\s;()]+(?:\s+(?!(?:id|for|via|tls|from|by)\s)[^\s;()]+)*)') {
+                $hop['With'] = $Matches[1] -replace '\s+', ' '
             }
             if ($rec -match 'for\s+(<[^>]+>|\S+)') {
                 $hop['For'] = $Matches[1]
@@ -2591,6 +2637,38 @@ function Add-LogReadInfo {
     }
 }
 
+function Get-PathAttribute {
+    # Unlike Test-Path, which says no to every failure, this one throws the reason
+    param([Parameter(Mandatory)][string]$Path)
+    [System.IO.File]::GetAttributes($Path)
+}
+
+function Assert-LogPath {
+    <#
+    .SYNOPSIS
+        Throws when there is nothing to read at the path. A share is asked first: a server
+        that does not answer is another reason than a folder that is not there, and so is
+        one that refuses. Of a path with a wildcard the folder before it is asked.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$LogPath)
+
+    $server = if ($LogPath -match '^[\\/]{2}(?![?.][\\/])([^\\/]+)') { $Matches[1] }
+    if (-not $server -and (Test-Path $LogPath -ErrorAction SilentlyContinue)) { return }
+
+    $folder = if ($LogPath -match '^(.*?)[\\/][^\\/]*[*?]') { $Matches[1] } else { $LogPath }
+    $why = $null
+    try { $null = Get-PathAttribute -Path $folder } catch { $why = $_.Exception.GetBaseException() }
+    # Not its children: they are 'no such file' and 'no such folder'
+    $code = if ($why -and $why.GetType() -eq [System.IO.IOException]) { $why.HResult -band 0xFFFF }
+    # Windows errors: no such computer, network name gone, timeout, no network, refused, unreachable, aborted
+    if ($server -and $code -in 51, 53, 59, 64, 121, 1203, 1222, 1225, 1231, 1232, 1236, 1256) { throw "no connection to the server ${server}: $($why.Message)" }
+    if ($server -and (Test-Path $LogPath -ErrorAction SilentlyContinue)) { return }
+    # 67 no such share, 123 and 161 not a path
+    if ($why -is [System.UnauthorizedAccessException] -or ($code -and $code -notin 67, 123, 161)) { throw "Log path cannot be read: ${LogPath}: $($why.Message)" }
+    throw "Log path not found: $LogPath"
+}
+
 function Assert-LogFileRead {
     # An empty table must not stand for logs nobody could open
     param([array]$Files, [System.Collections.ArrayList]$Unread)
@@ -2700,9 +2778,7 @@ function Parse-SmtpProtocolLog {
     )
 
     try {
-        if (-not (Test-Path $LogPath)) {
-            throw "Log path not found: $LogPath"
-        }
+        Assert-LogPath -LogPath $LogPath
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
@@ -2771,9 +2847,7 @@ function Search-TransportLogs {
     )
 
     try {
-        if (-not (Test-Path $LogPath)) {
-            throw "Log path not found: $LogPath"
-        }
+        Assert-LogPath -LogPath $LogPath
 
         # Pattern is treated as regex; fall back to literal match if it does not compile.
         # Compiled + case-insensitive: interpreting -match per line is far slower on big logs
@@ -2867,9 +2941,7 @@ function Parse-ConnectivityLog {
     )
 
     try {
-        if (-not (Test-Path $LogPath)) {
-            throw "Log path not found: $LogPath"
-        }
+        Assert-LogPath -LogPath $LogPath
 
         $files = @(
             if ((Get-Item $LogPath).PSIsContainer) {
@@ -3034,7 +3106,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
     }
 
@@ -3055,7 +3127,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
 
         & $sep 'RECEIVE CONNECTORS'
@@ -3077,7 +3149,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
     }
 
@@ -3092,7 +3164,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR getting agents: $_"
+            & $fail "  ERROR getting agents: $(Get-FailureReason $_)"
         }
 
         [void]$sb.AppendLine('')
@@ -3109,7 +3181,7 @@ function Get-TransportReportData {
             # Asked without a location, so an argument error is the folder of the server that
             # does not exist: no agent has ever logged. An ordinary mailbox server has none
             if ($null -ne $Failures -and $_.FullyQualifiedErrorId -match 'Cmdlet-ArgumentException\].*GetAgentLog') { [void]$sb.AppendLine('  (none: this server has no agent log)') }
-            else { & $fail "  ERROR getting agent logs: $_" }
+            else { & $fail "  ERROR getting agent logs: $(Get-FailureReason $_)" }
         }
     }
 
@@ -3128,7 +3200,7 @@ function Get-TransportReportData {
             [void]$sb.AppendLine("  TLSReceiveDomainSecureList: $(($tc.TLSReceiveDomainSecureList -join ', '))")
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
 
         & $sep 'TRANSPORT SERVICE SETTINGS'
@@ -3155,7 +3227,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
     }
 
@@ -3175,7 +3247,7 @@ function Get-TransportReportData {
             [void]$sb.AppendLine("  ExternalDsnSendHtml            : $($tc.ExternalDsnSendHtml)")
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
 
         [void]$sb.AppendLine('')
@@ -3198,7 +3270,7 @@ function Get-TransportReportData {
                     }
                 }
                 catch {
-                    & $fail "  ($srv ERROR: $_)"
+                    & $fail "  ($srv ERROR: $(Get-FailureReason $_))"
                 }
             }
             if ($dsnCount -eq 0) {
@@ -3206,7 +3278,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
     }
 
@@ -3225,7 +3297,9 @@ function Get-TransportReportData {
                 [void]$sb.AppendLine("  $($ec.Name): $($ec.Count)")
             }
 
-            $ds = Get-DeliveryStats -TrackingData $allLogs.ToArray()
+            # Folding the events is the expensive part: once for the figures and the senders (R1)
+            $messages = @(Get-MessageSummary -TrackingData $allLogs.ToArray())
+            $ds = Get-DeliveryStats -TrackingData $allLogs.ToArray() -Messages $messages
             [void]$sb.AppendLine('')
             [void]$sb.AppendLine('Messages:')
             [void]$sb.AppendLine("  Accepted  : $($ds.Messages)")
@@ -3238,26 +3312,22 @@ function Get-TransportReportData {
             [void]$sb.AppendLine("Recipients: $($ds.Recipients) ($($ds.RecipientsDelivered) delivered, $($ds.RecipientsFailed) failed, $($ds.RecipientsPending) pending)")
             [void]$sb.AppendLine("Delivery Rate: $(Format-DeliveryRate -Stats $ds)")
 
-            # By server breakdown
-            $byServer = $allLogs | Group-Object ServerHostname
+            # By the server whose log has the event
             [void]$sb.AppendLine('')
             [void]$sb.AppendLine('By Server:')
-            foreach ($s in $byServer) {
-                [void]$sb.AppendLine("  $($s.Name): $($s.Count) events")
+            foreach ($s in $read.Counts) {
+                [void]$sb.AppendLine("  $($s.Server): $($s.Events) events")
             }
 
-            # Top 20 senders
-            # No Group-Object: too slow with many different senders (S7)
-            $bySender = @{}
-            foreach ($entry in $allLogs) { if ($entry.Sender) { $bySender["$($entry.Sender)"]++ } }
-            $topSenders = $bySender.GetEnumerator() |
-                Sort-Object @{ E = { $_.Value }; Descending = $true }, @{ E = { $_.Key } } |
+            # Top 20 senders, messages as in the statistics table By Sender
+            $topSenders = Get-SenderStatistics -Messages $messages |
+                Sort-Object @{ E = { $_.Messages }; Descending = $true }, @{ E = { $_.Sender } } |
                 Select-Object -First 20
 
             [void]$sb.AppendLine('')
             [void]$sb.AppendLine('Top 20 Senders:')
             foreach ($ts in $topSenders) {
-                [void]$sb.AppendLine("  $($ts.Value) msg  $($ts.Key)")
+                [void]$sb.AppendLine("  $($ts.Messages) msg  $($ts.Sender)")
             }
 
             # Recent failures
@@ -3273,7 +3343,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
     }
 
@@ -3290,7 +3360,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
     }
 
@@ -3313,7 +3383,7 @@ function Get-TransportReportData {
                 }
             }
             catch {
-                & $fail "  ERROR getting diagnostics ($srvName): $_"
+                & $fail "  ERROR getting diagnostics ($srvName): $(Get-FailureReason $_)"
             }
         }
 
@@ -3331,7 +3401,7 @@ function Get-TransportReportData {
             }
         }
         catch {
-            & $fail "  ERROR: $_"
+            & $fail "  ERROR: $(Get-FailureReason $_)"
         }
     }
 
@@ -3429,7 +3499,7 @@ function Get-DashboardData {
         $enabledSend = @($sendConn | Where-Object { $_.Enabled }).Count
         $sendInfo = @{ Total = $sendConn.Count; Enabled = $enabledSend; Disabled = $sendConn.Count - $enabledSend; Error = $null }
     }
-    catch { $sendInfo.Error = "$_" }
+    catch { $sendInfo.Error = Get-FailureReason $_ }
 
     try {
         # Receive connectors live in AD: without -Server the cmdlet returns them org-wide,
@@ -3441,7 +3511,7 @@ function Get-DashboardData {
         $enabledRcv = @($rcvConn | Where-Object { $_.Enabled }).Count
         $receiveInfo = @{ Total = $rcvConn.Count; Enabled = $enabledRcv; Disabled = $rcvConn.Count - $enabledRcv; Error = $null }
     }
-    catch { $receiveInfo.Error = "$_" }
+    catch { $receiveInfo.Error = Get-FailureReason $_ }
 
     return [PSCustomObject]@{
         Generated     = $generated
@@ -3460,6 +3530,55 @@ function Get-DashboardData {
 # ------------------------------------------------------------------------------
 # Export
 # ------------------------------------------------------------------------------
+
+function Protect-CsvText {
+    <#
+    .SYNOPSIS
+        Rows for a CSV file: a text that begins with = + - @, a tab or a carriage return gets
+        an apostrophe before it, or Excel takes it for a formula, and the sender of a mail
+        writes its subject. Numbers and dates stay, and so do the rows that were handed over.
+    #>
+    [CmdletBinding()]
+    param($Data)
+
+    $marks = "=+-@`t`r"
+    # A look at each value of 50000 rows takes Windows PowerShell 5.1 over 10 seconds. The
+    # text of a row, '@{name=value; name=value}', says at once which of them to look at
+    $named = New-Object regex '(?:^@\{|; )([^=;]+)=[=+\-@\t\r]'
+    $plain = $null
+    foreach ($item in $Data) {
+        if ($null -eq $item) { continue }
+        # A CSV has the columns of the first row
+        if ($null -eq $plain) { $plain = @($item.PSObject.Properties | Where-Object { $_.Name -match '[=;]' }).Count -eq 0 }
+        $custom = $item -is [System.Management.Automation.PSCustomObject]
+        # An object may have a text of its own
+        $said = if ($plain -and $custom) { "$item" } else { '' }
+        if ($said.StartsWith('@{')) {
+            $m = $named.Match($said)
+            if (-not $m.Success) { $item; continue }
+            $names = while ($m.Success) { $m.Groups[1].Value; $m = $m.NextMatch() }
+        }
+        else { $names = foreach ($p in $item.PSObject.Properties) { $p.Name } }
+        $row = $null
+        foreach ($name in $names) {
+            $v = $item.$name
+            if ($null -eq $v -or ($v -is [ValueType] -and $v -isnot [char])) { continue }
+            # As Export-Csv writes it: a list only when PowerShell has wrapped it
+            $text = if ($v -is [psobject]) { "$v" } else { $v.ToString() }
+            if (-not $text -or $marks.IndexOf($text[0]) -lt 0) { continue }
+            if (-not $row) { $row = if ($custom) { $item.PSObject.Copy() } else { $item | Select-Object * } }
+            $row.$name = "'$text"
+        }
+        if ($row) { $row } else { $item }
+    }
+}
+
+function Export-CsvFile {
+    # The only way to a CSV file, for the window and for the command line
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Data, [Parameter(Mandatory)][string]$Path)
+    Protect-CsvText -Data $Data | Export-Csv -Path $Path -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+}
 
 function Export-ResultsToFile {
     [CmdletBinding()]
@@ -3487,7 +3606,7 @@ function Export-ResultsToFile {
 
         switch ($Format) {
             'CSV' {
-                $Data | Export-Csv -Path $FilePath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+                Export-CsvFile -Data $Data -Path $FilePath
             }
             'JSON' {
                 $Data | ConvertTo-Json -Depth 10 -ErrorAction Stop |

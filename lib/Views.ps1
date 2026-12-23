@@ -6,7 +6,7 @@
     text, rows or a level (Error, Warning, Notice, Ok or empty). The window
     chooses the color of a level. Loaded by the GUI and by every job runspace.
 .NOTES
-    Version: 0.11.1
+    Version: 0.11.2
 #>
 
 # --- Row levels --------------------------------------------------------------
@@ -123,9 +123,9 @@ function Merge-Problem {
     <#
     .SYNOPSIS
         Entries of the window with the problems: one per server and reason, with a line for
-        every table it was seen in.
+        every table it was seen in. A lost connection is one entry however it was noticed.
     .PARAMETER Problem
-        Server, Reason, Kind, Table, Part, Detail and At (Set-AppProblem).
+        Server, Reason, Kind, Table, Part, Detail, At and Lost (Set-AppProblem).
     #>
     [CmdletBinding()]
     param([array]$Problem = @())
@@ -133,7 +133,7 @@ function Merge-Problem {
     $entries = [ordered]@{}
     foreach ($p in $Problem) {
         if ($null -eq $p) { continue }
-        $key = "$($p.Server)|$("$($p.Reason)".TrimEnd('. '))".ToLowerInvariant()
+        $key = "$($p.Server)|$(if ($p.Lost) { 'lost' } else { "$($p.Reason)".TrimEnd('. ') })".ToLowerInvariant()
         if (-not $entries.Contains($key)) { $entries[$key] = [PSCustomObject]@{ Server = $p.Server; Reason = $p.Reason; Tables = [System.Collections.ArrayList]@() } }
         $what = switch ($p.Kind) { 'Failed' { 'not read' } 'Incomplete' { 'incomplete' } 'Limit' { 'limit reached' } default { 'warning' } }
         $line = "$($p.Table)$(if ($p.Part) { ", $($p.Part)" }): $what at $($p.At.ToString('HH:mm:ss'))$(if ($p.Detail) { ", $($p.Detail)" })"
@@ -829,7 +829,9 @@ function Format-TrackingSearch {
 function Format-MessagePath {
     <#
     .SYNOPSIS
-        Path of one message, step by step, from the events of a tracking search.
+        Path of one message, step by step, from the events of a tracking search. The
+        server whose log has the event is LoggedBy; ServerHostname is a field of the event,
+        for SEND it is the next hop.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$MessageId, [array]$Events = @())
@@ -841,7 +843,7 @@ function Format-MessagePath {
     foreach ($entry in Sort-ByTime @($Events | Where-Object { $_.MessageId -eq $MessageId })) {
         $time = $entry.Timestamp -as [datetime]
         [void]$sb.AppendLine("Step $step`: [$($entry.EventId)] $(if ($time) { $time.ToString('yyyy-MM-dd HH:mm:ss', [cultureinfo]::InvariantCulture) } else { $entry.Timestamp })")
-        [void]$sb.AppendLine("  Server: $($entry.ServerHostname)  Source: $($entry.Source)")
+        [void]$sb.AppendLine("  Logged by: $($entry.LoggedBy)  Source: $($entry.Source)  ServerHostname: $($entry.ServerHostname)")
         [void]$sb.AppendLine("  Sender: $($entry.Sender)  Recipients: $($entry.Recipients)")
         if ($entry.PSObject.Properties['ConnectorId'] -and $entry.ConnectorId) {
             [void]$sb.AppendLine("  Connector: $($entry.ConnectorId)")

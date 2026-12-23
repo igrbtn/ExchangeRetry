@@ -1,5 +1,14 @@
 # Changelog
 
+**0.11.2** - Findings of the acceptance of 0.11.1 (T-53).
+- **Summary** report: "Top 20 Senders" counts messages, by the same rule as the statistics table By Sender, and "By Server" counts the events each server logged. Before, the first counted events, and the second took the server from `ServerHostname`, which for SEND names the next hop.
+- A new last column **LoggedBy** says which server logged an event: in Message Tracking (choose it with Columns), its exports, the Cross-Server Trace and the message path, and in the search of the command line. `ServerHostname` stays as Exchange writes it, all earlier columns are unchanged.
+- **Logs**: when the server does not answer, the reason is `no connection to the server` instead of `Log path not found`, and a refusal of Windows is told as `Log path cannot be read` with the reason.
+- **Problems**: a lost connection is one entry of the connected server, not one for every server that was asked through it.
+- **Header Analyzer**: the protocol of a hop is read also when it stands behind a comment or has more than one word.
+- **CSV**: a text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front, in every CSV of the window and the command line. Numbers, dates, JSON and text reports are unchanged. In exports of SMTP protocol logs this concerns the column `event` too, whose values are `+`, `-`, `<`, `>` and `*`.
+- Tests: none writes into the settings or the operator log of the current user any more, and the speed of Follow is compared with the computer itself instead of a fixed number of seconds.
+
 **0.11.1** - A red icon in the head of every table and panel that was not read completely (T-52); it opens the list of problems (see [Problems](docs/guide.md#problems)). The red lines of the Dashboard are gone, its Alerts keep real alerts only, and the status lines after a refresh are short.
 
 **0.11.0** - Follow (T-50): a switch on Logs (Protocol, Connectivity) and Message Tracking that shows new rows as they are written, with the filters of the tab (see [Follow](docs/guide.md#follow)). Without it both tabs, their actions and exports are as before.

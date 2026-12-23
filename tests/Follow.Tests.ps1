@@ -4,6 +4,7 @@
 BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     foreach ($n in 'Core', 'Diagnostics', 'Monitoring', 'Views', 'Follow') { . (Join-Path $script:RepoRoot "lib/$n.ps1") }
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
 
     # --- Log files ---------------------------------------------------------------
     $script:Head = "#Software: Exchange`r`n#Date: {0}`r`n#Fields: date-time,session-id,sequence-number,data`r`n"

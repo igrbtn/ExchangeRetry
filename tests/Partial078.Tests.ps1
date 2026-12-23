@@ -2,6 +2,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
 
     # Owner decision A (T-32): Partial status, delivery rate over recipients
     $script:T0 = (Get-Date).Date.AddHours(10)

@@ -5,7 +5,7 @@
     Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
     builds the message route across servers, generates reports.
 .NOTES
-    Version: 0.11.1
+    Version: 0.11.2
     Without the Exchange Management Shell, -Server opens a Kerberos session to
     http://<Server>/PowerShell/ and closes it at the end.
     Exit code: 0 - done (also when nothing was found), 1 - an error.
@@ -205,7 +205,11 @@ function Format-MessageTrace {
         Write-Host "  $ts " -NoNewline -ForegroundColor DarkGray
         Write-Host "$($event.EventId.PadRight(12))" -NoNewline -ForegroundColor $eventColor
         Write-Host "$($event.Source.PadRight(10))" -NoNewline -ForegroundColor Gray
-        Write-Host "$($event.ServerHostname)" -NoNewline -ForegroundColor White
+        # The server whose log has the event; for SEND ServerHostname is the next hop
+        Write-Host "$($event.LoggedBy)" -NoNewline -ForegroundColor White
+        if ($event.ServerHostname -and (Get-ShortServerName $event.ServerHostname) -ne (Get-ShortServerName $event.LoggedBy)) {
+            Write-Host " (ServerHostname $($event.ServerHostname))" -NoNewline -ForegroundColor Gray
+        }
         if ($event.ConnectorId) {
             Write-Host " [$($event.ConnectorId)]" -NoNewline -ForegroundColor DarkGray
         }
@@ -482,7 +486,7 @@ function Export-Results {
         return
     }
     switch ($Format) {
-        'CSV'  { $items | Export-Csv -Path $FilePath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop }
+        'CSV'  { Export-CsvFile -Data $items -Path $FilePath }
         'JSON' { ConvertTo-Json -InputObject $items -Depth 5 | Set-Content -Path $FilePath -Encoding UTF8 -ErrorAction Stop }
         default { $items | Out-File -FilePath $FilePath -Encoding UTF8 -ErrorAction Stop }
     }

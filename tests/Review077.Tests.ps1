@@ -2,6 +2,7 @@ BeforeAll {
     $script:RepoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:RepoRoot 'lib/Core.ps1')
     . (Join-Path $script:RepoRoot 'lib/Monitoring.ps1')
+    $script:AppDataPath = Join-Path $TestDrive 'appdata'
 
     $script:T0 = Get-Date '2026-12-21 10:00'
     function script:New-Ev {
