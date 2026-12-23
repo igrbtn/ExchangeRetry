@@ -75,7 +75,7 @@ Describe 'The start of the window' {
     }
 
     It 'dot-sourced it only loads' {
-        $r = & $script:Start '-Command', ". '$(& $script:NewCopy)'; `"HAS `$([bool](Get-Command Show-ExchangeRetryWindow))`""
+        $r = & $script:Start '-Command', ". '$(& $script:NewCopy)'; 'HAS ' + [bool](Get-Command Show-ExchangeRetryWindow)"
         $r.Out | Should -Match 'HAS True'
         $r.Out | Should -Not -Match 'SHOWN'
     }
