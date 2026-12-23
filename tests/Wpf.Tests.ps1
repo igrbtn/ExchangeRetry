@@ -88,6 +88,11 @@ Describe 'XAML files' {
         $sizes | Should -Contain 'Theme.xaml Window 11pt'
         $sizes | Should -Contain 'Theme.xaml DataGrid 10.5pt'
     }
+
+    It 'give the rows of a table no room for a row header: it shifted rows made on a hidden tab' {
+        $theme = & $script:ReadXml ($script:XamlFiles | Where-Object Name -EQ 'Theme.xaml')
+        $theme.SelectSingleNode('//*[local-name()="Style" and @TargetType="DataGrid"]/*[@Property="RowHeaderWidth"]/@Value').Value | Should -Be '0'
+    }
 }
 
 Describe 'Code of the window' {
