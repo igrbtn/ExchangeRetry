@@ -142,7 +142,7 @@ The script takes no parameters. Anything written after its name is ignored, and 
 
 **0.9.0 is the last version with the old window** (WinForms, nine tabs). If you still need it, take the whole folder of 0.9.0 and keep it beside the new one. Both versions use the same settings file and the same operator log; only the size of the old window is not kept any more once 0.9.1 has saved its settings. Please report what makes you go back.
 
-A new version copied over the folder of an old one does not remove files that are gone. Delete `ExchangeRetry.WinForms.ps1`, `lib/AsyncRunnerWinForms.ps1` and `ExchangeRetry.Wpf.ps1` there: the old window still opens with the new `lib`, but its actions on messages stop without a word. Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`.
+A new version copied over the folder of an old one does not remove files that are gone. Delete the files named under **0.9.1** in [Version](#version): the old window still opens with the new `lib`, but its actions on messages stop without a word. Shortcuts to `ExchangeRetry.Wpf.ps1` (0.8.x) have to be changed to `ExchangeRetry.ps1`.
 
 ### Known limit: a server that goes silent
 
