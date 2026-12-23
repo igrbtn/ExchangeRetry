@@ -178,7 +178,7 @@ function Start-TrackingSearch {
     $ui.LblBusy.Visibility = 'Visible'
     $scope = Get-ShellScope
     try {
-        $request = New-MessageTrackingRequest -Start $period.Start -End $period.End -MessageId $ui.TxtMessageId.Text -Sender $ui.TxtSender.Text -Recipient $ui.TxtRecipient.Text -Subject $ui.TxtSubject.Text -EventId "$($ui.CmbEvent.SelectedItem)" @scope -WithTable
+        $request = New-MessageTrackingRequest -Start $period.Start -End $period.End -MessageId $ui.TxtMessageId.Text -Sender $ui.TxtSender.Text -Recipient $ui.TxtRecipient.Text -Subject $ui.TxtSubject.Text -EventId "$($ui.CmbEvent.SelectedItem)" @scope
         $null = Start-Request -Request $request -State @{ Search = $request.Parameters.Params } -OnComplete {
             param($result, $state)
             try {
@@ -316,7 +316,7 @@ function Start-CrossTrace {
     Set-ShellStatus "Cross-server trace for $id..."
     $about = @{ Title = "Cross-Server Trace: $id (servers: $($servers -join ', '))"; ScopeError = $scope.ScopeError }
     try {
-        $request = New-CrossTraceRequest -MessageId $id -Server $servers -WithTable
+        $request = New-CrossTraceRequest -MessageId $id -Server $servers
         # Traces of two messages stand side by side: the second does not replace the first
         $request.Slot = $request.Name
         $null = Start-Request -Request $request -State $about -OnComplete {

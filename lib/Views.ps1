@@ -65,20 +65,16 @@ function Get-ReadFailureView {
 function Get-AlertsView {
     <#
     .SYNOPSIS
-        Alert panel content: label, level of the worst alert, text of all alerts.
+        Label and level of the worst alert.
     #>
     [CmdletBinding()]
     param([array]$Alerts = @())
 
     $levels = @($Alerts | ForEach-Object { $_.Level })
-    $view = if ($levels -contains 'Critical') { @{ Label = 'ALERTS: CRITICAL'; Level = 'Error' } }
-        elseif ($levels -contains 'Warning') { @{ Label = 'ALERTS: Warning'; Level = 'Warning' } }
-        else { @{ Label = 'ALERTS: All clear'; Level = 'Ok' } }
-    [PSCustomObject]@{
-        Label = $view.Label
-        Level = $view.Level
-        Text  = Format-AlertText -Alerts $Alerts
-    }
+    $view = if ($levels -contains 'Critical') { [PSCustomObject]@{ Label = 'ALERTS: CRITICAL'; Level = 'Error' } }
+        elseif ($levels -contains 'Warning') { [PSCustomObject]@{ Label = 'ALERTS: Warning'; Level = 'Warning' } }
+        else { [PSCustomObject]@{ Label = 'ALERTS: All clear'; Level = 'Ok' } }
+    $view
 }
 
 function Get-DashboardEmptyView {
@@ -168,9 +164,8 @@ function Get-DashboardAlertPanel {
     param([array]$Alerts = @(), [array]$Checks = @(), [string]$Reason, [datetime]$At = (Get-Date))
 
     if ($Reason) {
-        $view = Get-AlertsUnavailableView -Reason $Reason -At $At
         $rows = @([PSCustomObject]@{ Time = $At.ToString('HH:mm:ss'); Name = 'Unavailable'; Level = 'Error'; Message = "No alert was evaluated: $Reason" })
-        return [PSCustomObject]@{ Label = $view.Label; Level = 'Error'; Summary = ''; Rows = [object[]]$rows }
+        return [PSCustomObject]@{ Label = 'ALERTS: UNAVAILABLE'; Level = 'Error'; Summary = ''; Rows = [object[]]$rows }
     }
     # The list scrolls when it is long: the worst come first, the header has the counts
     $counts = @()
@@ -547,26 +542,21 @@ function Get-MessageLimitView {
 function Get-TrackingResultView {
     <#
     .SYNOPSIS
-        Counter of a tracking search with what is missing from it: servers that
-        were not read, servers that reached the result limit (R10).
+        What is missing from a tracking search: servers that were not read, servers
+        that reached the result limit (R10). The reasons go last: a line on the
+        screen may end before them, but not before the limit and the names.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Read)
 
-    $text = "$(@($Read.Events).Count) results"
-    $level = ''
-    if (@($Read.Errors).Count -gt 0) { $text += " | INCOMPLETE, servers not read: $(@($Read.Errors) -join '; ')"; $level = 'Error' }
     $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
-    if ($note) { $text += " | $note"; $level = 'Error' }
-    # Missing for a window that counts the rows elsewhere. The reasons go last: a line on
-    # the screen may end before them, but not before the limit and the names
     $parts = @()
     if ($note) { $parts += $note }
     if (@($Read.Errors).Count -gt 0) {
         $names = @(foreach ($reason in $Read.Errors) { ("$reason" -split ':', 2)[0] })
         $parts += "INCOMPLETE, servers not read: $($names -join ', '). $(@($Read.Errors) -join '; ')"
     }
-    [PSCustomObject]@{ Text = $text; Level = $level; Missing = $parts -join ' | ' }
+    [PSCustomObject]@{ Level = $(if ($parts) { 'Error' } else { '' }); Missing = $parts -join ' | ' }
 }
 
 function Get-TrackingEventName {

@@ -36,7 +36,7 @@ BeforeAll {
     # Two messages of 21 December; EX2 does not answer
     $script:FakeLog = 'function Get-MessageTrackingLog { param($Server, $Start, $End, $EventId, $ResultSize, $ErrorAction) if ("$Server" -eq "EX2") { throw "RPC down" }
         foreach ($m in "a", "b") { foreach ($e in "RECEIVE", "DELIVER") { [PSCustomObject]@{ Timestamp = [datetime]"2026-12-21T10:00:00"; EventId = $e; Source = "SMTP"; MessageId = "<$m@x>"; Sender = "$m@x.test"; Recipients = @("r@y.test"); RecipientStatus = @(); ConnectorId = "C1"; TotalBytes = 1000; ServerHostname = "EX1" } } } }'
-    $script:Real = Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX1' -WithTable) $script:FakeLog
+    $script:Real = Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX1') $script:FakeLog
 
     function Get-SavePath { param($DefaultName, [switch]$CsvOnly, [switch]$AsText) $script:SaveName = "$DefaultName $AsText"; $script:SaveTo }
     $script:NewReport = { param([string]$Text = 'the report', [array]$Failures = @()) [PSCustomObject]@{ Text = $Text; Failures = $Failures } }
@@ -204,7 +204,7 @@ Describe 'Handlers of the Reports tab' {
             & $script:Choose $Type
             & $script:Click 'BtnRun'
             $request = (& $script:LastJob 'Report').Request
-            "$($request.Parameters.Params.ReportType) $($request.Parameters.Params.Server) $($request.Parameters.WithFailures)" | Should -Be "$Type EX1 EX2 True"
+            "$($request.Parameters.Params.ReportType) $($request.Parameters.Params.Server)" | Should -Be "$Type EX1 EX2"
             $script:Tab.LblBusy.Visibility | Should -Be 'Visible'
             & $script:Bring 'Report' (& $script:NewReport "text of $Type")
             $script:Tab.TxtReport.Text | Should -Be "text of $Type"
@@ -347,11 +347,16 @@ Describe 'Handlers of the Reports tab' {
 }
 
 Describe 'Functions behind the Reports tab' {
-    It 'statistics: one job gives the same rows as the old window, and five tables' {
-        $old = Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX1') $script:FakeLog
+    BeforeAll {
+        # As ExchangeTrace.ps1 asks for a report: without the list of failures
+        $script:CliReport = { param([string]$Type, [string[]]$Server) @{ ScriptBlock = { param($Type, $Server) Get-TransportReportData -ReportType $Type -Server $Server }; Parameters = @{ Type = $Type; Server = $Server } } }
+    }
+
+    It 'statistics: one job gives the rows of Get-StatisticsData, and five tables' {
+        $plain = Invoke-Job @{ ScriptBlock = { param($Params) Get-StatisticsData @Params }; Parameters = (New-StatisticsRequest -Period 'Last 24h' -Server 'EX1').Parameters } $script:FakeLog
         foreach ($name in 'Sender', 'Recipient', 'Domain', 'Hourly', 'Connector') {
-            ($script:Real.Data.$name | ConvertTo-Json -Depth 3) | Should -Be ($old.$name | ConvertTo-Json -Depth 3)
-            $script:Real.Tables[$name].Rows.Count | Should -Be @($old.$name).Count
+            ($script:Real.Data.$name | ConvertTo-Json -Depth 3) | Should -Be ($plain.$name | ConvertTo-Json -Depth 3)
+            $script:Real.Tables[$name].Rows.Count | Should -Be @($plain.$name).Count
             $script:Real.Tables[$name].Columns.Contains('RowKey') | Should -BeTrue
         }
         $script:Real.Tables.Sender.Columns['Messages'].DataType | Should -Be ([int])
@@ -359,25 +364,25 @@ Describe 'Functions behind the Reports tab' {
     }
 
     It 'statistics: a silent server is named, all of them silent is an error' {
-        $r = Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX1', 'EX2' -WithTable) $script:FakeLog
+        $r = Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX1', 'EX2') $script:FakeLog
         (Get-StatisticsStateView -Data $r.Data).Text | Should -Match 'INCOMPLETE, not read: EX2: .*RPC down'
-        { Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX2' -WithTable) $script:FakeLog } | Should -Throw '*RPC down*'
+        { Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX2') $script:FakeLog } | Should -Throw '*RPC down*'
     }
 
     It 'statistics: an unknown list of servers alone is incomplete too' {
-        $r = Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX1' -ScopeError 'no list' -WithTable) $script:FakeLog
+        $r = Invoke-Job (New-StatisticsRequest -Period 'Last 24h' -Server 'EX1' -ScopeError 'no list') $script:FakeLog
         $view = Get-StatisticsStateView -Data $r.Data
         "$($view.Level) $($view.Text)" | Should -Match '^Error INCOMPLETE, not read: .*no list'
     }
 
-    It 'a report names every part that failed, and only those; the text is that of the old window' {
+    It 'a report names every part that failed, and only those; the text is that of the CLI' {
         $fake = 'function Get-TransportAgent { throw "denied" }; function Get-AgentLog { throw "gone" }'
-        $r = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1' -WithFailures) $fake
+        $r = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1') $fake
         $r.Failures.Count | Should -Be 2
         $r.Failures[0] | Should -Match ': ERROR getting agents: .*denied'
-        $old = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1') $fake
-        ($r.Text -replace 'Generated: .*') | Should -Be ($old -replace 'Generated: .*')
-        (Invoke-Job (New-ReportRequest -ReportType 'Pipeline' -Server 'EX1' -WithFailures) 'function Get-TransportAgent { [PSCustomObject]@{ Identity = "a"; Priority = 1; Enabled = $true } }').Failures.Count | Should -Be 0
+        $cli = Invoke-Job (& $script:CliReport 'AgentLog' 'EX1') $fake
+        ($r.Text -replace 'Generated: .*') | Should -Be ($cli -replace 'Generated: .*')
+        (Invoke-Job (New-ReportRequest -ReportType 'Pipeline' -Server 'EX1') 'function Get-TransportAgent { [PSCustomObject]@{ Identity = "a"; Priority = 1; Enabled = $true } }').Failures.Count | Should -Be 0
     }
 
     It 'a report: <What> alone is a missing part' -TestCases @(
@@ -386,7 +391,7 @@ Describe 'Functions behind the Reports tab' {
         @{ What = 'a server without tracking'; Type = 'Summary'; Scope = @{ Server = @('EX1', 'EX2') }; Says = 'DELIVERY SUMMARY .*INCOMPLETE, not read: EX2: .*RPC down' }
     ) {
         $fake = "$script:FakeLog; function Get-Queue { param(`$Server, `$ResultSize, `$ErrorAction) if (`$Server -eq 'EX2') { throw 'RPC down' }; [PSCustomObject]@{ Identity = 'EX1\3'; Status = 'Ready'; MessageCount = 1 } }"
-        $r = Invoke-Job (New-ReportRequest -ReportType $Type @Scope -WithFailures) $fake
+        $r = Invoke-Job (New-ReportRequest -ReportType $Type @Scope) $fake
         $r.Failures.Count | Should -Be 1
         $r.Failures[0] | Should -Match $Says
         (Get-ReportStateView -Failures $r.Failures).Level | Should -Be 'Error'
@@ -394,7 +399,7 @@ Describe 'Functions behind the Reports tab' {
 
     It '<Type>: every ERROR of the text is a missing part under its own section' -TestCases $script:Types {
         $fake = (@('Get-Queue', 'Get-SendConnector', 'Get-ReceiveConnector', 'Get-TransportAgent', 'Get-AgentLog', 'Get-TransportConfig', 'Get-TransportService', 'Get-MessageTrackingLog', 'Get-ExchangeDiagnosticInfo') | ForEach-Object { "function $_ { throw 'denied' }" }) -join '; '
-        $r = Invoke-Job (New-ReportRequest -ReportType $Type -Server 'EX1', 'EX2' -WithFailures) $fake
+        $r = Invoke-Job (New-ReportRequest -ReportType $Type -Server 'EX1', 'EX2') $fake
         $marks = @($r.Text -split "`r?`n" | Where-Object { $_ -cmatch 'ERROR|INCOMPLETE' })
         $marks.Count | Should -BeGreaterThan 0
         $r.Failures.Count | Should -Be $marks.Count
@@ -402,17 +407,17 @@ Describe 'Functions behind the Reports tab' {
         if ($Type -eq 'DSN') { $sections | Should -Be 'DSN CONFIGURATION', 'DSN EVENTS', 'DSN EVENTS' }
         if ($Type -eq 'AgentLog') { $sections | Should -Be 'TRANSPORT AGENTS', 'AGENT LOG' }
         if ($Type -eq 'BackPressure') { $sections | Should -Be 'BACK PRESSURE / RESOURCE THROTTLING', 'BACK PRESSURE / RESOURCE THROTTLING', 'QUEUE DATABASE PATHS' }
-        $old = Invoke-Job (New-ReportRequest -ReportType $Type -Server 'EX1', 'EX2') $fake
-        ($r.Text -replace 'Generated: .*') | Should -Be ($old -replace 'Generated: .*')
+        $cli = Invoke-Job (& $script:CliReport $Type 'EX1', 'EX2') $fake
+        ($r.Text -replace 'Generated: .*') | Should -Be ($cli -replace 'Generated: .*')
     }
 
-    It 'a server that never had an agent log is no missing part; the old window says what it did' {
+    It 'a server that never had an agent log is no missing part; the CLI says what it did' {
         $id = '[Server=EX1,RequestId=1,TimeStamp=1] [FailureCategory=Cmdlet-ArgumentException] C66732D4,Microsoft.Exchange.Management.AgentLog.GetAgentLog'
         $fake = "function Get-TransportAgent {}; function Get-AgentLog { throw (New-Object System.Management.Automation.ErrorRecord ([Exception]'The location does not exist'), '$id', 'NotSpecified', `$null) }"
-        $r = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1' -WithFailures) $fake
+        $r = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1') $fake
         $r.Failures.Count | Should -Be 0
         $r.Text | Should -Match 'none: this server has no agent log'
-        Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1') $fake | Should -Match 'ERROR getting agent logs: The location does not exist'
+        Invoke-Job (& $script:CliReport 'AgentLog' 'EX1') $fake | Should -Match 'ERROR getting agent logs: The location does not exist'
     }
 
     It 'an agent log that is refused or not reached (<Category>) stays a missing part' -TestCases @(
@@ -420,25 +425,25 @@ Describe 'Functions behind the Reports tab' {
     ) {
         $id = "[Server=EX1,RequestId=1,TimeStamp=1] [FailureCategory=$Category] C66732D4,Microsoft.Exchange.Management.AgentLog.GetAgentLog"
         $fake = "function Get-TransportAgent {}; function Get-AgentLog { throw (New-Object System.Management.Automation.ErrorRecord ([Exception]'denied'), '$id', 'NotSpecified', `$null) }"
-        $r = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1' -WithFailures) $fake
+        $r = Invoke-Job (New-ReportRequest -ReportType 'AgentLog' -Server 'EX1') $fake
         @($r.Failures) | Should -Be 'AGENT LOG: ERROR getting agent logs: denied'
         $r.Text | Should -Not -Match 'no agent log'
     }
 
     It 'back pressure without an answer (<Answer>) is a part not read' -TestCases @(@{ Answer = '$null' }, @{ Answer = '""' }) {
-        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1' -WithFailures) "function Get-TransportService {}; function Get-ExchangeDiagnosticInfo { $Answer }"
+        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1') "function Get-TransportService {}; function Get-ExchangeDiagnosticInfo { $Answer }"
         @($r.Failures) | Should -Be 'BACK PRESSURE / RESOURCE THROTTLING: EX1: no diagnostics came back'
     }
 
     It 'back pressure comes over a remote session as an object; its text is in the report' {
         $fake = 'function Get-TransportService {}; function Get-ExchangeDiagnosticInfo { $o = [PSCustomObject]@{ Result = 1 }; $o | Add-Member -Force ScriptMethod ToString { "<Diagnostics>ok</Diagnostics>" }; $o }'
-        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1' -WithFailures) $fake
+        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1') $fake
         "$($r.Failures.Count) $($r.Text)" | Should -Match '^0 [\s\S]*<Diagnostics>ok</Diagnostics>'
     }
 
     It 'back pressure of a server that is not reached: the error is inside the answer, and still a part not read' {
         $fake = 'function Get-TransportService {}; function Get-ExchangeDiagnosticInfo { param($Server) if ($Server -eq "EX2") { "<Diagnostics>`r`n  <error>ProcessAccessManager RPC Error 6BA</error>`r`n  <message>Error 0x6ba (The RPC server is unavailable) `r`nEEInfo: x</message>`r`n</Diagnostics>" } else { "<Diagnostics><Components><error>old</error></Components></Diagnostics>" } }'
-        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1', 'EX2' -WithFailures) $fake
+        $r = Invoke-Job (New-ReportRequest -ReportType 'BackPressure' -Server 'EX1', 'EX2') $fake
         @($r.Failures) | Should -Be 'BACK PRESSURE / RESOURCE THROTTLING: EX2: ProcessAccessManager RPC Error 6BA, Error 0x6ba (The RPC server is unavailable)'
     }
 

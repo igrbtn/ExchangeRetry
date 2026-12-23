@@ -152,7 +152,6 @@ Describe 'Handlers of the Message Tracking tab' {
                 'Enter' { & $script:Handlers['TxtSubject.KeyDown'] $null ([PSCustomObject]@{ Key = 'A'; Handled = $false }); & $script:Handlers['TxtSubject.KeyDown'] $null ([PSCustomObject]@{ Key = 'Return'; Handled = $false }) }
             }
             (& $script:Reads 'MessageTracking').Count | Should -Be 1
-            (& $script:Reads 'MessageTracking')[0].Request.Parameters.WithTable | Should -BeTrue
             $p = & $script:Asked
             "$($p.MessageId)|$($p.Sender)|$($p.Recipient)|$($p.Subject)|$($p.EventId)|$($p.Server)" | Should -Be '<a@x>|s@x|r@x|hi|FAIL|EX1 EX2'
             $p.Start | Should -Be ([datetime]'2026-12-01T08:00:00')
@@ -379,7 +378,7 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Pick 0
             & $script:Click 'BtnTrace'
             $p = (& $script:Reads 'CrossTrace <a@x>')[0].Request.Parameters
-            "$($p.MessageId) $($p.Servers) $($p.WithTable)" | Should -Be '<a@x> EX1 EX2 True'
+            "$($p.MessageId) $($p.Servers)" | Should -Be '<a@x> EX1 EX2'
             # Another row meanwhile: the window is about the message of the click
             & $script:Pick 3
             $rows = @(& $script:NewEvents 'RECEIVE <a@x>') + [PSCustomObject]@{ EventId = 'QUERY_ERROR'; ServerHostname = 'EX2'; SourceContext = 'down' }

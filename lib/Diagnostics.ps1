@@ -287,7 +287,7 @@ function Get-DnsDmarcRecord {
         $subPolicy       = if ($raw -match '\bsp=([^;]+)')   { $Matches[1].Trim() } else { $null }
         $pct             = if ($raw -match '\bpct=([^;]+)')  { $Matches[1].Trim() } else { $null }
         # A malformed record was read all the same. Without the list the cast fails and there is no record, as ever
-        if ($null -ne $pct) { $pct = if ($null -eq $Unread -or $null -ne ($pct -as [int])) { [int]$pct } else { "$pct (not a number)" } }
+        if ($null -ne $pct) { $pct = if ($null -ne ($pct -as [int])) { [int]$pct } else { "$pct (not a number)" } }
         $rua             = if ($raw -match '\brua=([^;]+)')  { $Matches[1].Trim() } else { $null }
         $ruf             = if ($raw -match '\bruf=([^;]+)')  { $Matches[1].Trim() } else { $null }
         $adkim           = if ($raw -match '\badkim=([^;]+)') { $Matches[1].Trim() } else { $null }

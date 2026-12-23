@@ -496,59 +496,6 @@ function Test-TransportAlerts {
     return @($alerts)
 }
 
-function Get-AlertsUnavailableView {
-    <#
-    .SYNOPSIS
-        Alert panel content when a Dashboard refresh failed (W2): earlier alerts
-        and 'All clear' must not stay on screen as if they were current.
-    #>
-    [CmdletBinding()]
-    param(
-        [string]$Reason,
-        [datetime]$At = (Get-Date)
-    )
-
-    [PSCustomObject]@{
-        Label = 'ALERTS: UNAVAILABLE'
-        Text  = "[!!!] $($At.ToString('HH:mm:ss')) - Alerts unavailable: the dashboard refresh failed, no alert was evaluated.`r`nReason: $Reason"
-    }
-}
-
-function Format-AlertText {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [array]$Alerts = @()
-    )
-
-    if ($Alerts.Count -eq 0) {
-        return 'No active alerts.'
-    }
-
-    $lines = [System.Collections.ArrayList]::new()
-
-    foreach ($alert in $Alerts) {
-        $indicator = switch ($alert.Level) {
-            'Critical' { '[!!!]' }
-            'Warning'  { '[!!]'  }
-            'Info'     { '[i]'   }
-            default    { '[?]'   }
-        }
-
-        $ts = if ($alert.Timestamp) {
-            ($alert.Timestamp).ToString('HH:mm:ss')
-        }
-        else {
-            (Get-Date).ToString('HH:mm:ss')
-        }
-
-        [void]$lines.Add("$indicator $ts - $($alert.Level): $($alert.Message)")
-    }
-
-    # CRLF: not every text box shows a bare LF as a new line (N14)
-    return ($lines -join "`r`n")
-}
-
 #endregion
 
 #region Statistics

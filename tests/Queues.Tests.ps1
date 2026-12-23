@@ -152,7 +152,6 @@ Describe 'Handlers of the Queues tab' {
                 (& $script:Reads $slot).Count | Should -Be 1
                 $p = (& $script:Reads $slot)[0].Request.Parameters
                 $p.Server | Should -Be @('EX1', 'EX2')
-                $p.WithTable | Should -BeTrue
             }
             & $script:Reply1 'Queues' (& $script:NewQueues)
             & $script:Reply1 'RecentErrors' (& $script:NewErrors)

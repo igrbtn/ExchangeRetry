@@ -159,7 +159,7 @@ function Update-Queues {
     $busy.Visibility = 'Visible'
     $scope = Get-ShellScope
     try {
-        $null = Start-Request -Request (New-QueuesRequest @scope -WithTable) -OnComplete {
+        $null = Start-Request -Request (New-QueuesRequest @scope) -OnComplete {
             param($result)
             $script:App.Ui.Queues.LblQueuesBusy.Visibility = 'Collapsed'
             try {
@@ -250,7 +250,7 @@ function Update-QueueMessages {
     if ($script:App.Ui.Queues.HeadMessages.DataContext.Info -cne 'Reading...') { $busy.Visibility = 'Visible' }
     try {
         # Only the answer for the selected queue gets here (slot, Select-ShownQueue)
-        $null = Start-Request -Request (New-QueueMessagesRequest -Identity $queue -WithTable) -OnComplete {
+        $null = Start-Request -Request (New-QueueMessagesRequest -Identity $queue) -OnComplete {
             param($result)
             try {
                 $read = @($result) | Select-Object -First 1
@@ -393,7 +393,7 @@ function Update-RecentErrors {
     $busy.Visibility = 'Visible'
     $scope = Get-ShellScope
     try {
-        $null = Start-Request -Request (New-RecentErrorsRequest @scope -WithTable) -OnComplete {
+        $null = Start-Request -Request (New-RecentErrorsRequest @scope) -OnComplete {
             param($result)
             $script:App.Ui.Queues.LblErrorsBusy.Visibility = 'Collapsed'
             try {

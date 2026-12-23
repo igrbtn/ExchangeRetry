@@ -7,7 +7,7 @@ BeforeDiscovery {
         @{ Fn = 'New-DashboardRequest'; With = @{ Server = 'EX1', 'EX2'; ScopeError = 'denied' }; Name = 'Dashboard'; Calls = 'Get-DashboardData'; Gets = @{ Server = 'EX1 EX2'; ScopeError = 'denied' } }
         @{ Fn = 'New-QueuesRequest'; With = @{ Server = 'EX1', 'EX2'; ScopeError = 'denied' }; Name = 'Queues'; Calls = 'Get-QueueRead'; Gets = @{ Server = 'EX1 EX2'; ScopeError = 'denied' } }
         @{ Fn = 'New-RecentErrorsRequest'; With = @{ Server = 'EX1'; ScopeError = 'denied' }; Name = 'RecentErrors'; Calls = 'Get-RecentErrorRead'; Gets = @{ Server = 'EX1'; ScopeError = 'denied' } }
-        @{ Fn = 'New-QueueMessagesRequest'; With = @{ Identity = 'EX1\3' }; Name = 'Messages EX1\3'; Calls = 'Get-QueueMessages'; Gets = @{ QueueIdentity = 'EX1\3' } }
+        @{ Fn = 'New-QueueMessagesRequest'; With = @{ Identity = 'EX1\3' }; Name = 'Messages EX1\3'; Calls = 'Get-QueueMessages'; Gets = @{ QueueIdentity = 'EX1\3'; ResultSize = '500' } }
         @{ Fn = 'New-QueueActionRequest'; With = @{ Action = 'RetryQueue'; Identity = 'EX1\3' }; Name = 'RetryQueue EX1\3'; Calls = 'Invoke-QueueRetry'; Gets = @{ QueueIdentity = 'EX1\3' } }
         @{ Fn = 'New-QueueActionRequest'; With = @{ Action = 'SuspendQueue'; Identity = 'EX1\3' }; Name = 'SuspendQueue EX1\3'; Calls = 'Invoke-QueueSuspend'; Gets = @{ QueueIdentity = 'EX1\3' } }
         @{ Fn = 'New-QueueActionRequest'; With = @{ Action = 'ResumeQueue'; Identity = 'EX1\3' }; Name = 'ResumeQueue EX1\3'; Calls = 'Invoke-QueueResume'; Gets = @{ QueueIdentity = 'EX1\3' } }
@@ -18,13 +18,13 @@ BeforeDiscovery {
         @{ Fn = 'New-MessageTrackingRequest'; With = @{ Start = [datetime]'2026-12-21'; End = [datetime]'2026-12-22'; MessageId = ' <a> '; Sender = 's@x'; Recipient = 'r@x'; Subject = 'hi'; EventId = 'FAIL'; Server = 'EX1', 'EX2'; ScopeError = 'denied' }
             Name = 'MessageTracking'; Calls = 'Get-MessageTrackingRead'; Gets = @{ MessageId = '<a>'; Sender = 's@x'; Recipient = 'r@x'; Subject = 'hi'; EventId = 'FAIL'; Server = 'EX1 EX2'; ScopeError = 'denied'; Start = "$([datetime]'2026-12-21')"; End = "$([datetime]'2026-12-22')" } }
         @{ Fn = 'New-CrossTraceRequest'; With = @{ MessageId = '<a>'; Server = 'EX1', 'EX2' }; Name = 'CrossTrace <a>'; Calls = 'Trace-CrossServerMessage'; Gets = @{ MessageId = '<a>'; Servers = 'EX1 EX2' } }
-        @{ Fn = 'New-ProtocolLogRequest'; With = @{ LogPath = 'p'; MaxFiles = 7; Filter = 'f' }; Name = 'ProtocolLogs'; Calls = 'Parse-SmtpProtocolLog'; Gets = @{ LogPath = 'p'; MaxFiles = '7'; Filter = 'f' } }
-        @{ Fn = 'New-LogSearchRequest'; With = @{ LogPath = 'p'; Pattern = 'x' }; Name = 'LogSearch'; Calls = 'Search-TransportLogs'; Gets = @{ LogPath = 'p'; Pattern = 'x' } }
-        @{ Fn = 'New-ConnectivityLogRequest'; With = @{ LogPath = 'p'; MaxFiles = 7 }; Name = 'ConnectivityLogs'; Calls = 'Parse-ConnectivityLog'; Gets = @{ LogPath = 'p'; MaxFiles = '7' } }
+        @{ Fn = 'New-ProtocolLogRequest'; With = @{ LogPath = 'p'; MaxFiles = 7; Filter = 'f' }; Name = 'ProtocolLogs'; Calls = 'Parse-SmtpProtocolLog'; Gets = @{ LogPath = 'p'; MaxFiles = '7'; Filter = 'f'; MaxRows = '50000' } }
+        @{ Fn = 'New-LogSearchRequest'; With = @{ LogPath = 'p'; Pattern = 'x' }; Name = 'LogSearch'; Calls = 'Search-TransportLogs'; Gets = @{ LogPath = 'p'; Pattern = 'x'; MaxFiles = '50'; MaxRows = '50000' } }
+        @{ Fn = 'New-ConnectivityLogRequest'; With = @{ LogPath = 'p'; MaxFiles = 7 }; Name = 'ConnectivityLogs'; Calls = 'Parse-ConnectivityLog'; Gets = @{ LogPath = 'p'; MaxFiles = '7'; MaxRows = '50000' } }
         @{ Fn = 'New-LoggingStatusRequest'; With = @{ Server = 'EX1' }; Name = 'CheckLogging'; Calls = 'Get-TransportLoggingStatus'; Gets = @{ Server = 'EX1' } }
         @{ Fn = 'New-LoggingChangeRequest'; With = @{ Server = 'EX1'; LogType = 'ReceiveProtocol'; View = [PSCustomObject]@{ Action = 'Disable'; NewState = $false; Connectors = @('A', 'B') } }
             Name = 'Disable ReceiveProtocol'; Calls = 'Set-TransportLogging'; Gets = @{ Server = 'EX1'; LogType = 'ReceiveProtocol'; Enabled = 'False'; Connector = 'A B' } }
-        @{ Fn = 'New-DnsHealthRequest'; With = @{ Domain = 'x.test'; ExternalDns = '' }; Name = 'DNS x.test'; Calls = 'Test-DomainMailHealth'; Gets = @{ Domain = 'x.test' } }
+        @{ Fn = 'New-DnsHealthRequest'; With = @{ Domain = 'x.test'; ExternalDns = '' }; Name = 'DNS x.test'; Calls = 'Get-DomainMailRead'; Gets = @{ Domain = 'x.test' } }
         @{ Fn = 'New-TransportRulesRequest'; With = @{}; Name = 'TransportRules'; Calls = 'Get-ExchangeTransportRules'; Gets = @{} }
         @{ Fn = 'New-CertificatesRequest'; With = @{}; Name = 'Certificates'; Calls = 'Get-ExchangeCertificates'; Gets = @{} }
         @{ Fn = 'New-StatisticsRequest'; With = @{ Period = 'Last 7d'; Now = [datetime]'2026-12-22'; Server = 'EX1', 'EX2'; ScopeError = 'denied' }
@@ -54,6 +54,8 @@ BeforeAll {
         $attributes = ($real.ParamBlock.Attributes | ForEach-Object { $_.Extent.Text }) -join "`n"
         $ps = [powershell]::Create()
         try {
+            # What builds the table of the answer is the real one
+            foreach ($f in 'Core', 'Diagnostics', 'Monitoring', 'Views') { $null = $ps.AddScript(". '$(Join-Path $script:RepoRoot "lib/$f.ps1")'").Invoke(); $ps.Commands.Clear() }
             $null = $ps.AddScript("function $Stub { $attributes $($real.ParamBlock.Extent.Text)`n `$global:Got = @{} + `$PSBoundParameters }
                 function Get-ConnectorCertificateBindings { param(`$Failures) }").Invoke()
             $ps.Commands.Clear()
@@ -75,8 +77,8 @@ Describe 'Every request runs its lib function with the values it was given' {
         $got = Invoke-RequestWithStub -Request $request -Stub $Calls
 $null -ne $got | Should -BeTrue -Because "$Calls must be called"
         foreach ($k in $Gets.Keys) { "$($got[$k])" | Should -Be $Gets[$k] -Because $k }
-        # Nothing more than expected, apart from the list the unread files come back in
-        @($got.Keys | Where-Object { $_ -ne 'Unread' } | Sort-Object) | Should -Be @($Gets.Keys | Sort-Object)
+        # Nothing more than expected, apart from the lists the function fills
+        @($got.Keys | Where-Object { $_ -notin 'Unread', 'Info', 'Failures' } | Sort-Object) | Should -Be @($Gets.Keys | Sort-Object)
     }
 
     It 'the parameters of a request are those of its scriptblock' -ForEach $script:Cases {

@@ -150,39 +150,37 @@ function New-DashboardRequest {
     }
 }
 
-# -WithTable: the job also builds the table of the new window (Table), 500 rows would
-# hold up its thread. The rethrow: without it a missing command ends only its own
+# The job also builds the table of the tab (Table): 500 rows would hold up the thread of
+# the window. The rethrow: without it a missing command ends only its own
 # statement, and an empty table would read as 'no queues'.
 
 function New-QueuesRequest {
     [CmdletBinding()]
-    param([string[]]$Server = @(), [string]$ScopeError, [switch]$WithTable)
+    param([string[]]$Server = @(), [string]$ScopeError)
 
     @{
         Name        = 'Queues'
         Slot        = 'Queues'
         ScriptBlock = {
-            param($Server, $ScopeError, $WithTable)
-            if (-not $WithTable) { return Get-QueueRead -Server $Server -ScopeError $ScopeError }
+            param($Server, $ScopeError)
             try {
                 $read = Get-QueueRead -Server $Server -ScopeError $ScopeError
                 return [PSCustomObject]@{ Queues = $read.Queues; Errors = $read.Errors; Table = ConvertTo-QueueTable $read.Queues }
             } catch { throw }
         }
-        Parameters  = @{ Server = $Server; ScopeError = $ScopeError; WithTable = [bool]$WithTable }
+        Parameters  = @{ Server = $Server; ScopeError = $ScopeError }
     }
 }
 
 function New-RecentErrorsRequest {
     [CmdletBinding()]
-    param([string[]]$Server = @(), [string]$ScopeError, [switch]$WithTable)
+    param([string[]]$Server = @(), [string]$ScopeError)
 
     @{
         Name        = 'RecentErrors'
         Slot        = 'RecentErrors'
         ScriptBlock = {
-            param($Server, $ScopeError, $WithTable)
-            if (-not $WithTable) { return Get-RecentErrorRead -Server $Server -ScopeError $ScopeError }
+            param($Server, $ScopeError)
             try {
                 $read = Get-RecentErrorRead -Server $Server -ScopeError $ScopeError
                 return [PSCustomObject]@{
@@ -191,26 +189,25 @@ function New-RecentErrorsRequest {
                 }
             } catch { throw }
         }
-        Parameters  = @{ Server = $Server; ScopeError = $ScopeError; WithTable = [bool]$WithTable }
+        Parameters  = @{ Server = $Server; ScopeError = $ScopeError }
     }
 }
 
 function New-QueueMessagesRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Identity, [switch]$WithTable)
+    param([Parameter(Mandatory)][string]$Identity)
 
     @{
         Name        = "Messages $Identity"
         Slot        = 'Messages'
         ScriptBlock = {
-            param($Identity, $WithTable, $ResultSize)
-            if (-not $WithTable) { return @(Get-QueueMessages -QueueIdentity $Identity) }
+            param($Identity, $ResultSize)
             try {
                 $messages = @(Get-QueueMessages -QueueIdentity $Identity -ResultSize $ResultSize)
                 return [PSCustomObject]@{ Count = $messages.Count; ResultSize = $ResultSize; Table = ConvertTo-MessageTable $messages }
             } catch { throw }
         }
-        Parameters  = @{ Identity = $Identity; WithTable = [bool]$WithTable; ResultSize = 500 }
+        Parameters  = @{ Identity = $Identity; ResultSize = 500 }
     }
 }
 
@@ -284,7 +281,7 @@ function New-MessageTrackingRequest {
     param(
         [Parameter(Mandatory)][datetime]$Start, [Parameter(Mandatory)][datetime]$End,
         [string]$MessageId, [string]$Sender, [string]$Recipient, [string]$Subject, [string]$EventId,
-        [string[]]$Server = @(), [string]$ScopeError, [switch]$WithTable
+        [string[]]$Server = @(), [string]$ScopeError
     )
 
     $search = New-TrackingSearchParams -Start $Start -End $End -MessageId $MessageId -Sender $Sender `
@@ -294,8 +291,7 @@ function New-MessageTrackingRequest {
         Name        = 'MessageTracking'
         Slot        = 'MessageTracking'
         ScriptBlock = {
-            param($Params, $WithTable)
-            if (-not $WithTable) { return Get-MessageTrackingRead @Params }
+            param($Params)
             try {
                 $read = Get-MessageTrackingRead @Params
                 return [PSCustomObject]@{
@@ -304,26 +300,25 @@ function New-MessageTrackingRequest {
                 }
             } catch { throw }
         }
-        Parameters  = @{ Params = $search; WithTable = [bool]$WithTable }
+        Parameters  = @{ Params = $search }
     }
 }
 
 function New-CrossTraceRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$MessageId, [Parameter(Mandatory)][string[]]$Server, [switch]$WithTable)
+    param([Parameter(Mandatory)][string]$MessageId, [Parameter(Mandatory)][string[]]$Server)
 
     @{
         Name        = "CrossTrace $MessageId"
         Slot        = 'CrossTrace'
         ScriptBlock = {
-            param($MessageId, $Servers, $WithTable)
-            if (-not $WithTable) { return @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers) }
+            param($MessageId, $Servers)
             try {
                 $rows = @(Trace-CrossServerMessage -MessageId $MessageId -Servers $Servers)
                 return [PSCustomObject]@{ Rows = $rows; Table = ConvertTo-TrackingTable (Get-CrossTraceView -Rows $rows).Events }
             } catch { throw }
         }
-        Parameters  = @{ MessageId = $MessageId; Servers = $Server; WithTable = [bool]$WithTable }
+        Parameters  = @{ MessageId = $MessageId; Servers = $Server }
     }
 }
 
@@ -331,74 +326,54 @@ function New-CrossTraceRequest {
 
 # In the three log requests a missing command or parameter would end only its own
 # statement: without the rethrow the tab would show 0 entries as if the logs were read.
-# -WithTable is for the new window (Get-LogTableRead): it builds the table in the job, stops
-# at MaxRows and tells which limits were reached. What only it can do is refused without it.
+# Get-LogTableRead builds the table in the job, stops at MaxRows and tells which limits were
+# reached.
 
 function New-ProtocolLogRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [string]$Filter, [switch]$WithTable, [int]$MaxRows = 50000)
-    foreach ($n in 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
+    param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [string]$Filter, [int]$MaxRows = 50000)
 
     @{
         Name        = 'ProtocolLogs'
         Slot        = 'ProtocolLogs'
         ScriptBlock = {
-            param($LogPath, $MaxFiles, $Filter, $WithTable, $MaxRows)
-            if ($WithTable) {
-                $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles }
-                if ($Filter) { $p['Filter'] = $Filter; $p['Literal'] = $true }
-                try { return Get-LogTableRead -Reader 'Parse-SmtpProtocolLog' -Arguments $p -MaxRows $MaxRows } catch { throw }
-            }
-            $unread = New-Object System.Collections.ArrayList
-            $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Unread = $unread }
+            param($LogPath, $MaxFiles, $Filter, $MaxRows)
+            $p = @{ LogPath = $LogPath; MaxFiles = $MaxFiles }
             if ($Filter) { $p['Filter'] = $Filter }
-            try { $rows = @(Parse-SmtpProtocolLog @p) } catch { throw }
-            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
+            try { return Get-LogTableRead -Reader 'Parse-SmtpProtocolLog' -Arguments $p -MaxRows $MaxRows } catch { throw }
         }
-        Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Filter = $Filter; WithTable = [bool]$WithTable; MaxRows = $MaxRows }
+        Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; Filter = $Filter; MaxRows = $MaxRows }
     }
 }
 
 function New-LogSearchRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LogPath, [Parameter(Mandatory)][string]$Pattern, [int]$MaxFiles = 50, [switch]$WithTable, [int]$MaxRows = 50000)
-    foreach ($n in 'MaxFiles', 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
+    param([Parameter(Mandatory)][string]$LogPath, [Parameter(Mandatory)][string]$Pattern, [int]$MaxFiles = 50, [int]$MaxRows = 50000)
 
     @{
         Name        = 'LogSearch'
         Slot        = 'LogSearch'
         ScriptBlock = {
-            param($LogPath, $Pattern, $MaxFiles, $WithTable, $MaxRows)
-            if ($WithTable) {
-                $p = @{ LogPath = $LogPath; Pattern = $Pattern; MaxFiles = $MaxFiles }
-                try { return Get-LogTableRead -Reader 'Search-TransportLogs' -Arguments $p -MaxRows $MaxRows -Field 'File', 'LineNumber', 'MatchLine', 'FilePath' } catch { throw }
-            }
-            $unread = New-Object System.Collections.ArrayList
-            try { $rows = @(Search-TransportLogs -LogPath $LogPath -Pattern $Pattern -Unread $unread) } catch { throw }
-            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
+            param($LogPath, $Pattern, $MaxFiles, $MaxRows)
+            $p = @{ LogPath = $LogPath; Pattern = $Pattern; MaxFiles = $MaxFiles }
+            try { return Get-LogTableRead -Reader 'Search-TransportLogs' -Arguments $p -MaxRows $MaxRows -Field 'File', 'LineNumber', 'MatchLine', 'FilePath' } catch { throw }
         }
-        Parameters  = @{ LogPath = $LogPath; Pattern = $Pattern; MaxFiles = $MaxFiles; WithTable = [bool]$WithTable; MaxRows = $MaxRows }
+        Parameters  = @{ LogPath = $LogPath; Pattern = $Pattern; MaxFiles = $MaxFiles; MaxRows = $MaxRows }
     }
 }
 
 function New-ConnectivityLogRequest {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [switch]$WithTable, [int]$MaxRows = 50000)
-    foreach ($n in 'MaxRows') { if (-not $WithTable -and $PSBoundParameters.ContainsKey($n)) { throw "-$n needs -WithTable" } }
+    param([Parameter(Mandatory)][string]$LogPath, [int]$MaxFiles = 50, [int]$MaxRows = 50000)
 
     @{
         Name        = 'ConnectivityLogs'
         Slot        = 'ConnectivityLogs'
         ScriptBlock = {
-            param($LogPath, $MaxFiles, $WithTable, $MaxRows)
-            if ($WithTable) {
-                try { return Get-LogTableRead -Reader 'Parse-ConnectivityLog' -Arguments @{ LogPath = $LogPath; MaxFiles = $MaxFiles } -MaxRows $MaxRows } catch { throw }
-            }
-            $unread = New-Object System.Collections.ArrayList
-            try { $rows = @(Parse-ConnectivityLog -LogPath $LogPath -MaxFiles $MaxFiles -Unread $unread) } catch { throw }
-            return [PSCustomObject]@{ Rows = $rows; Unread = @($unread) }
+            param($LogPath, $MaxFiles, $MaxRows)
+            try { return Get-LogTableRead -Reader 'Parse-ConnectivityLog' -Arguments @{ LogPath = $LogPath; MaxFiles = $MaxFiles } -MaxRows $MaxRows } catch { throw }
         }
-        Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; WithTable = [bool]$WithTable; MaxRows = $MaxRows }
+        Parameters  = @{ LogPath = $LogPath; MaxFiles = $MaxFiles; MaxRows = $MaxRows }
     }
 }
 
@@ -427,41 +402,34 @@ function New-LoggingStatusRequest {
 function New-LoggingChangeRequest {
     <#
     .SYNOPSIS
-        Switch protocol logging for the connectors the operator confirmed.
+        Switch protocol logging for the connectors the operator confirmed. The result and
+        the operator log (State, for Complete-QueueAction) have an entry for each.
     .PARAMETER View
         Result of Get-ProtocolLoggingView the confirmation was made from.
-    .PARAMETER PerConnector
-        One that cannot be changed does not keep the others from it, and the result and
-        the operator log (State, for Complete-QueueAction) have an entry for each.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Server,
         [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType,
-        [Parameter(Mandatory)]$View,
-        [switch]$PerConnector
+        [Parameter(Mandatory)]$View
     )
 
     # Send connectors belong to the organization, receive connectors to the server
-    $owner = if (-not $PerConnector) { '' } elseif ($LogType -eq 'SendProtocol') { 'organization' } else { $Server }
-    $request = @{
+    $owner = if ($LogType -eq 'SendProtocol') { 'organization' } else { $Server }
+    @{
         Name        = "$($View.Action) $LogType"
         ScriptBlock = {
             param($Server, $LogType, $Enabled, $Connector, $Owner)
-            if (-not $Owner) { return Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector }
             try {
-                foreach ($r in Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector -PerConnector) {
+                foreach ($r in Set-TransportLogging -Server $Server -LogType $LogType -Enabled $Enabled -Connector $Connector) {
                     $r.Identity = "$Owner\$($r.Identity)"
                     $r
                 }
             } catch { throw }
         }
         Parameters  = @{ Server = $Server; LogType = $LogType; Enabled = $View.NewState; Connector = $View.Connectors; Owner = $owner }
+        State       = @{ Action = "$($View.Action)${LogType}Logging"; Ids = @($View.Connectors | ForEach-Object { "$owner\$_" }); Noun = 'connector(s)' }
     }
-    if ($PerConnector) {
-        $request.State = @{ Action = "$($View.Action)${LogType}Logging"; Ids = @($View.Connectors | ForEach-Object { "$owner\$_" }); Noun = 'connector(s)' }
-    }
-    $request
 }
 
 # --- Diagnostics -------------------------------------------------------------
@@ -471,36 +439,30 @@ function New-DnsHealthRequest {
     .SYNOPSIS
         Mail records of a domain in two views: the system resolver (usually AD DNS
         with the internal zone) and a public resolver, what the rest of the world sees.
-    .PARAMETER WithProbe
-        Tell an answer from silence (Get-DomainMailRead). A silent resolver gives
-        InternalError or ExternalError instead of a view without any record.
+        A silent resolver gives InternalError or ExternalError instead of a view without
+        any record (Get-DomainMailRead).
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Domain, [string]$ExternalDns, [switch]$WithProbe)
+    param([Parameter(Mandatory)][string]$Domain, [string]$ExternalDns)
 
     @{
         Name        = "DNS $Domain"
         Slot        = 'Dns'
         AnyConnection = $true
         ScriptBlock = {
-            param($Domain, $ExternalDns, $WithProbe)
-            $internalError = $null
-            if ($WithProbe) {
-                $read = Get-DomainMailRead -Domain $Domain
-                $internal = $read.Result
-                $internalError = $read.Error
-            } else { $internal = Test-DomainMailHealth -Domain $Domain }
+            param($Domain, $ExternalDns)
+            $read = Get-DomainMailRead -Domain $Domain
+            $internal = $read.Result
+            $internalError = $read.Error
             $external = $null
             $externalError = $null
             $externalReached = $false
             if ($ExternalDns) {
                 try {
-                    if ($WithProbe) {
-                        $read = Get-DomainMailRead -Domain $Domain -DnsServer $ExternalDns
-                        $external = $read.Result
-                        $externalError = $read.Error
-                        $externalReached = [bool]$read.Reached
-                    } else { $external = Test-DomainMailHealth -Domain $Domain -DnsServer $ExternalDns }
+                    $read = Get-DomainMailRead -Domain $Domain -DnsServer $ExternalDns
+                    $external = $read.Result
+                    $externalError = $read.Error
+                    $externalReached = [bool]$read.Reached
                 } catch { $externalError = "$_" }
             }
             return @{
@@ -512,26 +474,24 @@ function New-DnsHealthRequest {
                 ExternalReached = $externalReached
             }
         }
-        Parameters  = @{ Domain = $Domain; ExternalDns = $ExternalDns; WithProbe = [bool]$WithProbe }
+        Parameters  = @{ Domain = $Domain; ExternalDns = $ExternalDns }
     }
 }
 
 function New-TransportRulesRequest {
     [CmdletBinding()]
-    param([switch]$WithTable)
+    param()
 
     @{
         Name        = 'TransportRules'
         Slot        = 'TransportRules'
         ScriptBlock = {
-            param($WithTable)
-            if (-not $WithTable) { return @(Get-ExchangeTransportRules) }
             try {
                 $rules = @(Get-ExchangeTransportRules)
                 return [PSCustomObject]@{ Rules = $rules; Table = ConvertTo-RuleTable $rules }
             } catch { throw }
         }
-        Parameters  = @{ WithTable = [bool]$WithTable }
+        Parameters  = @{}
     }
 }
 
@@ -542,23 +502,23 @@ function New-CertificatesRequest {
         in the Exchange Management Shell need not be the connected one.
     #>
     [CmdletBinding()]
-    param([switch]$WithTable, [string]$Server)
+    param([string]$Server)
 
     @{
         Name        = 'Certificates'
         Slot        = 'Certificates'
         ScriptBlock = {
-            param($WithTable, $Server)
+            param($Server)
             try {
                 $from = @{}
                 if ($Server) { $from['Server'] = $Server }
                 $certs = @(Get-ExchangeCertificates @from)
                 $failures = New-Object System.Collections.ArrayList
                 $bindings = @(Get-ConnectorCertificateBindings -Failures $failures @from)
-                return @{ Certs = $certs; Bindings = $bindings; Failures = @($failures); Table = $(if ($WithTable) { ConvertTo-CertificateTable $certs }) }
+                return @{ Certs = $certs; Bindings = $bindings; Failures = @($failures); Table = ConvertTo-CertificateTable $certs }
             } catch { throw }
         }
-        Parameters  = @{ WithTable = [bool]$WithTable; Server = $Server }
+        Parameters  = @{ Server = $Server }
     }
 }
 
@@ -572,7 +532,7 @@ function New-StatisticsRequest {
         As the window names it: Last 1h, Last 6h, Last 24h, Last 7d.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Period, [string[]]$Server = @(), [string]$ScopeError, [datetime]$Now = (Get-Date), [switch]$WithTable)
+    param([Parameter(Mandatory)][string]$Period, [string[]]$Server = @(), [string]$ScopeError, [datetime]$Now = (Get-Date))
 
     $hours = switch ($Period) {
         'Last 1h' { 1 }
@@ -587,8 +547,7 @@ function New-StatisticsRequest {
         Name        = "Statistics ($Period)"
         Slot        = 'Statistics'
         ScriptBlock = {
-            param($Params, $WithTable)
-            if (-not $WithTable) { return Get-StatisticsData @Params }
+            param($Params)
             try {
                 $data = Get-StatisticsData @Params
                 $tables = @{}
@@ -596,20 +555,18 @@ function New-StatisticsRequest {
                 return [PSCustomObject]@{ Data = $data; Tables = $tables }
             } catch { throw }
         }
-        Parameters  = @{ Params = $p; WithTable = [bool]$WithTable }
+        Parameters  = @{ Params = $p }
     }
 }
 
 function New-ReportRequest {
     <#
     .SYNOPSIS
-        One report as text.
-    .PARAMETER WithFailures
-        Return Text and Failures, the parts that could not be read: in a long text
-        they are easily overlooked.
+        One report: Text, and Failures, the parts that could not be read. In a long
+        text they are easily overlooked.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$ReportType, [string[]]$Server = @(), [string]$ScopeError, [switch]$WithFailures)
+    param([Parameter(Mandatory)][string]$ReportType, [string[]]$Server = @(), [string]$ScopeError)
 
     $p = @{ ReportType = $ReportType; ScopeError = $ScopeError }
     if ($Server.Count -gt 0) { $p['Server'] = $Server }
@@ -617,15 +574,14 @@ function New-ReportRequest {
         Name        = "Report: $ReportType"
         Slot        = 'Report'
         ScriptBlock = {
-            param($Params, $WithFailures)
-            if (-not $WithFailures) { return (Get-TransportReportData @Params) }
+            param($Params)
             try {
                 $failures = New-Object System.Collections.ArrayList
                 $text = Get-TransportReportData @Params -Failures $failures
                 return [PSCustomObject]@{ Text = "$text"; Failures = @($failures) }
             } catch { throw }
         }
-        Parameters  = @{ Params = $p; WithFailures = [bool]$WithFailures }
+        Parameters  = @{ Params = $p }
     }
 }
 

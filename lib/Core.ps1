@@ -606,13 +606,10 @@ function Get-ProtocolLoggingView {
     <#
     .SYNOPSIS
         Protocol logging of one connector type as Get-TransportLoggingStatus read
-        it, and what the toggle button would do (B6): Disable when any connector
-        logs, otherwise Enable. Connectors lists those the action changes. Known
-        is $false when the state could not be read; then there is no action.
-        Logging and Silent are the names of the connectors that log now and that do not.
+        it. Logging and Silent are the names of the connectors that log now and that do
+        not. Known is $false when the state could not be read.
     .PARAMETER Action
-        For a window with a button each: Enable changes those that do not log,
-        Disable those that do.
+        Enable changes those that do not log, Disable those that do: Connectors.
     #>
     [CmdletBinding()]
     param(
@@ -623,8 +620,8 @@ function Get-ProtocolLoggingView {
 
     $kind = if ($LogType -eq 'SendProtocol') { 'Send' } else { 'Receive' }
     $view = [PSCustomObject]@{
-        LogType = $LogType; Kind = $kind; Known = $false; On = 0; Total = 0; IsOn = $false
-        Action = $null; NewState = $false; Connectors = @(); ButtonText = 'Change Logging'; Reason = $null
+        LogType = $LogType; Kind = $kind; Known = $false; On = 0; Total = 0
+        Action = $null; NewState = $false; Connectors = @(); Reason = $null
         Logging = @(); Silent = @()
     }
     if (-not $Status) { $view.Reason = 'logging status has not been read'; return $view }
@@ -637,18 +634,11 @@ function Get-ProtocolLoggingView {
     $view.Known = $true
     $view.On = $on.Count
     $view.Total = $all.Count
-    $view.IsOn = $on.Count -gt 0
-    $view.NewState = -not $view.IsOn
-    $view.Action = if ($view.IsOn) { 'Disable' } else { 'Enable' }
-    $view.ButtonText = "$($view.Action) Logging"
-    $change = if ($view.IsOn) { $on } else { $all }
-    $view.Connectors = @($change | ForEach-Object { "$($_.Name)" })
     $view.Logging = @($on | ForEach-Object { "$($_.Name)" })
     $view.Silent = @($all | Where-Object { "$($_.ProtocolLoggingLevel)" -ne 'Verbose' } | ForEach-Object { "$($_.Name)" })
     if ($Action) {
         $view.Action = $Action
         $view.NewState = $Action -eq 'Enable'
-        $view.ButtonText = "$Action Logging"
         $view.Connectors = @(if ($view.NewState) { $view.Silent } else { $view.Logging })
     }
     $view
@@ -657,19 +647,16 @@ function Get-ProtocolLoggingView {
 function Format-ProtocolLoggingPrompt {
     <#
     .SYNOPSIS
-        Confirmation text of the protocol logging toggle (B6): action, server and
-        every connector it changes. Send connectors belong to the organization,
-        not to the connected server, and the text says so.
-    .PARAMETER Detailed
-        Also the change of each connector, those that stay as they are, the connection.
+        Confirmation text of a change of protocol logging (B6): action, server, every
+        connector it changes and how, those that stay as they are, the connection. Send
+        connectors belong to the organization, not to the connected server, and the text
+        says so.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$View, [Parameter(Mandatory)][string]$Server, [switch]$Detailed)
+    param([Parameter(Mandatory)]$View, [Parameter(Mandatory)][string]$Server)
 
     $scope = if ($View.Kind -eq 'Send') { 'of the whole organization (send connectors are not per server)' } else { "on $Server" }
     $lines = @("$($View.Action) protocol logging for $($View.Connectors.Count) of $($View.Total) $($View.Kind.ToLowerInvariant()) connector(s) ${scope}?", '')
-    if (-not $Detailed) { return ($lines + $View.Connectors) -join "`r`n" }
-
     $change = if ($View.NewState) { 'None -> Verbose' } else { 'Verbose -> None' }
     # A line each as long as the box fits on a screen
     if (@($View.Connectors).Count -le 20) { foreach ($name in $View.Connectors) { $lines += "${name}: $change" } }
@@ -684,91 +671,44 @@ function Format-ProtocolLoggingPrompt {
 function Set-TransportLogging {
     <#
     .SYNOPSIS
-        Enable or disable transport logging on a server.
-    .PARAMETER PerConnector
-        For the two protocol logs: go on after a connector that cannot be changed, and
-        return Identity (its name), Success and Error for each of Connector, which must
-        be given.
+        Enable or disable protocol logging of the connectors the operator confirmed.
+    .DESCRIPTION
+        Only these are changed, and nothing is when one of them is gone (S3). One that
+        cannot be changed does not keep the others from it. Returns Identity (its name),
+        Success and Error for each of them.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Server,
-        [Parameter(Mandatory)][ValidateSet('SendProtocol','ReceiveProtocol','Connectivity','MessageTracking','PipelineTracing')]
-        [string]$LogType,
+        [Parameter(Mandatory)][ValidateSet('SendProtocol', 'ReceiveProtocol')][string]$LogType,
         [Parameter(Mandatory)][bool]$Enabled,
-        # Names of the connectors the operator confirmed: only these are changed, and
-        # nothing is when one of them is gone (S3). Without it, all of the type.
-        [string[]]$Connector,
-        [switch]$PerConnector
+        [Parameter(Mandatory)][string[]]$Connector
     )
 
-    $all = -not $PSBoundParameters.ContainsKey('Connector')
-    if ($PerConnector -and ($LogType -notin 'SendProtocol', 'ReceiveProtocol' -or -not $Connector)) {
-        throw "-PerConnector needs a protocol log and the names of the connectors, nothing was changed ($LogType)"
-    }
-    $pick = {
-        param([array]$Found)
-        if ($all) { return $Found }
-        $gone = @($Connector | Where-Object { @($Found | ForEach-Object { "$($_.Name)" }) -notcontains $_ })
-        if ($gone.Count -gt 0) { throw "connector(s) not found any more: $($gone -join '; '); nothing was changed" }
-        $Found | Where-Object { $Connector -contains "$($_.Name)" }
-    }
-
-    if ($PerConnector) {
-        $level = if ($Enabled) { 'Verbose' } else { 'None' }
-        $send = $LogType -eq 'SendProtocol'
-        # An error without a text must not pass for none
-        $say = { param($e) if ("$e".Trim()) { "$e" } else { 'no reason given' } }
-        $found = @()
-        $stop = ''
-        try { $read = @(if ($send) { Get-SendConnector -ErrorAction Stop } else { Get-ReceiveConnector -Server $Server -ErrorAction Stop }) }
-        catch { $stop = "connectors not read, nothing was changed: $(& $say $_)" }
-        if (-not $stop) { try { $found = @(& $pick $read) } catch { $stop = "$_" } }
-        if ($stop) {
-            foreach ($name in $Connector) { [PSCustomObject]@{ Identity = $name; Success = $false; Error = $stop } }
-            return
-        }
-        foreach ($c in $found) {
-            $done = $false
-            $failure = $null
-            try {
-                if ($send) { $null = Set-SendConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
-                else { $null = Set-ReceiveConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
-                $done = $true
-            } catch { $failure = & $say $_ }
-            [PSCustomObject]@{ Identity = "$($c.Name)"; Success = $done; Error = $failure }
-        }
+    $level = if ($Enabled) { 'Verbose' } else { 'None' }
+    $send = $LogType -eq 'SendProtocol'
+    # An error without a text must not pass for none
+    $say = { param($e) if ("$e".Trim()) { "$e" } else { 'no reason given' } }
+    $found = @()
+    $stop = ''
+    try {
+        $found = @(if ($send) { Get-SendConnector -ErrorAction Stop } else { Get-ReceiveConnector -Server $Server -ErrorAction Stop })
+        $gone = @($Connector | Where-Object { @($found | ForEach-Object { "$($_.Name)" }) -notcontains $_ })
+        if ($gone.Count -gt 0) { $stop = "connector(s) not found any more: $($gone -join '; '); nothing was changed" }
+    } catch { $stop = "connectors not read, nothing was changed: $(& $say $_)" }
+    if ($stop) {
+        foreach ($name in $Connector) { [PSCustomObject]@{ Identity = $name; Success = $false; Error = $stop } }
         return
     }
-
-    try {
-        switch ($LogType) {
-            'Connectivity' {
-                Set-TransportService -Identity $Server -ConnectivityLogEnabled $Enabled -ErrorAction Stop
-            }
-            'MessageTracking' {
-                Set-TransportService -Identity $Server -MessageTrackingLogEnabled $Enabled -ErrorAction Stop
-            }
-            'PipelineTracing' {
-                Set-TransportService -Identity $Server -PipelineTracingEnabled $Enabled -ErrorAction Stop
-            }
-            'SendProtocol' {
-                $level = if ($Enabled) { 'Verbose' } else { 'None' }
-                & $pick @(Get-SendConnector -ErrorAction Stop) | ForEach-Object {
-                    Set-SendConnector -Identity $_.Identity -ProtocolLoggingLevel $level -ErrorAction Stop
-                }
-            }
-            'ReceiveProtocol' {
-                $level = if ($Enabled) { 'Verbose' } else { 'None' }
-                & $pick @(Get-ReceiveConnector -Server $Server -ErrorAction Stop) | ForEach-Object {
-                    Set-ReceiveConnector -Identity $_.Identity -ProtocolLoggingLevel $level -ErrorAction Stop
-                }
-            }
-        }
-        return "OK"
-    }
-    catch {
-        throw "Failed to set $LogType logging: $_"
+    foreach ($c in $found | Where-Object { $Connector -contains "$($_.Name)" }) {
+        $done = $false
+        $failure = $null
+        try {
+            if ($send) { $null = Set-SendConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
+            else { $null = Set-ReceiveConnector -Identity $c.Identity -ProtocolLoggingLevel $level -ErrorAction Stop }
+            $done = $true
+        } catch { $failure = & $say $_ }
+        [PSCustomObject]@{ Identity = "$($c.Name)"; Success = $done; Error = $failure }
     }
 }
 
@@ -930,9 +870,9 @@ function Format-MessageActionPrompt {
         one line per message with identity, sender and subject, the first
         MaxLines of them, then how many more.
     .PARAMETER Queue
-        Identity of the queue the messages are in. With it the text also names the
-        server, the queue, the connection and, for Remove, in words whether the
-        senders get an NDR.
+        Identity of the queue the messages are in. The text also names the server,
+        the queue, the connection and, for Remove, in words whether the senders get
+        an NDR.
     #>
     [CmdletBinding()]
     param(
@@ -940,22 +880,20 @@ function Format-MessageActionPrompt {
         [array]$Messages = @(),
         [switch]$WithNDR,
         [int]$MaxLines = 10,
-        [string]$Queue,
+        [Parameter(Mandatory)][string]$Queue,
         [string]$ConnectedTo
     )
 
     $items = @($Messages | Where-Object { $_ })
     $head = "$Verb $($items.Count) message(s)"
     if ($WithNDR) { $head += ' (with NDR)' }
-    elseif ($Queue -and $Verb -eq 'Remove') { $head += ' (without NDR)' }
+    elseif ($Verb -eq 'Remove') { $head += ' (without NDR)' }
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add("${head}?")
     $lines.Add('')
-    if ($Queue) {
-        foreach ($line in Format-QueueTarget -Identity $Queue -ConnectedTo $ConnectedTo) { $lines.Add($line) }
-        if ($Verb -eq 'Remove') { $lines.Add($(if ($WithNDR) { 'NDR: yes, the senders are told' } else { 'NDR: no, the senders are not told' })) }
-        $lines.Add('')
-    }
+    foreach ($line in Format-QueueTarget -Identity $Queue -ConnectedTo $ConnectedTo) { $lines.Add($line) }
+    if ($Verb -eq 'Remove') { $lines.Add($(if ($WithNDR) { 'NDR: yes, the senders are told' } else { 'NDR: no, the senders are not told' })) }
+    $lines.Add('')
     foreach ($m in ($items | Select-Object -First $MaxLines)) {
         # A line break in a subject must not add lines that look like those of the question
         $subject = "$($m.Subject)" -replace '\s+', ' '
@@ -2101,8 +2039,8 @@ function Get-RecentErrors {
 function Get-ErrorSummaryView {
     <#
     .SYNOPSIS
-        Label of the Recent Errors panel: the counts, and what is missing from
-        them. Warn is $true when something is.
+        Head of the Recent Errors table: Counts, and Missing from them. Warn is
+        $true when something is.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Read)
@@ -2113,7 +2051,7 @@ function Get-ErrorSummaryView {
     if (@($Read.Errors).Count -gt 0) { $missing += "INCOMPLETE, not read: $(@($Read.Errors) -join '; ')" }
     $note = Format-TrackingLimitNote -Servers $Read.LimitedServers -ResultSize $Read.ResultSize
     if ($note) { $missing += $note }
-    [PSCustomObject]@{ Text = (@($counts) + $missing) -join ' | '; Warn = $missing.Count -gt 0; Counts = $counts; Missing = $missing -join ' | ' }
+    [PSCustomObject]@{ Warn = $missing.Count -gt 0; Counts = $counts; Missing = $missing -join ' | ' }
 }
 
 # ------------------------------------------------------------------------------
@@ -2455,10 +2393,8 @@ function Parse-SmtpProtocolLog {
         [Parameter(Mandatory)]
         [string]$LogPath,
 
+        # Plain text, no wildcards
         [string]$Filter,
-
-        # Take the filter as plain text; without it *, ? and [ are wildcards
-        [switch]$Literal,
 
         [int]$MaxFiles = 50,
 
@@ -2531,7 +2467,7 @@ function Parse-SmtpProtocolLog {
 
                 # Most lines do not match: said before the costly split. A quoted line is not
                 # decided here, its values differ from its text
-                if ($Filter -and $Literal -and -not $line.Contains('"') -and $line.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+                if ($Filter -and -not $line.Contains('"') -and $line.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
                     $file.Name.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
 
                 $values = Split-LogLine -Line $line
@@ -2551,9 +2487,7 @@ function Parse-SmtpProtocolLog {
                     $matchFound = $false
                     foreach ($prop in $obj.PSObject.Properties) {
                         if (-not $prop.Value) { continue }
-                        $text = $prop.Value.ToString()
-                        $hit = if ($Literal) { $text.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0 } else { $text -like "*$Filter*" }
-                        if ($hit) {
+                        if ($prop.Value.ToString().IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
                             $matchFound = $true
                             break
                         }
@@ -3197,6 +3131,11 @@ function Get-TransportReportData {
 }
 
 function Get-DashboardData {
+    <#
+    .SYNOPSIS
+        What the Dashboard shows: queues, delivery figures of 1 hour and 24 hours,
+        connectors. A part that could not be read has its error and no figures.
+    #>
     [CmdletBinding()]
     param(
         [string[]]$Server,
@@ -3204,20 +3143,10 @@ function Get-DashboardData {
         [string]$ScopeError
     )
 
-    $sb = [System.Text.StringBuilder]::new()
-
     $generated = Get-Date
     $scopeLabel = if (@($Server | Where-Object { $_ }).Count -gt 0) { ($Server -join ', ') } else { 'local server' }
 
-    [void]$sb.AppendLine('EXCHANGE TRANSPORT DASHBOARD')
-    [void]$sb.AppendLine("Generated: $($generated.ToString('yyyy-MM-dd HH:mm:ss'))")
-    [void]$sb.AppendLine("Scope: $scopeLabel")
-    [void]$sb.AppendLine(('-' * 60))
-
-    # -- Queue Summary --
-    [void]$sb.AppendLine('')
-    [void]$sb.AppendLine('QUEUE OVERVIEW')
-    # Returned with the text so alerts are built from this read, not from a cache
+    # Alerts are built from this read, not from a cache
     $queueData = @()
     # Stays empty when the queues were not read
     $queueSummary = $null
@@ -3225,102 +3154,47 @@ function Get-DashboardData {
     $queueIncomplete = $null
     try {
         $read = Get-QueueRead -Server $Server -ScopeError $ScopeError
-        $queues = @($read.Queues)
-        $queueData = $queues
-        if ($read.Errors.Count -gt 0) {
-            $queueIncomplete = $read.Errors -join '; '
-            [void]$sb.AppendLine("  INCOMPLETE, servers not read: $queueIncomplete")
-        }
-
+        $queueData = @($read.Queues)
+        if ($read.Errors.Count -gt 0) { $queueIncomplete = $read.Errors -join '; ' }
         $queueSummary = [PSCustomObject]@{
-            Queues   = $queues.Count
-            Messages = ($queues | Measure-Object -Property MessageCount -Sum).Sum
-            ByStatus = @(foreach ($g in $queues | Group-Object Status) {
+            Queues   = $queueData.Count
+            Messages = ($queueData | Measure-Object -Property MessageCount -Sum).Sum
+            ByStatus = @(foreach ($g in $queueData | Group-Object Status) {
                 [PSCustomObject]@{ Status = "$($g.Name)"; Queues = $g.Count; Messages = ($g.Group | Measure-Object -Property MessageCount -Sum).Sum }
             })
         }
-        [void]$sb.AppendLine("  Total Queues   : $($queueSummary.Queues)")
-        [void]$sb.AppendLine("  Total Messages : $($queueSummary.Messages)")
-        foreach ($s in $queueSummary.ByStatus) {
-            [void]$sb.AppendLine("  $($s.Status): $($s.Queues) queue(s), $($s.Messages) msg(s)")
-        }
-
-        # Retry details
-        $retryQ = $queues | Where-Object { $_.Status -eq 'Retry' }
-        if ($retryQ) {
-            [void]$sb.AppendLine('')
-            [void]$sb.AppendLine('  Retry Queue Details:')
-            foreach ($r in $retryQ) {
-                [void]$sb.AppendLine("    $($r.Identity) | $($r.MessageCount) msg | NextRetry: $($r.NextRetryTime) | $($r.LastError)")
-            }
-        }
     }
-    catch {
-        $queueError = "$_"
-        [void]$sb.AppendLine("  ERROR: $_")
-    }
+    catch { $queueError = "$_" }
 
-    # -- Delivery Stats --
-    # Returns a counts hashtable so callers (alerts) can evaluate thresholds
-    $buildStats = { param($label, $hours)
-        [void]$sb.AppendLine('')
-        [void]$sb.AppendLine("DELIVERY STATS (last $label)")
+    # A hashtable, so that the alerts can evaluate thresholds
+    $readStats = { param($hours)
         try {
             $read = Get-TrackingEventsForPeriod -Server $Server -Start (Get-Date).AddHours(-$hours) -ScopeError $ScopeError
-            foreach ($e in $read.Errors) { [void]$sb.AppendLine("  (INCOMPLETE, not read: $e)") }
-            if (@($read.Events).Count -eq 0 -and -not $read.Complete) {
-                # No figures at all: say so, so alerts are not built from an empty read (W2)
-                [void]$sb.AppendLine('  Delivery figures unavailable')
-                return @{ Error = ($read.Errors -join '; ') }
-            }
+            # No figures at all: say so, so alerts are not built from an empty read (W2)
+            if (@($read.Events).Count -eq 0 -and -not $read.Complete) { return @{ Error = ($read.Errors -join '; ') } }
 
             # Messages by status, rate over recipients (N6, T-32)
             $ds = Get-DeliveryStats -TrackingData $read.Events
-            [void]$sb.AppendLine("  Messages  : $($ds.Messages)")
-            [void]$sb.AppendLine("  Delivered : $($ds.Delivered)")
-            [void]$sb.AppendLine("  Partial   : $($ds.Partial)")
-            [void]$sb.AppendLine("  Failed    : $($ds.Failed)")
-            [void]$sb.AppendLine("  Pending   : $($ds.Pending)")
-            [void]$sb.AppendLine("  Deferred  : $($ds.Deferred)")
-            [void]$sb.AppendLine("  NDR sent  : $($ds.NDR)")
-            [void]$sb.AppendLine("  Recipients: $($ds.Recipients) ($($ds.RecipientsDelivered) delivered, $($ds.RecipientsFailed) failed, $($ds.RecipientsPending) pending)")
-            [void]$sb.AppendLine("  Delivery Rate : $(Format-DeliveryRate -Stats $ds)")
-            if (-not $read.Complete) {
-                # Figures of the servers that answered only: alerts must say so
-                $ds['Incomplete'] = ($read.Errors -join '; ')
-                [void]$sb.AppendLine('  INCOMPLETE: figures cover only the servers that answered')
-            }
-
+            # Figures of the servers that answered only: alerts must say so
+            if (-not $read.Complete) { $ds['Incomplete'] = ($read.Errors -join '; ') }
             return $ds
         }
-        catch {
-            [void]$sb.AppendLine("  ERROR: $_")
-            return @{ Error = "$_" }
-        }
+        catch { return @{ Error = "$_" } }
     }
 
-    $stats1 = & $buildStats '1 hour' 1
-    $stats24 = & $buildStats '24 hours' 24
+    $stats1 = & $readStats 1
+    $stats24 = & $readStats 24
 
-    # -- Connector Health --
-    [void]$sb.AppendLine('')
-    [void]$sb.AppendLine('CONNECTOR HEALTH')
     # No numbers for connectors that were not read: 0 would read as 'none exist'
     $sendInfo = @{ Total = $null; Enabled = $null; Disabled = $null; Error = $null }
     $receiveInfo = $sendInfo.Clone()
     try {
         # @(): a single connector comes back as a scalar without .Count (B11)
         $sendConn = @(Get-SendConnector -ErrorAction Stop)
-        [void]$sb.AppendLine("  Send Connectors: $($sendConn.Count)")
         $enabledSend = @($sendConn | Where-Object { $_.Enabled }).Count
-        [void]$sb.AppendLine("    Enabled  : $enabledSend")
-        [void]$sb.AppendLine("    Disabled : $($sendConn.Count - $enabledSend)")
         $sendInfo = @{ Total = $sendConn.Count; Enabled = $enabledSend; Disabled = $sendConn.Count - $enabledSend; Error = $null }
     }
-    catch {
-        $sendInfo.Error = "$_"
-        [void]$sb.AppendLine("  Send Connectors: ERROR - $_")
-    }
+    catch { $sendInfo.Error = "$_" }
 
     try {
         # Receive connectors live in AD: without -Server the cmdlet returns them org-wide,
@@ -3329,19 +3203,12 @@ function Get-DashboardData {
         $srvList = @($Server | Where-Object { $_ })
         if ($srvList.Count -eq 1) { $rcvParams['Server'] = $srvList[0] }
         $rcvConn = @(Get-ReceiveConnector @rcvParams)
-        [void]$sb.AppendLine("  Receive Connectors: $($rcvConn.Count)")
         $enabledRcv = @($rcvConn | Where-Object { $_.Enabled }).Count
-        [void]$sb.AppendLine("    Enabled  : $enabledRcv")
-        [void]$sb.AppendLine("    Disabled : $($rcvConn.Count - $enabledRcv)")
         $receiveInfo = @{ Total = $rcvConn.Count; Enabled = $enabledRcv; Disabled = $rcvConn.Count - $enabledRcv; Error = $null }
     }
-    catch {
-        $receiveInfo.Error = "$_"
-        [void]$sb.AppendLine("  Receive Connectors: ERROR - $_")
-    }
+    catch { $receiveInfo.Error = "$_" }
 
     return [PSCustomObject]@{
-        Text          = $sb.ToString()
         Generated     = $generated
         Scope         = $scopeLabel
         DeliveryStats = $stats24

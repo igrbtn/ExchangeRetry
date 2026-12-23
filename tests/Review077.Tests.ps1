@@ -146,7 +146,6 @@ Describe 'W2: Dashboard alerts when a refresh fails' {
         $d = Get-DashboardData -Server 'EX01', 'EX02'
         $d.DeliveryStats.Delivered | Should -Be 1
         $d.DeliveryStats.Incomplete | Should -Match 'EX02'
-        $d.Text | Should -Match 'INCOMPLETE'
     }
 
     It 'Get-DashboardData returns the error instead of empty figures when tracking cannot be read' {
@@ -156,14 +155,7 @@ Describe 'W2: Dashboard alerts when a refresh fails' {
         function script:Get-ReceiveConnector { [CmdletBinding()] param($Server) }
         $d = Get-DashboardData -Server 'EX01'
         $d.DeliveryStats.Error | Should -Match 'access denied'
-        $d.Text | Should -Match 'Delivery figures unavailable'
-    }
-
-    It 'the unavailable view replaces the label and the alert text' {
-        $v = Get-AlertsUnavailableView -Reason 'connection lost' -At (Get-Date '2026-12-21 12:34:56')
-        $v.Label | Should -Be 'ALERTS: UNAVAILABLE'
-        $v.Text | Should -Match '^\[!!!\] 12:34:56 - Alerts unavailable'
-        $v.Text | Should -Match 'Reason: connection lost'
+        $d.DeliveryStats.ContainsKey('Messages') | Should -BeFalse
     }
 }
 
@@ -173,7 +165,7 @@ Describe 'W3: confirmation names the messages' {
             [PSCustomObject]@{ Identity = 'EX01\9\101'; FromAddress = 'a@x.test'; Subject = 'Invoice 1' }
             [PSCustomObject]@{ Identity = 'EX01\9\102'; FromAddress = 'b@x.test'; Subject = '' }
         )
-        $t = Format-MessageActionPrompt -Verb 'Remove' -Messages $msgs -WithNDR
+        $t = Format-MessageActionPrompt -Verb 'Remove' -Messages $msgs -WithNDR -Queue 'EX01\9'
         $lines = $t -split "`r`n"
         $lines[0] | Should -Be 'Remove 2 message(s) (with NDR)?'
         $lines | Should -Contain 'EX01\9\101 | a@x.test | Invoice 1'
@@ -182,7 +174,7 @@ Describe 'W3: confirmation names the messages' {
 
     It 'shows the first ten and how many more' {
         $msgs = 1..13 | ForEach-Object { [PSCustomObject]@{ Identity = "EX01\9\$_"; FromAddress = 'a@x.test'; Subject = "S$_" } }
-        $lines = (Format-MessageActionPrompt -Verb 'Retry' -Messages $msgs) -split "`r`n"
+        $lines = (Format-MessageActionPrompt -Verb 'Retry' -Messages $msgs -Queue 'EX01\9') -split "`r`n"
         @($lines | Where-Object { $_ -like 'EX01*' }).Count | Should -Be 10
         $lines[-1] | Should -Be '... and 3 more'
     }

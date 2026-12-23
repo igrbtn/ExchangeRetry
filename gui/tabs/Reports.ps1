@@ -151,7 +151,7 @@ function Update-Statistics {
     $asked = $period
     try {
         $scope = Get-ShellScope
-        $request = New-StatisticsRequest -Period $period @scope -WithTable
+        $request = New-StatisticsRequest -Period $period @scope
         $p = $request.Parameters.Params
         $asked = "$period ($($p.Start.ToString('yyyy-MM-dd HH:mm')) - $($p.End.ToString('yyyy-MM-dd HH:mm'))), $(Format-RequestScope -Scope $scope)"
         $null = Start-Request -Request $request -State @{ Period = $period; Asked = $asked } -OnComplete {
@@ -205,7 +205,7 @@ function Update-Report {
         # The jobs load a registered snap-in, and then the cmdlets run on this computer
         $session = if ($script:ExchangeSnapin) { $env:COMPUTERNAME } else { $script:AppState.Server }
         $asked = Format-ReportScope -ReportType $Type -Scope $scope -SessionServer $session
-        $null = Start-Request -Request (New-ReportRequest -ReportType $Type @scope -WithFailures) -State @{ Type = $Type; Asked = $asked } -OnComplete {
+        $null = Start-Request -Request (New-ReportRequest -ReportType $Type @scope) -State @{ Type = $Type; Asked = $asked } -OnComplete {
             param($result, $state)
             try {
                 $read = @($result) | Select-Object -First 1

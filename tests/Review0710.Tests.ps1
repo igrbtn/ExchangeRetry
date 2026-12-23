@@ -325,16 +325,18 @@ Describe 'S3: protocol logging changes only what was confirmed' {
     BeforeEach { $script:Changed = @() }
 
     It 'a connector added after the question is not touched' {
-        Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'B' | Should -Be 'OK'
+        @(Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'B').Success | Should -Be @($true, $true)
         $script:Changed | Should -Be @('EX1\A=Verbose', 'EX1\B=Verbose')
         $script:Changed = @()
-        Set-TransportLogging -Server 'EX1' -LogType SendProtocol -Enabled $false -Connector 'Out' | Should -Be 'OK'
+        @(Set-TransportLogging -Server 'EX1' -LogType SendProtocol -Enabled $false -Connector 'Out').Success | Should -Be @($true)
         $script:Changed | Should -Be @('Out=None')
     }
 
     It 'nothing is changed when a confirmed connector is gone, or none was confirmed' {
-        { Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'Old' } | Should -Throw '*Old*nothing was changed*'
-        $null = Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector @()
+        $r = @(Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector 'A', 'Old')
+        "$($r.Success)" | Should -Be 'False False'
+        $r[0].Error | Should -BeLike '*Old*nothing was changed*'
+        { Set-TransportLogging -Server 'EX1' -LogType ReceiveProtocol -Enabled $true -Connector @() } | Should -Throw
         $script:Changed.Count | Should -Be 0
     }
 }
@@ -374,8 +376,8 @@ Describe 'S4: an unread server list is incomplete data' {
 
     It 'the Dashboard and its alerts say so, no "All clear"' {
         $d = Get-DashboardData -ScopeError 'access denied'
-        $d.Text | Should -Match "INCOMPLETE, servers not read: $script:Gap"
-        $d.Text | Should -Match "\(INCOMPLETE, not read: $script:Gap"   # delivery figures too
+        $d.QueueIncomplete | Should -Match $script:Gap
+        "$($d.DeliveryStats.Error)$($d.DeliveryStats.Incomplete)" | Should -Match $script:Gap   # delivery figures too
         $a = @(Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats -QueueError $d.QueueError -QueueIncomplete $d.QueueIncomplete)
         @($a | Where-Object { $_.Level -eq 'Warning' }).Count | Should -Be 2
         $d = Get-DashboardData
@@ -386,7 +388,7 @@ Describe 'S4: an unread server list is incomplete data' {
     It 'queues, tracking, errors, statistics and reports say so' {
         (Get-QueueRead -ScopeError 'access denied').Errors | Should -Match $script:Gap
         (Get-MessageTrackingRead -ScopeError 'access denied').Errors | Should -Match $script:Gap
-        (Get-ErrorSummaryView -Read (Get-RecentErrorRead -ScopeError 'access denied')).Text | Should -Match "INCOMPLETE, not read: $script:Gap"
+        (Get-ErrorSummaryView -Read (Get-RecentErrorRead -ScopeError 'access denied')).Missing | Should -Match "INCOMPLETE, not read: $script:Gap"
         $s = Get-StatisticsData -Start $script:T0 -End $script:T0.AddHours(1) -ScopeError 'access denied'
         $s.Complete | Should -BeFalse
         Format-StatisticsStatus -Data $s -Period 'Last 24h' | Should -Match "INCOMPLETE, not read: $script:Gap"

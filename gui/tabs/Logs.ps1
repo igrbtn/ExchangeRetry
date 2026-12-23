@@ -284,9 +284,9 @@ function Start-LogRead {
     $was = $m.Busy
     try {
         $request = switch ($mode) {
-            'Protocol'     { $asked.Filter = $m.Text; New-ProtocolLogRequest -LogPath $path -MaxFiles $limit.Value -Filter $m.Text -WithTable }
-            'Connectivity' { New-ConnectivityLogRequest -LogPath $path -MaxFiles $limit.Value -WithTable }
-            'Search'       { $asked.Pattern = $m.Text; New-LogSearchRequest -LogPath $path -Pattern $m.Text -MaxFiles $limit.Value -WithTable }
+            'Protocol'     { $asked.Filter = $m.Text; New-ProtocolLogRequest -LogPath $path -MaxFiles $limit.Value -Filter $m.Text }
+            'Connectivity' { New-ConnectivityLogRequest -LogPath $path -MaxFiles $limit.Value }
+            'Search'       { $asked.Pattern = $m.Text; New-LogSearchRequest -LogPath $path -Pattern $m.Text -MaxFiles $limit.Value }
         }
         $null = Start-Request -Request $request -State @{ Mode = $mode; Asked = $asked } -OnComplete {
             param($result, $state)
@@ -621,8 +621,8 @@ function Confirm-LoggingChange {
     }
     $away = Get-LoggingAway
     if ($away) { Stop-LoggingChange -What $Ask.What -Reason "not asked because $away. Click $($Ask.Action) again" -Level 'Warning'; return }
-    $request = New-LoggingChangeRequest -Server $Ask.Click.Server -LogType $Ask.LogType -View $view -PerConnector
-    if (-not (Confirm-Action -Text (Format-ProtocolLoggingPrompt -View $view -Server $Ask.Click.Server -Detailed))) {
+    $request = New-LoggingChangeRequest -Server $Ask.Click.Server -LogType $Ask.LogType -View $view
+    if (-not (Confirm-Action -Text (Format-ProtocolLoggingPrompt -View $view -Server $Ask.Click.Server))) {
         if (-not (Get-StaleReason -Stamp $Ask.Click)) { Stop-LoggingChange -What $Ask.What -Reason 'answered No' -Level '' }
         return
     }

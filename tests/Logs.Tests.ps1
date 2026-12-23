@@ -1226,41 +1226,34 @@ Describe 'Reading logs' {
         $script:RunRequest = { param([string]$Name, [string]$Path, [hashtable]$More) $r = & @($script:Requests | Where-Object { $_.Name -eq $Name })[0].Make $Path $More; $p = $r.Parameters; $ErrorActionPreference = 'Continue'; & $r.ScriptBlock @p }
     }
 
-    It '<Name>: a read that fails ends the job with the reason, with a table and without' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
+    It '<Name>: a read that fails ends the job with the reason' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
         $gone = Join-Path $TestDrive 'never'
-        { & $script:RunRequest $Name $gone @{ WithTable = $true } } | Should -Throw '*Log path not found*'
         { & $script:RunRequest $Name $gone @{} } | Should -Throw '*Log path not found*'
     }
 
-    It '<Name>: when only the table fails, the job ends with that and does not go on to the read without one' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
+    It '<Name>: when only the table fails, the job ends with that' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
         $dir = & $script:NewFolder "broken-$Name" @{ 'a.log' = '#Fields: a', 'v1' }
         Mock Get-LogTableRead { throw 'table broke' }
-        { & $script:RunRequest $Name $dir @{ WithTable = $true } } | Should -Throw '*table broke*'
-    }
-
-    It '<Name>: <Limit> without a table is refused, not ignored' -TestCases @(
-        @{ Name = 'Protocol'; Limit = 'MaxRows' }, @{ Name = 'Connectivity'; Limit = 'MaxRows' }, @{ Name = 'Search'; Limit = 'MaxRows' }, @{ Name = 'Search'; Limit = 'MaxFiles' }
-    ) {
-        { & $script:RunRequest $Name 'x' @{ $Limit = 5 } } | Should -Throw "-$Limit needs -WithTable"
+        { & $script:RunRequest $Name $dir @{} } | Should -Throw '*table broke*'
     }
 
     It '<Name>: an empty name in #Fields costs its own column only' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }) {
         $dir = & $script:NewFolder "empty-$Name" ([ordered]@{ 'a.log' = '#Fields: a,,b, ', 'v1,lost,v3,lost'; 'b.log' = '#Fields: a,b', 'v4,v5' })
-        $read = & $script:RunRequest $Name $dir @{ WithTable = $true }
+        $read = & $script:RunRequest $Name $dir @{}
         @($read.Columns | ForEach-Object { $_.Field }) -join ',' | Should -Be '_SourceFile,a,b'
         @($read.Table.Rows | ForEach-Object { "$($_['a'])-$($_['b'])" }) -join ' ' | Should -Be 'v1-v3 v4-v5'
-        @((& $script:RunRequest $Name $dir @{}).Rows | ForEach-Object { "$($_.a)-$($_.b)" }) -join ' ' | Should -Be 'v1-v3 v4-v5'
+        @($read.Rows | ForEach-Object { "$($_.a)-$($_.b)" }) -join ' ' | Should -Be 'v1-v3 v4-v5'
     }
 
     It '<Name>: the file in which the read stopped is named with its subfolder' -TestCases @(@{ Name = 'Protocol' }, @{ Name = 'Connectivity' }, @{ Name = 'Search' }) {
         $dir = & $script:NewFolder "stop-$Name" @{ 'Sub/a.log' = '#Fields: a', 'v1', 'v2' }
-        $read = & $script:RunRequest $Name $dir @{ WithTable = $true; MaxRows = 1 }
+        $read = & $script:RunRequest $Name $dir @{ MaxRows = 1 }
         "$(@($read.Rows).Count) $($read.Info.StoppedIn)" | Should -Match '^1 Sub[\\/]a\.log$'
     }
 
     It 'a whole number of more than 18 digits stays the text of the log' {
         $dir = & $script:NewFolder 'digits' @{ 'a.log' = '#Fields: long,fits', '1234567890123456789,123456789012345678', '99999999999999999999,2' }
-        $t = (& $script:RunRequest 'Connectivity' $dir @{ WithTable = $true }).Table
+        $t = (& $script:RunRequest 'Connectivity' $dir @{}).Table
         "$($t.Columns['long'].DataType.Name) $($t.Columns['fits'].DataType.Name) $($t.Rows[1]['long']) $($t.Rows[0]['fits'])" | Should -Be 'String Int64 99999999999999999999 123456789012345678'
     }
 }
@@ -1282,7 +1275,7 @@ Describe 'Changing connectors one by one' {
         function Set-SendConnector { [CmdletBinding()] param($Identity, $ProtocolLoggingLevel) . $script:Touch }
         # 5.1 shows the type of an exception without a text, 7 shows nothing
         $script:NoText = '(no reason given|System\.Exception)'
-        $script:Set = { param([string]$LogType, [string[]]$Name) @(Set-TransportLogging -Server 'EX2' -LogType $LogType -Enabled $true -Connector $Name -PerConnector) }
+        $script:Set = { param([string]$LogType, [string[]]$Name) @(Set-TransportLogging -Server 'EX2' -LogType $LogType -Enabled $true -Connector $Name) }
         $script:Say = { param($Result) @($Result | ForEach-Object { "$($_.Identity) $($_.Success) $($_.Error)".Trim() }) -join '; ' }
     }
     BeforeEach {
@@ -1318,34 +1311,15 @@ Describe 'Changing connectors one by one' {
     }
 
     It 'refuses <What>: nothing is changed' -TestCases @(
-        @{ What = 'another type of log'; With = @{ LogType = 'Connectivity'; Connector = @('Default') } }
-        @{ What = 'no names'; With = @{ LogType = 'SendProtocol' } }
+        @{ What = 'another type of log'; Bad = 'LogType'; With = @{ LogType = 'Connectivity'; Connector = @('Default') } }
+        @{ What = 'an empty list of names'; Bad = 'Connector'; With = @{ LogType = 'SendProtocol'; Connector = @() } }
     ) {
-        { Set-TransportLogging -Server 'EX2' -Enabled $true -PerConnector @With } | Should -Throw '-PerConnector needs*'
+        { Set-TransportLogging -Server 'EX2' -Enabled $true -ErrorAction Stop @With } | Should -Throw "*'$Bad'*"
         $script:Touched.Count | Should -Be 0
     }
 }
 
-Describe 'What the old window gets is as before' {
-    It 'without the new parameters: rows and unread files, no limit, no table' {
-        $dir = & $script:NewFolder 'old' ([ordered]@{ 'a.log' = & $script:Smtp 'A' 1, 2; 'b.log' = & $script:Smtp 'B' 3 })
-        # Its filter still has wildcards
-        @(Parse-SmtpProtocolLog -LogPath $dir -Filter 'EHLO [A]*').Count | Should -Be 2
-        foreach ($request in (New-ProtocolLogRequest -LogPath $dir -MaxFiles 50 -Filter ''), (New-ConnectivityLogRequest -LogPath $dir -MaxFiles 50), (New-LogSearchRequest -LogPath $dir -Pattern 'EHLO')) {
-            $p = $request.Parameters
-            $read = & $request.ScriptBlock @p
-            "$($read.PSObject.Properties.Name -join ',') $(@($read.Rows).Count)" | Should -Be 'Rows,Unread 3'
-        }
-    }
-
-    It 'the toggle still goes by the connectors that log, and its question is the short one' {
-        $status = [PSCustomObject]@{ SendConnectors = @((& $script:NewConnector 'A=Verbose'), (& $script:NewConnector 'B=None')) }
-        $view = Get-ProtocolLoggingView -Status $status -LogType SendProtocol
-        "$($view.Action) $($view.Connectors -join ',')" | Should -Be 'Disable A'
-        Format-ProtocolLoggingPrompt -View $view -Server 'EX1' | Should -Not -Match '->|Connected to'
-        (New-LoggingChangeRequest -Server 'EX1' -LogType SendProtocol -View $view).ContainsKey('State') | Should -BeFalse
-    }
-
+Describe 'The question about a logging change and its lists' {
     It 'one connector is a list of one in both lists' {
         $view = Get-ProtocolLoggingView -Status ([PSCustomObject]@{ SendConnectors = @(& $script:NewConnector 'Alone=None') }) -LogType SendProtocol -Action Enable
         "$($view.Connectors -is [array]) $($view.Silent -is [array]) $($view.Logging -is [array]) $($view.Connectors.Count) $($view.Logging.Count)" | Should -Be 'True True True 1 0'
@@ -1353,7 +1327,7 @@ Describe 'What the old window gets is as before' {
 
     It 'many connectors: every name is in the question, in a box that fits on a screen' {
         $status = [PSCustomObject]@{ SendConnectors = @(1..60 | ForEach-Object { & $script:NewConnector "C$_=None" }) }
-        $text = Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $status -LogType SendProtocol -Action Enable) -Server 'EX1' -Detailed
+        $text = Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $status -LogType SendProtocol -Action Enable) -Server 'EX1'
         foreach ($i in 1..60) { $text | Should -Match "\bC$i\b" }
         @($text -split "`r`n").Count | Should -BeLessThan 12
     }

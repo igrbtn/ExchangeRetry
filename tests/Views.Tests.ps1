@@ -65,14 +65,13 @@ Describe 'Dashboard views' {
         $v = Get-AlertsView -Alerts @($w, $c)
         $v.Label | Should -Be 'ALERTS: CRITICAL'
         $v.Level | Should -Be 'Error'
-        $v.Text | Should -Be "[!!] 10:20:30 - Warning: a queue`r`n[!!!] 10:20:30 - Critical: the rate"
         $v = Get-AlertsView -Alerts @($w)
         "$($v.Label) $($v.Level)" | Should -Be 'ALERTS: Warning Warning'
     }
 
     It 'no alerts read as All clear' {
         $v = Get-AlertsView -Alerts @()
-        "$($v.Label)|$($v.Level)|$($v.Text)" | Should -Be 'ALERTS: All clear|Ok|No active alerts.'
+        "$($v.Label)|$($v.Level)" | Should -Be 'ALERTS: All clear|Ok'
     }
 
     Context 'Get-DashboardData fields for the panels' {
@@ -100,20 +99,12 @@ Describe 'Dashboard views' {
             $d.SendConnectors.Error | Should -BeNullOrEmpty
         }
 
-        It 'the fields say the same as the text' {
-            $d = Get-DashboardData -Server 'EX01'
-            $d.Text | Should -Match 'Send Connectors: 1\r?\n    Enabled  : 0\r?\n    Disabled : 1'
-            $d.Text | Should -Match 'Receive Connectors: 3\r?\n    Enabled  : 2\r?\n    Disabled : 1'
-            $d.Text | Should -Match 'last 1 hour\)\r?\n  Messages  : 1'
-        }
-
         It 'connectors that were not read have an error and no numbers' {
             function script:Get-SendConnector { param($ErrorAction) throw 'access denied' }
             $d = Get-DashboardData -Server 'EX01'
             $d.SendConnectors.Error | Should -Be 'access denied'
             $d.SendConnectors.Total | Should -BeNullOrEmpty
             $d.ReceiveConnectors.Total | Should -Be 3
-            $d.Text | Should -Match 'Send Connectors: ERROR - access denied'
         }
     }
 }
@@ -125,16 +116,6 @@ Describe 'Dashboard panels' {
         $script:AppDataPath = Join-Path $TestDrive 'panels'
         $script:Events = @(Import-Csv (Join-Path $PSScriptRoot 'fixtures/t29-s1-tracking.csv'))
         $script:Retry = '[{LRT=12/21/2026 9:12:17 AM};{LED=451 4.4.397 Error communicating with target host.};{FQDN=t29.test};{IP=10.0.0.9}]'
-        # 'Name: value' lines of one section of the old text
-        $script:Figures = {
-            param($Text, $Title)
-            $on = $false
-            $h = @{}
-            foreach ($l in Get-Lines $Text) {
-                if ($l -match '^[A-Z]') { $on = $l.StartsWith($Title) } elseif ($on -and $l -match '^\s+([^:]+?)\s*:\s*(.*)$') { $h[$Matches[1]] = $Matches[2] }
-            }
-            $h
-        }
         $script:Column = { param($View, $Column) ($View.Delivery.Rows | ForEach-Object { "$($_.$Column)" }) -join ' ' }
     }
     AfterAll { $script:AppDataPath = $script:KeepAppData }
@@ -156,21 +137,20 @@ Describe 'Dashboard panels' {
         function script:Get-ReceiveConnector { param([string]$Server, $ErrorAction) 1..5 | ForEach-Object { [PSCustomObject]@{ Name = "r$_"; Enabled = $_ -ne 3 } } }
     }
 
-    It 'every figure of the old text is in the panels, with the same value' {
+    It 'every figure of the read is in the panels' {
         $d = Get-DashboardData -Server 'EX01'
         $v = Get-DashboardView -Data $d
-        foreach ($c in @{ Title = 'DELIVERY STATS (last 1 hour)'; Column = 'Hour' }, @{ Title = 'DELIVERY STATS (last 24 hours)'; Column = 'Day' }) {
-            $old = & $script:Figures $d.Text $c.Title
-            $old.Recipients | Should -Match '^(\d+) \((\d+) delivered, (\d+) failed, (\d+) pending\)$'
-            $parts = @([regex]::Matches($old.Recipients, '\d+') | ForEach-Object Value)
-            $want = @($old.Messages, $old.Delivered, $old.Partial, $old.Failed, $old.Pending, $old.Deferred, $old.'NDR sent') + $parts + @(($old.'Delivery Rate' -split ' ')[0])
-            [int]$old.Messages | Should -BeGreaterThan 0
-            & $script:Column $v $c.Column | Should -Be ($want -join ' ')
-            $v.Delivery.Rows[-1]."$($c.Column)Tip" | Should -Be $old.'Delivery Rate'
+        foreach ($c in @{ Read = 'DeliveryStats1h'; Column = 'Hour' }, @{ Read = 'DeliveryStats'; Column = 'Day' }) {
+            $s = $d.($c.Read)
+            $s.Messages | Should -BeGreaterThan 0
+            $want = foreach ($k in 'Messages', 'Delivered', 'Partial', 'Failed', 'Pending', 'Deferred', 'NDR', 'Recipients', 'RecipientsDelivered', 'RecipientsFailed', 'RecipientsPending') { $s[$k] }
+            $rate = Format-DeliveryRate -Stats $s
+            & $script:Column $v $c.Column | Should -Be "$want $(($rate -split ' ')[0])"
+            $v.Delivery.Rows[-1]."$($c.Column)Tip" | Should -Be $rate
         }
         & $script:Column $v 'Hour' | Should -Not -Be (& $script:Column $v 'Day')
         ($v.Delivery.Rows | ForEach-Object Name) -join '|' | Should -Be 'Messages|Delivered|Partial|Failed|Pending|Deferred messages|NDR sent|Recipients|Delivered|Failed|Pending|Delivery rate, recipients'
-        $d.Text | Should -Match "Generated: $($v.AsOf -replace '^As of ')"
+        $v.AsOf | Should -Be "As of $($d.Generated.ToString('yyyy-MM-dd HH:mm:ss'))"
         $v.Scope | Should -Be 'Scope: EX01'
         ($v.Connectors.Rows | ForEach-Object { "$($_.Name) $($_.Text) $($_.Level)" }) | Should -Be @('Send connectors 1: 0 enabled, 1 disabled ', 'Receive connectors 5: 4 enabled, 1 disabled ')
         "$($v.HasData) $($v.HasAlerts) $($v.Note)|$($v.Status)|$($v.Delivery.Notes.Count) $($v.Queues.HasNote)" | Should -Be 'True True |Dashboard refreshed|0 False'
@@ -181,7 +161,6 @@ Describe 'Dashboard panels' {
         $q = (Get-DashboardView -Data $d).Queues
         $q.Summary | Should -Be '3 queue(s), 15 message(s)'
         ($q.Statuses | ForEach-Object { "$($_.Status) $($_.Queues) $($_.Messages) $($_.Level)" } | Sort-Object) | Should -Be @('Ready 1 0 Ok', 'Retry 2 15 Error')
-        $d.Text | Should -Match 'Retry: 2 queue\(s\), 15 msg\(s\)'
         "$($q.HasStatuses) $($q.HasRetry) $($q.RetryTitle)" | Should -Be 'True True Retry queues: 2'
         $row = $q.Retry.Rows[0]
         "$($row.Identity)|$($row.Messages)|$($row.NextRetry)|$($row.LastError)" | Should -Be 'EX01\5|3|2026-12-22 12:34:35|451 4.4.397 Error communicating with target host.'
@@ -210,12 +189,13 @@ Describe 'Dashboard panels' {
 
     It 'the alerts are those of the rules, the worst first, with a count' {
         $d = Get-DashboardData -Server 'EX01'
-        $rules = Get-AlertsView -Alerts (Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats)
+        $alerts = @(Test-TransportAlerts -QueueData $d.QueueData -DeliveryStats $d.DeliveryStats)
+        $rules = Get-AlertsView -Alerts $alerts
         $a = (Get-DashboardView -Data $d).Alerts
         "$($a.Label) $($a.Level) $($a.Summary)" | Should -Be "$($rules.Label) $($rules.Level) Critical: 1, Warning: 2, Check: 1"
         # The last hour of the fixture is below the threshold too, which the rules do not judge
         $a.Rows[3].Message | Should -Match '^Delivery rate of the last hour '
-        ($a.Rows[0..2] | ForEach-Object { "$($_.Name): $($_.Message)" }) | Should -Be @(Get-Lines $rules.Text | ForEach-Object { $_ -replace '^\S+ \S+ - ' })[2, 0, 1]
+        ($a.Rows[0..2] | ForEach-Object { "$($_.Name): $($_.Message)" }) | Should -Be @($alerts | ForEach-Object { "$($_.Level): $($_.Message)" })[2, 0, 1]
         ($a.Rows | ForEach-Object Level) | Should -Be @('Error', 'Warning', 'Warning', 'Warning')
         $a.Rows[0].Time | Should -Match '^\d\d:\d\d:\d\d$'
     }
@@ -396,12 +376,12 @@ Describe 'Queue views' {
 Describe 'Message Tracking views' {
     It 'a complete result has no level' {
         $v = Get-TrackingResultView -Read ([PSCustomObject]@{ Events = @(1, 2); Errors = @(); LimitedServers = @(); ResultSize = 1000 })
-        "$($v.Text)|$($v.Level)" | Should -Be '2 results|'
+        "$($v.Missing)|$($v.Level)" | Should -Be '|'
     }
 
     It 'names the servers not read and the limit' {
         $v = Get-TrackingResultView -Read ([PSCustomObject]@{ Events = @(1); Errors = @('EX02: down'); LimitedServers = @('EX01'); ResultSize = 1000 })
-        $v.Text | Should -BeLike '1 results | INCOMPLETE, servers not read: EX02: down | LIMIT REACHED: only 1000 events were read from EX01*'
+        $v.Missing | Should -BeLike 'LIMIT REACHED: only 1000 events were read from EX01* | INCOMPLETE, servers not read: EX02. EX02: down'
         $v.Level | Should -Be 'Error'
     }
 

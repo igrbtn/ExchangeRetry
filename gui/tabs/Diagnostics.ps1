@@ -118,7 +118,7 @@ function Start-DnsCheck {
     $ui.LblDnsBusy.Text = "Checking $domain..."
     $ui.LblDnsBusy.Visibility = 'Visible'
     try {
-        $request = New-DnsHealthRequest -Domain $domain -ExternalDns "$($ui.TxtExternal.Text)".Trim() -WithProbe
+        $request = New-DnsHealthRequest -Domain $domain -ExternalDns "$($ui.TxtExternal.Text)".Trim()
         $null = Start-Request -Request $request -State @{ Domain = $domain } -OnComplete {
             param($result, $state)
             try {
@@ -167,7 +167,7 @@ function Update-Rules {
     $was = $busy.Visibility
     $busy.Visibility = 'Visible'
     try {
-        $null = Start-Request -Request (New-TransportRulesRequest -WithTable) -State @{ Server = $script:AppState.Server } -OnComplete {
+        $null = Start-Request -Request (New-TransportRulesRequest) -State @{ Server = $script:AppState.Server } -OnComplete {
             param($result, $state)
             try {
                 $read = @($result) | Select-Object -First 1
@@ -223,7 +223,7 @@ function Update-Certificates {
     $was = $busy.Visibility
     $busy.Visibility = 'Visible'
     try {
-        $null = Start-Request -Request (New-CertificatesRequest -WithTable -Server $script:AppState.Server) -State @{ Server = $script:AppState.Server } -OnComplete {
+        $null = Start-Request -Request (New-CertificatesRequest -Server $script:AppState.Server) -State @{ Server = $script:AppState.Server } -OnComplete {
             param($result, $state)
             try {
                 $read = @($result) | Select-Object -First 1

@@ -204,7 +204,7 @@ Get-MessageTrackingLog
   (with all filters)
         |
         v
-DataGridView (tracking results)
+DataGrid (tracking results)
         |
         +--------> [Show Message Path]
         |               |
@@ -226,25 +226,16 @@ DataGridView (tracking results)
 The search reads at most 1000 events per server. When a server returned that many the
 result label (GUI) and the output (CLI) say `LIMIT REACHED ...`.
 
-## Protocol Logging Toggle
+## Change of Protocol Logging
 
-```
-Toggle click -> read the state of the connected server again
-  state unknown (connectors could not be read) -> nothing is changed
-  any connector of the selected type logs -> Disable those, else Enable all
-  prompt: action, server (or the whole organization for send connectors), connectors
-  Yes -> Set-TransportLogging -> operator log Enable|Disable<type>Logging
-      -> read and show the state again
-```
-
-The new window has a button each for Enable and Disable (owner decision Q5):
+The Logs tab has a button each for Enable and Disable (owner decision Q5):
 
 ```
 Enable | Disable click -> connection and type of the click are kept -> read the state again
   state unknown, no connector to change -> nothing is changed, the tab says why
   prompt: each connector with its change, those that stay, the whole organization for send
   another tab, mode or window is open by now, the cursor is in a field -> not asked, the tab says why
-  Yes, still the same connection -> Set-TransportLogging -PerConnector for the named ones
+  Yes, still the same connection -> Set-TransportLogging for the named ones
       -> both buttons stay off until this change has ended, also over a reconnect
       -> operator log: one entry per connector (OK, FAILED, UNKNOWN)
       -> read and show the state again

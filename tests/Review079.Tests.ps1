@@ -174,15 +174,13 @@ Describe 'R3: a server that did not answer is named' {
         { Get-QueueRead -Server 'EX02' } | Should -Throw '*EX02*not reachable*'
     }
 
-    It 'Dashboard text, its result and the alerts name EX02, no "All clear"' {
+    It 'the Dashboard read and the alerts name EX02, no "All clear"' {
         $d = Get-DashboardData -Server 'EX01', 'EX02'
-        $d.Text | Should -Match 'INCOMPLETE, servers not read: EX02'
         $d.QueueError | Should -BeNullOrEmpty
         $d.QueueIncomplete | Should -Match 'EX02'
         $alerts = @(Test-TransportAlerts -QueueData $d.QueueData -QueueIncomplete $d.QueueIncomplete)
-        $text = Format-AlertText -Alerts $alerts
-        $text | Should -Match 'EX02'
-        $text | Should -Not -Match 'All clear'
+        "$($alerts.Message)" | Should -Match 'EX02'
+        $alerts.Level | Should -Contain 'Warning'
     }
 
     It 'the Queues report names EX02' {
@@ -328,7 +326,7 @@ Describe 'B4: failures are not shown as empty data' {
         }
         { Get-RecentErrorRead -Server 'EX02' } | Should -Throw '*EX02*RPC server*'
         $v = Get-ErrorSummaryView -Read (Get-RecentErrorRead -Server 'EX01', 'EX02')
-        $v.Text | Should -Match '^FAIL: 1 \| DEFER: 0 \| DSN: 0 \| INCOMPLETE, not read: EX02'
+        "$($v.Counts) | $($v.Missing)" | Should -Match '^FAIL: 1 \| DEFER: 0 \| DSN: 0 \| INCOMPLETE, not read: EX02'
         $v.Warn | Should -BeTrue
         (Get-ErrorSummaryView -Read (Get-RecentErrorRead -Server 'EX01')).Warn | Should -BeFalse
     }
@@ -344,7 +342,7 @@ Describe 'B4: failures are not shown as empty data' {
     }
 }
 
-Describe 'B6: protocol logging toggle' {
+Describe 'B6: a change of protocol logging' {
     BeforeAll {
         $script:NewStatus = {
             param($Send, $Receive, $SendErr, $RecvErr)
@@ -355,12 +353,13 @@ Describe 'B6: protocol logging toggle' {
 
     It 'judges the selected type only and lists what the action changes' {
         $st = & $script:NewStatus @() @((& $script:C 'A' 'Verbose'), (& $script:C 'B' 'None'))
-        $v = Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol
+        $v = Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol -Action Disable
         $v.Action | Should -Be 'Disable'
         $v.NewState | Should -BeFalse
         $v.Connectors | Should -Be @('A')
-        $v = Get-ProtocolLoggingView -Status $st -LogType SendProtocol
-        $v.Action | Should -Be 'Enable'
+        (Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol -Action Enable).Connectors | Should -Be @('B')
+        $v = Get-ProtocolLoggingView -Status $st -LogType SendProtocol -Action Enable
+        $v.Connectors.Count | Should -Be 0
         $v.Total | Should -Be 0
     }
 
@@ -373,10 +372,10 @@ Describe 'B6: protocol logging toggle' {
 
     It 'the prompt names the server and connectors, or the organization for send connectors' {
         $st = & $script:NewStatus @((& $script:C 'Out' 'None')) @((& $script:C 'EX01\In' 'None'))
-        $t = Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol) -Server 'EX01'
+        $t = Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType ReceiveProtocol -Action Enable) -Server 'EX01'
         $t | Should -Match 'Enable protocol logging for 1 of 1 receive connector\(s\) on EX01\?'
         $t | Should -Match 'EX01\\In'
-        Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType SendProtocol) -Server 'EX01' | Should -Match 'whole organization'
+        Format-ProtocolLoggingPrompt -View (Get-ProtocolLoggingView -Status $st -LogType SendProtocol -Action Enable) -Server 'EX01' | Should -Match 'whole organization'
     }
 }
 
@@ -399,8 +398,7 @@ Describe 'B7, B8, B11' {
     }
 
     It 'B11: a single connector is counted' {
-        $t = (Get-DashboardData -Server 'EX01').Text
-        $t | Should -Match 'Send Connectors: 1\r?\n\s+Enabled  : 1\r?\n\s+Disabled : 0'
-        $t | Should -Match 'Receive Connectors: 1\r?\n\s+Enabled  : 1\r?\n\s+Disabled : 0'
+        $d = Get-DashboardData -Server 'EX01'
+        foreach ($c in $d.SendConnectors, $d.ReceiveConnectors) { "$($c.Total) $($c.Enabled) $($c.Disabled)" | Should -Be '1 1 0' }
     }
 }
