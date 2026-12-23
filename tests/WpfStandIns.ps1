@@ -10,6 +10,13 @@ $script:NewControl = {
     }
     $c
 }
+# Tells of every change, also of those the code makes, as in WPF
+$script:NewCheck = {
+    param([string]$Name)
+    $c = & $script:NewControl $Name @{ Name = $Name; Value = $false; Visibility = 'Visible' } 'Checked', 'Unchecked'
+    $c | Add-Member ScriptProperty IsChecked { $this.Value } { param($v) if ($this.Value -eq $v) { return }; $this.Value = $v; $h = $script:Handlers["$($this.Name).$(if ($v) { 'Checked' } else { 'Unchecked' })"]; if ($h) { $null = & $h } }
+    $c
+}
 $script:NewCombo = {
     $c = [PSCustomObject]@{ Text = ''; Items = [System.Collections.ArrayList]@(); SelectedItem = $null }
     $c | Add-Member -MemberType ScriptProperty -Name SelectedIndex -Value { $this.Items.IndexOf($this.SelectedItem) }
@@ -76,6 +83,8 @@ $script:Reset = {
 # What the window shows of the connection, in one line
 $script:Shown = { "$($script:Ui.LblConn.Text)|$($script:Ui.LblConn.Tag)|$($script:Ui.BtnConnect.IsEnabled)|$($script:Ui.BtnDisconnect.Visibility)" }
 $script:Click = { param($Name) & $script:Handlers["$Name.Click"] }
+# A click on a switch, or a program that sets it
+$script:Tick = { param($Name) $script:Tab[$Name].IsChecked = -not $script:Tab[$Name].IsChecked }
 $script:Answer = { $s = @($script:Started | Where-Object { $_.Request.Slot -eq 'Connect' })[-1]; & $s.OnComplete $script:Reply $s.State }
 $script:Press = {
     param([string]$Key, [string]$Modifiers = 'None', [bool]$Repeat)
@@ -119,7 +128,8 @@ $script:XamlUi = {
                 $c
             }
             'TabControl' { [PSCustomObject]@{ SelectedIndex = 0 } }
-            default { & $script:NewControl $name @{ Text = $node.GetAttribute('Text'); Content = $node.GetAttribute('Content'); Tag = ''; Visibility = 'Collapsed'; DataContext = $null; IsChecked = $false } 'Click' }
+            'CheckBox' { & $script:NewCheck $name }
+            default { & $script:NewControl $name @{ Text = $node.GetAttribute('Text'); Content = $node.GetAttribute('Content'); Tag = ''; Visibility = 'Collapsed'; DataContext = $null } 'Click' }
         }
     }
     $ui

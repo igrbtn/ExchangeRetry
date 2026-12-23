@@ -86,7 +86,8 @@ Describe 'Handlers of the Message Tracking tab' {
                     'ListBox' { & $script:NewControl $name @{ Items = [System.Collections.ArrayList]@(); SelectedItems = [System.Collections.ArrayList]@() } 'SelectionChanged' }
                     'Popup' { & $script:NewControl $name @{ IsOpen = $false } 'Opened' }
                     'Calendar' { & $script:NewControl $name @{ SelectedDate = $null; DisplayDate = $null } 'SelectedDatesChanged' }
-                    default { & $script:NewControl $name @{ Text = ''; Tag = ''; Visibility = 'Collapsed'; IsEnabled = $false; DataContext = $null; IsChecked = $false; Content = '' } 'Click' }
+                    'CheckBox' { & $script:NewCheck $name }
+                    default { & $script:NewControl $name @{ Text = ''; Tag = ''; Visibility = 'Collapsed'; IsEnabled = $false; DataContext = $null; Content = '' } 'Click' }
                 }
             }
             $ui
@@ -495,7 +496,7 @@ Describe 'Handlers of the Message Tracking tab' {
                 [PSCustomObject]@{ Rows = $rows; Values = $values; Fields = @(); Cut = $Cut; More = $false; Position = @{ P = $Position }; Begin = @{ P = 0 }; Files = 0; Problems = $Problems; Notes = $Notes }
             }
             $script:Next = { param($Read) & $script:Due; & $script:Reply1 'MessageTracking' $Read }
-            $script:On = { param([string[]]$What = @('RECEIVE <a@x>', 'DELIVER <a@x>')) & $script:Click 'ChkFollow'; & $script:Reply1 'MessageTracking' (& $script:Brings $What) }
+            $script:On = { param([string[]]$What = @('RECEIVE <a@x>', 'DELIVER <a@x>')) & $script:Tick 'ChkFollow'; & $script:Reply1 'MessageTracking' (& $script:Brings $What) }
             $script:Params = { (& $script:Reads 'MessageTracking')[-1].Request.Parameters.Params }
             $script:Ids = { @($script:Tab.GridTracking.Items | ForEach-Object { "$($_['EventId'])" }) -join ' ' }
         }
@@ -524,7 +525,7 @@ Describe 'Handlers of the Message Tracking tab' {
         It 'a Start later than that is kept' {
             & $script:Connect
             $script:Tab.TxtStart.Text = Format-TrackingTime (Get-Date).AddMinutes(-3)
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             (& $script:Params).Begin | Should -Be (ConvertTo-TrackingTime $script:Tab.TxtStart.Text)
         }
 
@@ -541,12 +542,24 @@ Describe 'Handlers of the Message Tracking tab' {
             & $script:Ids | Should -Be 'SEND'
         }
 
+        It 'goes on to the end when the selection is taken back while the end was shown' {
+            & $script:Connect
+            & $script:On
+            & $script:Pick 0
+            & $script:Next (& $script:Brings @('SEND <n@x>'))
+            "$($script:Tab.BtnNew.Visibility) $($script:Scroll.Asked -contains 'end')" | Should -Be 'Visible True'
+            $script:Scroll.Asked = @()
+            $script:Tab.GridTracking.UnselectAll()
+            Invoke-ShellTab -Action Tick
+            "$($script:Tab.BtnNew.Visibility) $($script:Scroll.Asked -join ',')" | Should -Be 'Collapsed end'
+        }
+
         It 'a search after Follow, and Follow after a search, have the table for themselves' {
             & $script:Open
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             $script:Tab.GridTracking.Items.Count | Should -Be 0
             & $script:Reply1 'MessageTracking' (& $script:Brings @('SEND <n@x>'))
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             & $script:Ids | Should -Be 'SEND'
             & $script:Click 'BtnSearch'
             & $script:Reply1 'MessageTracking' (& $script:NewRead)
@@ -577,12 +590,11 @@ Describe 'Handlers of the Message Tracking tab' {
         }
 
         It 'does not start without a connection or with a wrong Start' {
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             $script:Ui.LblStatus.Text | Should -Be 'Message Tracking, not followed: connect to a server first'
             & $script:Connect
             $script:Tab.TxtStart.Text = 'nonsense'
-            $script:Tab.ChkFollow.IsChecked = $true
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             "$($script:Tab.ChkFollow.IsChecked) $((& $script:Reads 'MessageTracking').Count)" | Should -Be 'False 0'
         }
 
@@ -622,7 +634,7 @@ Describe 'Handlers of the Message Tracking tab' {
 
         It 'a first read that fails is a failed search' {
             & $script:Connect
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             & $script:Refuse 'MessageTracking' 'denied'
             "$((& $script:F).On)|$($script:Tab.ChkFollow.IsChecked)" | Should -Be 'False|False'
             & $script:Head | Should -Match '!Failed EX1: denied'
@@ -718,7 +730,7 @@ Describe 'The real Message Tracking tab' -Skip:(-not $script:OnWindows) {
             $next = { param($Read) $f.NextAt = [datetime]::MinValue; Update-Follow -Follow $f; & $script:Reply1 'MessageTracking' $Read; & $settle }
             $grid = $script:Tab.GridTracking
             $last = { $s = Get-GridScroll -Grid $grid; $grid.Items[[int]($s.VerticalOffset + $s.ViewportHeight) - 1]['Subject'] }
-            & $script:Raise $script:Tab.ChkFollow
+            $script:Tab.ChkFollow.IsChecked = $true
             & $script:Reply1 'MessageTracking' (& $script:Many 0 100); & $settle
             $script:Seen.End = & $last
             & $next (& $script:Many 100 5)

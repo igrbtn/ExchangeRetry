@@ -61,7 +61,8 @@ function Initialize-TrackingTab {
     Reset-TrackingEnd
 
     $ui.BtnSearch.Add_Click({ Start-TrackingSearch })
-    $ui.ChkFollow.Add_Click({ Switch-TrackingFollow })
+    $ui.ChkFollow.Add_Checked({ Switch-TrackingFollow })
+    $ui.ChkFollow.Add_Unchecked({ Switch-TrackingFollow })
     $ui.BtnNew.Add_Click({ Resume-Follow -Follow $script:App.Tracking.Follow })
     foreach ($field in $ui.TxtMessageId, $ui.TxtSender, $ui.TxtRecipient, $ui.TxtSubject, $ui.TxtStart, $ui.TxtEnd) {
         $field.Add_KeyDown({ param($s, $e) if ("$($e.Key)" -eq 'Return') { $e.Handled = $true; if (-not $e.IsRepeat) { Start-TrackingSearch } } })
@@ -280,11 +281,13 @@ function Show-TrackedMessage {
 # --- Follow ------------------------------------------------------------------
 
 function Switch-TrackingFollow {
-    # The switch was clicked; what it shows is set by the state, not by the click
+    # The switch was changed, not only by a click: a screen reader sets it without one. What
+    # Show-FollowControl sets is the state already
     [CmdletBinding()]
     param()
     $ui = $script:App.Ui.Tracking
     $f = $script:App.Tracking.Follow
+    if ([bool]$ui.ChkFollow.IsChecked -eq $f.On) { return }
     if ($f.On) { Stop-Follow -Follow $f; return }
     $wrong = ''
     if (-not $script:AppState.Connected) { $wrong = 'connect to a server first' }

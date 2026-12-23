@@ -81,7 +81,8 @@ function Initialize-LogsTab {
     $ui.TxtFilter.Add_TextChanged({
         if ($script:App.Logs.Mode -eq 'Connectivity' -and -not $script:App.Logs.Setting) { $script:App.Logs.FilterDue = (Get-Date).AddMilliseconds(250) }
     })
-    $ui.ChkFollow.Add_Click({ Switch-LogFollow })
+    $ui.ChkFollow.Add_Checked({ Switch-LogFollow })
+    $ui.ChkFollow.Add_Unchecked({ Switch-LogFollow })
     $ui.BtnNew.Add_Click({ Resume-Follow -Follow $script:App.Logs.Modes[$script:App.Logs.Mode].Follow })
     $ui.BtnExport.Add_Click({ Export-ShownLog })
     foreach ($grid in $ui.GridProtocol, $ui.GridConnectivity, $ui.GridSearch) { $grid.Add_SelectionChanged({ Show-LogDetail }) }
@@ -520,11 +521,12 @@ function Add-LogFollow {
 }
 
 function Switch-LogFollow {
-    # The switch was clicked; what it shows is set by the state, not by the click
+    # As Switch-TrackingFollow: also what Show-FollowControl sets comes here
     [CmdletBinding()]
     param()
     $l = $script:App.Logs
     $f = $l.Modes[$l.Mode].Follow
+    if (-not $f -or [bool]$script:App.Ui.Logs.ChkFollow.IsChecked -eq $f.On) { return }
     if ($f.On) { Stop-Follow -Follow $f; return }
     Save-LogFields
     $m = $l.Modes[$l.Mode]

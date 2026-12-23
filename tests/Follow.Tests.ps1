@@ -151,8 +151,9 @@ Describe 'Follow: logs' {
         & $script:Begin 'RECV-2.LOG'
         & $script:Write 'RECV-2.LOG' (& $script:Line 'b' 1)
         $all = @(); $reads = 0
-        do { $all += (& $script:Read @{ MaxBytes = 100000; MaxRows = 100000 }) -split ' ' | Where-Object { $_ }; $reads++ } while ($script:Last.More)
+        do { $all += (& $script:Read @{ MaxBytes = 100000; MaxRows = 100000 }) -split ' ' | Where-Object { $_ }; $reads++; if ($script:Last.More) { $script:Last.Lag | Should -BeLike '0.* MB to read' } } while ($script:Last.More)
         $reads | Should -BeGreaterThan 1
+        "$($script:Last.Lag)" | Should -Be ''
         $all -join ' ' | Should -Be "$(@(4..8000 | ForEach-Object { "a$_" }) -join ' ') b1"
     }
 
@@ -396,6 +397,8 @@ Describe 'Follow: message tracking' {
             if ($at -eq 300) { & $script:Event 'EX1' 60.5 'late' }
             $found += (& $script:Track ($at + 1) @{ Limit = 30 }) -split ' ' | Where-Object { $_ }
         }
+        # 69; 107 when the overlap is asked for at once every time, in vain
+        $script:Asked.Count | Should -BeLessThan 88
         @($found | Where-Object { $_ -eq 'late' }).Count | Should -Be 1
         $found.Count | Should -Be 801
         $script:Last.Problems.Count | Should -Be 0
@@ -407,8 +410,33 @@ Describe 'Follow: message tracking' {
         $script:Asked = @(); $all = @(); $reads = 0
         do { $all += (& $script:Track 5000 @{ Limit = 100 }) -split ' ' | Where-Object { $_ }; $reads++ } while ($script:Last.More -and $reads -lt 50)
         $all.Count | Should -Be 2000
-        # 2000 events in answers below 100, some of them asked in vain
-        $script:Asked.Count | Should -BeLessThan 80
+        # 38; 71 when each period is read twice
+        $script:Asked.Count | Should -BeLessThan 55
+    }
+
+    It 'tells when it cannot look for late events in time, and that new ones are complete' {
+        $null = & $script:Track 1
+        foreach ($i in 1..2000) { & $script:Event 'EX1' ($i / 4) "m$i" }
+        $reads = 0
+        do { $null = & $script:Track 500 @{ Limit = 40; MaxQueries = 2 }; $reads++ } while ($script:Last.More -and $reads -lt 80)
+        & $script:Event 'EX1' 700 'new'
+        $got = ''
+        do { $got += & $script:Track 800 @{ Limit = 40; MaxQueries = 2 }; $reads++ } while ($script:Last.More -and $reads -lt 120)
+        $got | Should -Be 'new'
+        & $script:Told $script:Last.Problems | Should -BeLike 'Limit: Too many events to look for late ones in time (new events are complete, late ones are looked for up to HH:mm:ss so far)'
+        $reads = 0
+        while ($script:Last.Problems -and $reads -lt 80) { $null = & $script:Track 800 @{ Limit = 40; MaxQueries = 2 }; $reads++ }
+        $script:Last.Problems.Count | Should -Be 0
+    }
+
+    It 'asks for longer periods again when it gets quiet' {
+        $null = & $script:Track 1
+        foreach ($i in 1..500) { & $script:Event 'EX1' ($i / 10) "m$i" }
+        & $script:Event 'EX1' 20000 'last'
+        $script:Asked = @(); $reads = 0
+        do { $null = & $script:Track 20001 @{ Limit = 30 }; $reads++ } while ($script:Last.More -and $reads -lt 100)
+        $script:Pos.EX1.Through | Should -Be $script:T0.AddSeconds(20000)
+        $script:Asked.Count | Should -BeLessThan 90
     }
 
     It 'reads a single second whole that has more events than the limit' {
@@ -477,6 +505,7 @@ Describe 'Follow: what the window says' {
     It 'says since when, up to when and what was cut off' {
         $t = [datetime]'2026-12-23T09:00:00'
         Format-FollowInfo -On $true -Began $t -AsOf $t.AddMinutes(1) -Cut 12 -More $true | Should -Be 'FOLLOWING since 09:00:00 | as of 09:01:00 | catching up | 12 older row(s) cut off'
+        Format-FollowInfo -On $true -Began $t -More $true -Lag 'read up to 08:00:00' | Should -Be 'FOLLOWING since 09:00:00 | catching up, read up to 08:00:00'
         Format-FollowInfo -On $false -Began $t -AsOf $t.AddMinutes(1) | Should -Be 'Followed from 09:00:00 to 09:01:00'
     }
 }

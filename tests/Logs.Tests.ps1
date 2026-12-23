@@ -170,7 +170,7 @@ Describe 'Handlers of the Logs tab' {
             # The interval has passed
             $script:Due = { $f = & $script:F; if ($f.NextAt -ne [datetime]::MaxValue) { $f.NextAt = [datetime]::MinValue }; Invoke-ShellTab -Action Tick }
             $script:Next = { & $script:Due; & $script:RunJob "Follow$($script:App.Logs.Modes[$script:App.Logs.Mode].Slot)" }
-            $script:On = { param([string]$Filter) $script:Tab.TxtPath.Text = $script:FollowDir; $script:Tab.TxtFilter.Text = $Filter; & $script:Click 'ChkFollow'; $null = & $script:RunJob "Follow$($script:App.Logs.Modes[$script:App.Logs.Mode].Slot)" }
+            $script:On = { param([string]$Filter) $script:Tab.TxtPath.Text = $script:FollowDir; $script:Tab.TxtFilter.Text = $Filter; & $script:Tick 'ChkFollow'; $null = & $script:RunJob "Follow$($script:App.Logs.Modes[$script:App.Logs.Mode].Slot)" }
             $script:Numbers = { & $script:Cells 'sequence-number' }
             $script:FollowJobs = { @($script:Jobs | Where-Object { $_.Name -like 'Follow*' }).Count }
             $script:Notes = { & $script:Told 'Logs' 'Protocol log entries' }
@@ -408,7 +408,7 @@ Describe 'Handlers of the Logs tab' {
             $null = & $script:Next
             & $script:Numbers | Should -Be '1 2 7 8'
             & $script:Notes | Should -Match '^Incomplete This computer: RECV-1.LOG is gone \(rows written to it after'
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             & $script:Notes | Should -Match 'RECV-1.LOG is gone'
             & $script:HeadNow | Should -Match '\|Followed from HH:mm:ss to HH:mm:ss \|'
             & $script:LoadAll
@@ -427,7 +427,7 @@ Describe 'Handlers of the Logs tab' {
 
         It 'a first read that fails is a failed load, and Follow is off' {
             $script:Tab.TxtPath.Text = Join-Path $TestDrive 'gone'
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             $null = & $script:RunJob 'FollowProtocolLogs'
             "$((& $script:F).On)|$($script:Tab.ChkFollow.IsChecked)|$($script:Ui.LblFollow.Text)" | Should -Be 'False|False|'
             & $script:HeadNow | Should -Match '!Failed This computer: '
@@ -435,14 +435,13 @@ Describe 'Handlers of the Logs tab' {
 
         It 'without a path it does not start' {
             $script:Tab.TxtPath.Text = ''
-            $script:Tab.ChkFollow.IsChecked = $true
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             "$($script:Tab.ChkFollow.IsChecked) $(& $script:FollowJobs)" | Should -Be 'False 0'
         }
 
         It 'a load after Follow has the table for itself' {
             & $script:On
-            & $script:Click 'ChkFollow'
+            & $script:Tick 'ChkFollow'
             & $script:LoadAll
             & $script:HeadNow | Should -Match '^Protocol log entries \(2\)\|Send Protocol'
             $null = & $script:Due
