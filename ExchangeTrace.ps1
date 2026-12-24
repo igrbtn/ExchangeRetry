@@ -5,7 +5,7 @@
     Parses email headers (Received, X-MS-Exchange-*), searches transport logs,
     builds the message route across servers, generates reports.
 .NOTES
-    Version: 0.11.2
+    Version: 0.11.3
     Without the Exchange Management Shell, -Server opens a Kerberos session to
     http://<Server>/PowerShell/ and closes it at the end.
     Exit code: 0 - done (also when nothing was found), 1 - an error.
@@ -487,8 +487,8 @@ function Export-Results {
     }
     switch ($Format) {
         'CSV'  { Export-CsvFile -Data $items -Path $FilePath }
-        'JSON' { ConvertTo-Json -InputObject $items -Depth 5 | Set-Content -Path $FilePath -Encoding UTF8 -ErrorAction Stop }
-        default { $items | Out-File -FilePath $FilePath -Encoding UTF8 -ErrorAction Stop }
+        'JSON' { ConvertTo-Json -InputObject $items -Depth 5 | Set-Content -LiteralPath $FilePath -Encoding UTF8 -ErrorAction Stop }
+        default { $items | Out-File -LiteralPath $FilePath -Encoding UTF8 -ErrorAction Stop }
     }
     if (-not (Test-Path -LiteralPath $FilePath)) { throw "Export failed: $FilePath was not written" }
     Write-Host "Results exported to: $FilePath ($($items.Count) record(s))" -ForegroundColor Green
@@ -604,7 +604,7 @@ try {
                 }
                 if ($OutputFile) {
                     if ($reportData -and $reportData.Count -gt 0) {
-                        $reportData | ConvertTo-Json -Depth 5 | Set-Content -Path $OutputFile -Encoding UTF8 -ErrorAction Stop
+                        $reportData | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $OutputFile -Encoding UTF8 -ErrorAction Stop
                         Write-Host "Report exported to: $OutputFile" -ForegroundColor Green
                     } else {
                         Write-Host "No report data, nothing exported to: $OutputFile" -ForegroundColor Yellow

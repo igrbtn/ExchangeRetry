@@ -3577,7 +3577,7 @@ function Export-CsvFile {
     # The only way to a CSV file, for the window and for the command line
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Data, [Parameter(Mandatory)][string]$Path)
-    Protect-CsvText -Data $Data | Export-Csv -Path $Path -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+    Protect-CsvText -Data $Data | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
 }
 
 function Export-ResultsToFile {
@@ -3600,7 +3600,7 @@ function Export-ResultsToFile {
     if ($Columns.Count -gt 0) { $Data = @($Data | Select-Object -Property $Columns) }
     try {
         $dir = Split-Path -Path $FilePath -Parent
-        if ($dir -and -not (Test-Path $dir)) {
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
             $null = New-Item -Path $dir -ItemType Directory -Force -ErrorAction Stop
         }
 
@@ -3610,15 +3610,15 @@ function Export-ResultsToFile {
             }
             'JSON' {
                 $Data | ConvertTo-Json -Depth 10 -ErrorAction Stop |
-                    Set-Content -Path $FilePath -Encoding UTF8 -ErrorAction Stop
+                    Set-Content -LiteralPath $FilePath -Encoding UTF8 -ErrorAction Stop
             }
         }
 
         return [PSCustomObject]@{
-            FilePath = (Resolve-Path $FilePath).Path
+            FilePath = (Resolve-Path -LiteralPath $FilePath).Path
             Format   = $Format
             Records  = @($Data).Count
-            Size     = (Get-Item $FilePath).Length
+            Size     = (Get-Item -LiteralPath $FilePath).Length
             Success  = $true
         }
     }

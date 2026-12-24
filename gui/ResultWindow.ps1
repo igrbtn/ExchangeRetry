@@ -2,7 +2,7 @@
 .SYNOPSIS
     A window of its own for a text or a table: message path, cross-server trace.
 .NOTES
-    Version: 0.11.2
+    Version: 0.11.3
 #>
 
 function Show-ResultWindow {

@@ -1,5 +1,7 @@
 # Changelog
 
+**0.11.3** - Exports from the window (CSV, JSON) and the command line (CSV, JSON, text, reports) take the file name as it is. Before, brackets in it were a pattern: an export to `log[1].csv` could overwrite `log1.csv` beside it, and a folder with brackets in its name was not found.
+
 **0.11.2** - Findings of the acceptance of 0.11.1 (T-53).
 - **Summary** report: "Top 20 Senders" counts messages, by the same rule as the statistics table By Sender, and "By Server" counts the events each server logged. Before, the first counted events, and the second took the server from `ServerHostname`, which for SEND names the next hop.
 - A new last column **LoggedBy** says which server logged an event: in Message Tracking (choose it with Columns), its exports, the Cross-Server Trace and the message path, and in the search of the command line. `ServerHostname` stays as Exchange writes it, all earlier columns are unchanged.

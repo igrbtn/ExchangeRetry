@@ -490,6 +490,38 @@ Describe 'N10: CSV files and formulas' {
         "$($j.Subject)|$($j.Sender)|$($j.Recipients)|$($j.TotalBytes)" | Should -Be '=1+1|=cmd@x|+7@x|-3'
     }
 
+    It 'a name with brackets is this file and no pattern for another one: <Name>' -TestCases @(
+        @{ Name = 'window CSV'; Ext = 'csv'; Write = { param($f) $null = Export-ResultsToFile -Data $script:Rows -FilePath $f -Format CSV } }
+        @{ Name = 'window JSON'; Ext = 'json'; Write = { param($f) $null = Export-ResultsToFile -Data $script:Rows -FilePath $f -Format JSON } }
+        @{ Name = 'command line CSV'; Ext = 'csv'; Write = { param($f) & $script:RunCli $f CSV } }
+        @{ Name = 'command line JSON'; Ext = 'json'; Write = { param($f) & $script:RunCli $f JSON } }
+        @{ Name = 'command line text'; Ext = 'txt'; Write = { param($f) & $script:RunCli $f Table } }
+    ) {
+        function script:Get-ExchangeServer { [CmdletBinding()] param() }
+        $script:RunCli = { param($f, $format) $null = & (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') -MessageId '<f1>' -Server 'EX1' -OutputFile $f -OutputFormat $format 6>&1 }
+        $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = [System.IO.Directory]::CreateDirectory((Join-Path $dir 'x[1]'))
+        $other = Join-Path $dir "log1.$Ext"
+        [System.IO.File]::WriteAllText($other, 'precious')
+        foreach ($file in (Join-Path $dir "log[1].$Ext"), (Join-Path $dir "x[1]/n.$Ext")) {
+            & $Write $file
+            [System.IO.File]::ReadAllText($file) | Should -Match '=1\+1'
+        }
+        [System.IO.File]::ReadAllText($other) | Should -Be 'precious'
+    }
+
+    It 'the report of the command line as well' {
+        function script:Get-ExchangeServer { [CmdletBinding()] param() }
+        $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = [System.IO.Directory]::CreateDirectory($dir)
+        [System.IO.File]::WriteAllText((Join-Path $dir 'r1.json'), 'precious')
+        $file = Join-Path $dir 'r[1].json'
+        $out = & (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') -Report Summary -Server 'EX1' -OutputFile $file 6>&1 | Out-String -Width 1000
+        $out | Should -Match 'Report exported to'
+        [System.IO.File]::ReadAllText($file) | ConvertFrom-Json | Should -Not -BeNullOrEmpty
+        [System.IO.File]::ReadAllText((Join-Path $dir 'r1.json')) | Should -Be 'precious'
+    }
+
     It 'the tables of the window show the text as it is' {
         $t = ConvertTo-TrackingTable (Get-MessageTrackingRead -Server 'EX1').Events
         "$($t.Rows[0].Subject)|$($t.Rows[0].Sender)" | Should -Be '=1+1|=cmd@x'
