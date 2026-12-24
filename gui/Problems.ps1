@@ -2,7 +2,7 @@
 .SYNOPSIS
     The window with the problems of the open tab.
 .NOTES
-    Version: 0.11.2
+    Version: 0.11.3
 #>
 
 function Show-ProblemsWindow {

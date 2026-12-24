@@ -8,7 +8,7 @@
     with the filters of the search. Highlight, path and trace are about the message of the first
     selected row.
 .NOTES
-    Version: 0.11.2
+    Version: 0.11.3
 #>
 
 function Initialize-TrackingTab {

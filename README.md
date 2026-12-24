@@ -6,7 +6,7 @@ A window and a command line for the mail transport of on-premises Microsoft Exch
 
 ![Dashboard](docs/img/dashboard.png)
 
-**0.11.2** is the current version, see the [changelog](CHANGELOG.md).
+**0.11.3** is the current version, see the [changelog](CHANGELOG.md).
 
 ## Quick start
 
