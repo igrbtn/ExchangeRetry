@@ -510,6 +510,18 @@ Describe 'N10: CSV files and formulas' {
         [System.IO.File]::ReadAllText($other) | Should -Be 'precious'
     }
 
+    It 'the report of the command line as well' {
+        function script:Get-ExchangeServer { [CmdletBinding()] param() }
+        $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = [System.IO.Directory]::CreateDirectory($dir)
+        [System.IO.File]::WriteAllText((Join-Path $dir 'r1.json'), 'precious')
+        $file = Join-Path $dir 'r[1].json'
+        $out = & (Join-Path $script:RepoRoot 'ExchangeTrace.ps1') -Report Summary -Server 'EX1' -OutputFile $file 6>&1 | Out-String -Width 1000
+        $out | Should -Match 'Report exported to'
+        [System.IO.File]::ReadAllText($file) | ConvertFrom-Json | Should -Not -BeNullOrEmpty
+        [System.IO.File]::ReadAllText((Join-Path $dir 'r1.json')) | Should -Be 'precious'
+    }
+
     It 'the tables of the window show the text as it is' {
         $t = ConvertTo-TrackingTable (Get-MessageTrackingRead -Server 'EX1').Events
         "$($t.Rows[0].Subject)|$($t.Rows[0].Sender)" | Should -Be '=1+1|=cmd@x'
